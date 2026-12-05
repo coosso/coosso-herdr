@@ -105,7 +105,7 @@ function panelActions(view) {
       view.open = false;
       view.hovered = null;
       view.panel = PANEL.LIMITS;
-      openOrSelectModTab(MOD, "Usage Limits Settings", { mode: "settings" });
+      openOrSelectModTab(MOD, "Usage & Insights", { mode: "settings" });
       cx.notify();
     },
     openFullInsights(cx) {

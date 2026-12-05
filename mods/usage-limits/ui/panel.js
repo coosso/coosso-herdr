@@ -48,7 +48,7 @@ const changeSession = (panel) => div().id("ul-change-session").text_size(11).tex
 
 function panelSwitcher(active, act, t) {
   const items = [
-    { key: PANEL.LIMITS, label: "Usage Limits" },
+    { key: PANEL.LIMITS, label: "Usage" },
     { key: PANEL.INSIGHTS, label: "Insights" },
   ];
   return h_flex().id("ul-mode-switch").flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.border).bg(t.background)
@@ -64,9 +64,10 @@ function panelSwitcher(active, act, t) {
 
 function footer(active, panel) {
   const { t, act, cooling } = panel;
-  return h_flex().gap(6).justify_between().items_center()
+  return h_flex().w_full().gap(6).items_center()
+    .child(div().flex_1())
     .child(panelSwitcher(active, act, t))
-    .child(h_flex().gap(2).items_center()
+    .child(h_flex().flex_1().gap(2).justify_end().items_center()
       .when(active === PANEL.INSIGHTS, (e) => e.child(
         iconButton({ id: "ul-open-insights", icon: "open-tab", label: "Open full Insights", enabled: true, onClick: act.openFullInsights }, t),
       ))

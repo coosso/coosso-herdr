@@ -7,7 +7,7 @@ import {
   formatCostCompact,
   formatHitRate,
   formatInt,
-  modelChartColor,
+  modelColorMap,
   parseDay,
 } from "../lib/insights-data.js";
 
@@ -94,7 +94,7 @@ function modelChart(series, range, selectedMetric, onMetricPick, t) {
   const metric = series.metric;
   const buckets = series.buckets ?? [];
   const maxTotal = series.maxTotal || 0;
-  const colors = new Map((series.models ?? []).map((name, i) => [name, modelChartColor(name, i)]));
+  const colors = modelColorMap(series.models);
   const axisW = metric === "cost" ? 40 : 28;
   const barGap = 2;
 

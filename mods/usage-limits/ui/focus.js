@@ -12,7 +12,7 @@ const LINE = 11;
 const LINE_GAP = 2;
 const BLOCK_H = LINE * 2 + LINE_GAP;
 const ICON = BLOCK_H - 4;
-const INSIGHTS_ICON = 15;
+const INSIGHTS_ICON = ICON;
 const PCT_W = 26;
 const BAR_W = 60;
 const TIME_W = 38;
@@ -67,7 +67,7 @@ const EDGE_DIVIDER_H = 16;
 
 export function focusBar({ model, insights, border, align = "left", panel, onResize, onHoverSection }, t) {
   const usageEl = insightsSummary(insights, onHoverSection, t);
-  const trigger = h_flex().id("ul-content").gap(12).items_center().flex_none()
+  const trigger = h_flex().id("ul-content").gap(12).items_center().flex_none().cursor_pointer()
     .child(agentContent(model, onHoverSection, t))
     .when(Boolean(usageEl), (e) => e
       .child(div().w(1).h(EDGE_DIVIDER_H).bg(t.border).flex_none())

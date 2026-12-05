@@ -232,8 +232,8 @@ export function settingsTabView(states, panel) {
       // Header
       .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(12)
         .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(20).font_semibold().text_color(c.text).child("Usage Limits Settings"))
-          .child(div().text_size(11.5).text_color(c.dim).child("Configure bottom bar indicators, popover cards, embedded Insights, and session metrics.")))
+          .child(div().text_size(20).font_semibold().text_color(c.text).child("Usage & Insights Settings"))
+          .child(div().text_size(11.5).text_color(c.dim).child("Manage live provider quotas, token & cost insights, bottom bar indicators, and session metrics.")))
         .child(h_flex().flex_none().gap(8).items_center()
           .child(actionButton({
             id: "ul-set-open-insights", label: "Open Insights", icon: "open-tab",
