@@ -1,0 +1,16 @@
+{
+  "place": "none",
+  "title": "Insights",
+  "palette": [
+    {
+      "title": "Insights",
+      "action": "tab.new",
+      "args": { "name": "Insights", "mod": "insights" }
+    },
+    {
+      "title": "Insights: Split right",
+      "action": "pane.split",
+      "args": { "direction": "right", "mod": "insights" }
+    }
+  ]
+}
