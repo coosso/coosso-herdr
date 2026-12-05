@@ -434,6 +434,16 @@
             "px": 8
           },
           "children": []
+        },
+        {
+          "id": "usage-limits",
+          "type": "block",
+          "size": {
+            "px": 28
+          },
+          "content": {
+            "mod": "usage-limits"
+          }
         }
       ]
     }
