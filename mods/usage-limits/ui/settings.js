@@ -47,6 +47,23 @@ function check(box, t) {
 
 const text = (content, color) => div().text_color(color).child(content);
 
+// A choice between two values, drawn like Herdr's own Settings' segmented
+// picker (`layoutOptionPicker`) at this panel's size: a bordered track, the
+// chosen value on a raised, outlined pill, the other one muted.
+function segment({ id, label, on, onPick }, t) {
+  return div().id(id).px(10).py(2).rounded(5).text_size(11.5)
+    .when(on, (e) => e.bg(t.raised).text_color(t.foreground).border_1().border_color(t.border))
+    .when(!on, (e) => e.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(toggling(onPick)))
+    .child(label);
+}
+
+function choiceRow({ id, label, choices, selected, onPick }, t) {
+  return h_flex().id(id).gap(8).items_center().py(3)
+    .child(div().flex_1().min_w(0).text_color(t.foreground).child(label))
+    .child(h_flex().flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.border).bg(t.background)
+      .children(choices.map((c, i) => segment({ id: `${id}-${i}`, label: c.label, on: c.value === selected, onPick: () => onPick(c.value) }, t))));
+}
+
 function providerChecks(row, act, t) {
   const p = row.provider;
   const color = row.dim ? t.dim : t.foreground;
@@ -54,7 +71,7 @@ function providerChecks(row, act, t) {
   const onToggle = row.kind === "spend" ? () => act.toggleSpendBar(p.id) : () => act.toggleProvider(p.id);
   const head = check({ id: `p-${p.id}`, on: row.on, label: [providerIcon(p.id, p.icon, color), text(p.name, color)], onToggle, extra: row.reason, panel }, t);
   const windows = row.windows.map((w) => check({
-    id: `w-${p.id}-${w.id}`, on: w.on, label: [text(w.long, row.on ? t.muted : t.dim)], onToggle: () => act.toggleWindow(p.id, w.id, w.offBarByDefault), indent: WINDOW_INDENT,
+    id: `w-${p.id}-${w.id}`, on: w.on, label: [text(w.long, row.on || row.inPanel ? t.muted : t.dim)], onToggle: () => act.toggleWindow(p.id, w.id, w.offBarByDefault), indent: WINDOW_INDENT,
   }, t));
   return [head, ...windows];
 }
@@ -84,8 +101,15 @@ export function settingsPanel(canGoBack, states, panel) {
       .child(div().child("Bar")).child(div().flex_1()).child(div().child("Panel")))
     .child(v_flex().gap(1).children(settingsRows(prefs, states, panel.providers).flatMap((row) => providerChecks(row, act, t))))
     .child(rule(t))
-    .child(check({ id: "opt-reset-time", on: prefs.showResetTime, label: [text("Always show time to reset", t.foreground)], onToggle: act.toggleResetTime }, t))
-    .child(check({ id: "opt-bars", on: prefs.showBars, label: [text("Show bars", t.foreground)], onToggle: act.toggleBars }, t))
+    .child(choiceRow({
+      id: "opt-remaining", label: "Quota shows", choices: [{ value: false, label: "used" }, { value: true, label: "left" }],
+      selected: prefs.showRemaining, onPick: (remaining) => { if (remaining !== prefs.showRemaining) act.toggleRemaining(); },
+    }, t))
+    .child(choiceRow({
+      id: "opt-align", label: "Bar align",
+      choices: [{ value: "left", label: "left" }, { value: "center", label: "center" }, { value: "right", label: "right" }],
+      selected: prefs.barAlign, onPick: (align) => { if (align !== prefs.barAlign) act.setBarAlign(align); },
+    }, t))
     .child(rule(t))
     .child(sessionChecks(prefs, act, t))
     .child(div().text_size(10.5).text_color(t.dim).child(DATA_NOTE));

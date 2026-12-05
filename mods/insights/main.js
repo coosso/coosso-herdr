@@ -1,9 +1,10 @@
 // Insights: a native, local-only usage dashboard. No DOM, no shell, no stored cx.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover } from "gpui-base";
+import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Popup } from "gpui-base";
 import { exec, appHome, home, checking, theme, settings, nextCommand, panes, props, run, readTextFile, writeTextFile, pickFolder, notify, spaces, machines } from "herdr";
 import { exists, mkdir, readdir, unlink, writeFile } from "fs/promises";
 import {
+  MODEL_METRICS,
   PALETTES,
   THIS_COMPUTER,
   clampRefreshSeconds,
@@ -12,6 +13,8 @@ import {
   dayLabel,
   formatBytes,
   formatCompact,
+  formatCost,
+  formatCostCompact,
   formatDuration,
   formatHitRate,
   formatInt,
@@ -53,9 +56,9 @@ import {
 import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
 import { DEFAULT_NODE, detectNodeBinary, parseRuntimeNode } from "./runtime.mjs";
 
-const MIN_CELL = 12;
+const MIN_CELL = 10;
 const MAX_CELL = 20;
-const CELL_GAP = 2;
+const CELL_GAP = 3;
 const DAY_LABEL_WIDTH = 30;
 const TAB = { name: "Insights", mod: "insights" };
 
@@ -110,16 +113,17 @@ function heatmapMetrics(width, weekCount, zoom = 1, rowPx = null) {
   // week is round(cell·z) + round(gap·z) px wide rather than (cell + gap)·z; at
   // zoom 0.9 that is 13 px instead of 12.6, about one column over a year. Fit in
   // drawn pixels, then express the drawn sizes back in layout units.
-  const drawnWeek = (size) => Math.round(size * z) + Math.round(CELL_GAP * z);
-  // One pixel of slack: a centered grid can start on a fractional offset.
-  const room = available * z - Math.round(DAY_LABEL_WIDTH * z) - 1;
+  const drawnWeek = (size) => Math.max((size + CELL_GAP) * z, Math.round(size * z) + Math.round(CELL_GAP * z));
+  // Small slack for Taffy subpixel rounding across 53 columns at fractional zoom (e.g. 1.1x).
+  const slack = Number.isInteger(z) ? 1 : Math.ceil(weeks * 0.15);
+  const room = available * z - Math.ceil(DAY_LABEL_WIDTH * z) - Math.ceil(CELL_GAP * z) - slack;
   let cell = Math.max(MIN_CELL, Math.min(MAX_CELL,
-    Math.floor((available - DAY_LABEL_WIDTH - (weeks - 1) * CELL_GAP) / weeks)));
+    Math.floor((available - DAY_LABEL_WIDTH - weeks * CELL_GAP) / weeks)));
   while (cell > MIN_CELL && weeks * drawnWeek(cell) > room) cell -= 1;
   const centered = weeks * drawnWeek(cell) <= room;
   const fitWeeks = centered ? weeks : Math.max(1, Math.min(weeks, Math.floor(room / drawnWeek(cell))));
   const weekWidth = drawnWeek(cell) / z;
-  const contentWidth = Math.round(DAY_LABEL_WIDTH * z) / z + weeks * weekWidth;
+  const contentWidth = DAY_LABEL_WIDTH + CELL_GAP + weeks * weekWidth;
   return { cell, weekWidth, contentWidth, centered, fitWeeks };
 }
 
@@ -257,16 +261,16 @@ const ACTIVITY_TIMEOUT_MS = 35_000;
 
 const HEAT_COLORS = {
   blue: {
-    dark: ["#12324f", "#155e8a", "#1d86c4", "#4fb3f0"],
-    light: ["#dbeafe", "#93c5fd", "#3b82f6", "#1d4ed8"],
+    dark: ["#0e3a5c", "#1063a3", "#1e90e8", "#5cc8ff"],
+    light: ["#cfe8ff", "#7cc2ff", "#2589f5", "#0b5ed7"],
   },
   green: {
-    dark: ["#12351f", "#166534", "#15803d", "#4ade80"],
-    light: ["#dcfce7", "#86efac", "#22c55e", "#15803d"],
+    dark: ["#0f3d24", "#15733e", "#1fb45a", "#52f08a"],
+    light: ["#cef8dc", "#74e59e", "#1db954", "#0e7a3a"],
   },
   purple: {
-    dark: ["#2a1b4d", "#4c1d95", "#6d28d9", "#a78bfa"],
-    light: ["#ede9fe", "#c4b5fd", "#8b5cf6", "#6d28d9"],
+    dark: ["#2d1a5e", "#5625b8", "#8442f5", "#c084fc"],
+    light: ["#e8ddff", "#be9eff", "#8442f5", "#5b21b6"],
   },
 };
 
@@ -333,6 +337,7 @@ export function presentationKey(snapshot, options = {}) {
     period: options.period ?? "all",
     year: options.year ?? null,
     heatmapMode: options.heatmapMode ?? "daily",
+    modelMetric: options.modelMetric ?? "tokens",
     selectedDay: options.selectedDay ?? null,
     today: options.today ?? null,
   });
@@ -533,6 +538,8 @@ export default class Insights extends View {
     this.period = "all";
     this.year = Number(todayKey().slice(0, 4));
     this.heatmapMode = "daily";
+    this.hoveredHeatCell = null;
+    this.modelMetric = "tokens";
     this.selectedDay = todayKey();
     this.showSettings = false;
     this.openFilter = null;
@@ -608,6 +615,13 @@ export default class Insights extends View {
           const mode = name.slice("heatmap.".length);
           if (["daily", "weekly", "cumulative"].includes(mode)) {
             this.heatmapMode = mode;
+            this.scheduleDashboard(commandCx, { force: true });
+            commandCx.notify();
+          }
+        } else if (name.startsWith("model-metric.")) {
+          const metric = name.slice("model-metric.".length);
+          if (MODEL_METRICS.includes(metric)) {
+            this.modelMetric = metric;
             this.scheduleDashboard(commandCx, { force: true });
             commandCx.notify();
           }
@@ -1032,6 +1046,7 @@ export default class Insights extends View {
       period: this.period,
       year: this.year,
       heatmapMode: this.heatmapMode,
+      modelMetric: this.modelMetric,
       selectedDay: this.selectedDay,
       today: todayKey(),
     };
@@ -1744,14 +1759,10 @@ export default class Insights extends View {
   }
 
   setPeriod(period, cx) {
-    this.period = period;
+    this.period = ["week", "month", "all"].includes(period) ? period : "all";
     const today = todayKey();
     const config = normalizeConfig(this.snapshot?.config ?? {});
-    if (period === "year") {
-      const years = this.years?.length ? this.years : [Number(today.slice(0, 4))];
-      if (!years.includes(this.year)) this.year = years[0] ?? Number(today.slice(0, 4));
-    }
-    this.selectedDay = periodRange(period, { today, weekStartsOn: config.weekStartsOn, year: this.year }).end;
+    this.selectedDay = periodRange(this.period, { today, weekStartsOn: config.weekStartsOn }).end;
     this.scheduleDashboard(cx, { force: true });
   }
 
@@ -1917,7 +1928,7 @@ export default class Insights extends View {
         action: retry("insights-prepare-retry", false),
       });
     }
-    const { config, rowCount, range, lifetime, peak, streaks, heatmap, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
+    const { config, rowCount, range, lifetime, peak, streaks, heatmap, totals, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
 
     return v_flex().w_full().gap(G.lg)
       .when(this.machineList().length > 1 || this.machineFilter !== "all", (el) => el.child(this.machineBar(c)))
@@ -1997,15 +2008,8 @@ export default class Insights extends View {
       .child(segmented("ins-period", [
         { key: "week", label: "Week" },
         { key: "month", label: "Month" },
-        { key: "year", label: "Year" },
         { key: "all", label: "All" },
       ], this.period, (key, changeCx) => this.setPeriod(key, changeCx), c))
-      .when(this.period === "year", (el) => el.child(h_flex().gap(G.xs).items_center()
-        .child(iconButton("ins-year-older", "‹", "Older year", (_event, clickCx) => { this.setYear(1, clickCx); clickCx.notify(); }, c))
-        .child(div().min_w(36).text_center().text_size(T.body).font_medium().text_color(c.text).child(String(this.year)))
-        .child(iconButton("ins-year-newer", "›", "Newer year", (_event, clickCx) => { this.setYear(-1, clickCx); clickCx.notify(); }, c, {
-          color: this.year >= years[0] ? c.dim : c.mutedForeground,
-        }))))
       .child(this.filterMenu("provider", "Provider", this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.scheduleDashboard(pickCx, { force: true }); }))
       .child(this.filterMenu("model", "Model", this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.scheduleDashboard(pickCx, { force: true }); }))
       .when(active, (el) => el.child(button("ins-clear-filters", "Clear filters", (_event, clickCx) => {
@@ -2084,12 +2088,26 @@ export default class Insights extends View {
   }
 
   metricStrip(c, lifetime, peak, streaks) {
+    const requests = Number(lifetime.messages) || 0;
+    const cost = Number(lifetime.cost) || 0;
     const stats = [
       {
         label: "Lifetime tokens",
         value: formatCompact(lifetime.total),
         note: `${formatInt(lifetime.sessions)} sessions · all time`,
-        tooltip: `${formatInt(lifetime.total)} tokens${lifetime.reasoning ? ` · ${formatInt(lifetime.reasoning)} reasoning inside output` : ""}`,
+        tooltip: `${formatInt(lifetime.total)} tokens · In ${formatInt(lifetime.input)} · Out ${formatInt(lifetime.output)}${lifetime.reasoning ? ` · ${formatInt(lifetime.reasoning)} reasoning inside output` : ""}`,
+      },
+      {
+        label: "Total cost",
+        value: formatCost(cost),
+        note: requests > 0 ? `${formatCost(cost / requests)} / req` : "All time",
+        tooltip: `${formatCost(cost)} all time`,
+      },
+      {
+        label: "Requests",
+        value: formatCompact(requests),
+        note: "All time",
+        tooltip: `${formatInt(requests)} requests · ${formatInt(lifetime.sessions)} sessions`,
       },
       {
         label: "Peak day",
@@ -2116,20 +2134,29 @@ export default class Insights extends View {
       },
     ];
 
-    // One summary band with hairline dividers instead of five separate boxes.
-    const stat = (item, divided) => v_flex().flex_1().min_w(0).gap(2)
-      .when(divided, (el) => el.border_l(1).border_color(c.border).pl(G.lg))
-      .child(metaLabel(item.label, c))
-      .child(div().text_size(T.metric).font_semibold().text_color(item.color ?? c.text).truncate()
-        .tooltip(item.tooltip).child(item.value))
-      .when(Boolean(item.note), (el) => el.child(mutedText(item.note, c)));
-    const row = (items) => h_flex().w_full().items_start()
-      .children(items.map((item, index) => stat(item, index > 0)));
+    const width = this.width || 960;
+    const singleRow = width >= 720;
+    const compact = singleRow && width < 980;
+    const metricSize = compact ? 18 : T.metric;
+    const colPadL = compact ? G.sm : G.lg;
+    const colPadR = compact ? G.xs : G.sm;
 
-    if ((this.width || 960) >= 860) return card(c).child(row(stats));
-    const perRow = (this.width || 960) >= 560 ? 3 : 2;
+    // One summary band with hairline dividers instead of separate boxes.
+    const stat = (item, divided, isLast) => v_flex().flex_1().min_w(0).gap(2)
+      .when(divided, (el) => el.border_l(1).border_color(c.border).pl(colPadL))
+      .when(!isLast, (el) => el.pr(colPadR))
+      .child(metaLabel(item.label, c).truncate())
+      .child(div().text_size(metricSize).font_semibold().text_color(item.color ?? c.text).truncate()
+        .tooltip(item.tooltip).child(item.value))
+      .when(Boolean(item.note), (el) => el.child(mutedText(item.note, c).truncate()));
+    const row = (items) => h_flex().w_full().items_start()
+      .children(items.map((item, index) => stat(item, index > 0, index === items.length - 1)));
+
+    if (singleRow) return card(c).child(row(stats));
+    const perRow = width >= 480 ? 4 : 2;
     const band = card(c);
     for (let start = 0; start < stats.length; start += perRow) {
+      if (start > 0) band.child(div().w_full().h(1).bg(c.border));
       band.child(row(stats.slice(start, start + perRow)));
     }
     return band;
@@ -2153,26 +2180,43 @@ export default class Insights extends View {
     const weekLabels = weekdayLabels(heatmap.weekStartsOn).map((label) => div().h(cell).text_size(9)
       .text_color(c.dim).child(label));
 
+    const cellRadius = Math.max(4, Math.round(cell * 0.34));
     const cellElement = (dayCell) => {
       const color = dayCell.future
         ? c.muted
         : dayCell.level > 0 ? heatColor(dayCell.level, palette, dark) : c.muted;
-      return div().id(`ins-cell-${dayCell.date}`).size(cell).flex_none().rounded(2).bg(color)
+      const hovered = !dayCell.future && this.hoveredHeatCell === dayCell.date;
+      const box = div().id(`ins-cell-${dayCell.date}`).size(cell).flex_none().rounded(cellRadius).bg(color)
         .opacity(dayCell.future ? 0.3 : 1)
         .when(!dayCell.future, (el) => el.cursor_pointer()
           .hover((style) => style.opacity(0.8))
+          .on_hover((on, hoverCx) => {
+            if (on) {
+              if (this.hoveredHeatCell !== dayCell.date) {
+                this.hoveredHeatCell = dayCell.date;
+                hoverCx.notify();
+              }
+            } else if (this.hoveredHeatCell === dayCell.date) {
+              this.hoveredHeatCell = null;
+              hoverCx.notify();
+            }
+          })
           .on_click((_event, clickCx) => {
             this.selectedDay = dayCell.date;
             this.scheduleDashboard(clickCx, { force: true });
             clickCx.notify();
-          })
-          .tooltip(dayCell.tooltip ?? ""))
+          }))
         .when(dayCell.date === selectedDay, (el) => el.border_1().border_color(c.ring));
+      if (!hovered || !dayCell.tooltip) return box;
+      return Popup.new("ins-heat-tip", box).anchor("bottom_center")
+        .content(div().mb(6).px(8).py(4).rounded(R.control).bg(c.popover).border_1().border_color(c.border).shadow_md()
+          .text_size(T.small).text_color(c.text).whitespace_nowrap()
+          .child(dayCell.tooltip));
     };
     const weekElements = shown.weeks.map((week) => v_flex().gap(CELL_GAP).children(week.days.map(cellElement)));
-    const grid = v_flex().w(contentWidth).flex_none().gap(G.xs)
+    const grid = v_flex().flex_none().gap(G.xs)
       .child(h_flex().h(15).children([
-        div().w(DAY_LABEL_WIDTH).flex_none(),
+        div().w(DAY_LABEL_WIDTH + CELL_GAP).flex_none(),
         ...months,
       ]))
       .child(h_flex().gap(CELL_GAP).items_start()
@@ -2188,7 +2232,7 @@ export default class Insights extends View {
         sizeCx.notify();
       })
       .child(mutedText("Less", c))
-      .children([0, 1, 2, 3, 4].map((level) => div().size(10).rounded(2)
+      .children([0, 1, 2, 3, 4].map((level) => div().size(11).rounded(4)
         .bg(level === 0 ? c.muted : heatColor(level, palette, dark))))
       .child(mutedText("More", c))
       .child(mutedText(`${formatCompact(heatmap.windowTotal)} in window`, c));
@@ -2233,51 +2277,76 @@ export default class Insights extends View {
   }
 
   modelChartCard(c, series) {
+    const metric = series.metric ?? this.modelMetric ?? "tokens";
     const weeks = series.weeks;
     const maxTotal = series.maxTotal || 0;
     const colors = new Map(series.models.map((name, index) => [name, modelChartColor(name, index)]));
+    const axisWidth = metric === "cost" ? 40 : 28;
+    const formatAxis = (value) => (metric === "cost" ? formatCostCompact(value) : formatCompact(value));
+    const formatAmount = (value) => (metric === "cost"
+      ? formatCost(value)
+      : metric === "requests"
+        ? `${formatInt(value)} requests`
+        : `${formatCompact(value)} tokens`);
+    const scopeLabel = series.period && series.period !== "all"
+      ? (series.periodLabel || `${weeks.length} ${series.granularity === "month" ? "months" : "days"}`)
+      : `${weeks.length} weeks`;
+    const subtitle = metric === "cost"
+      ? `${scopeLabel} · ${formatCost(series.windowTotal)}`
+      : metric === "requests"
+        ? `${scopeLabel} · ${formatCompact(series.windowTotal)} requests`
+        : `${scopeLabel} · ${formatCompact(series.windowTotal)} tokens · ${series.includeCache ? "cache included" : "cache excluded"}`;
 
     const bar = (week) => v_flex().flex_1().min_w(0).h(CHART_HEIGHT).justify_end()
-      .tooltip(`Week of ${dayLabel(week.start)} · ${formatCompact(week.total)} tokens`)
+      .tooltip(`${week.tooltipTitle || `Week of ${dayLabel(week.start)}`} · ${formatAmount(week.total)}`)
       .when(week.total > 0 && maxTotal > 0, (el) => el.child(
         v_flex().w_full().flex_none().h(Math.max(2, Math.round((week.total / maxTotal) * CHART_HEIGHT)))
-          .children(week.segments.map((segment) => div().w_full().flex_grow(Math.max(0.001, segment.tokens))
-            .bg(colors.get(segment.name) ?? OTHER_CHART_COLOR)
-            .tooltip(`${segment.name} · ${formatCompact(segment.tokens)} tokens`))),
+          .children(week.segments.map((segment) => {
+            const amount = segment.value ?? segment.tokens ?? 0;
+            return div().w_full().flex_grow(Math.max(0.001, amount))
+              .bg(colors.get(segment.name) ?? OTHER_CHART_COLOR)
+              .tooltip(`${segment.name} · ${formatAmount(amount)}`);
+          })),
       ));
 
-    const axisLabel = (text) => div().text_size(9).text_color(c.dim).child(text);
-    const labelStep = Math.ceil(weeks.length / 6);
+    const axisLabel = (text) => div().text_size(9).text_color(c.dim).whitespace_nowrap().child(text);
+    const labelStep = weeks.length <= 12 ? 1 : Math.ceil(weeks.length / 6);
     const legend = h_flex().w_full().flex_wrap().gap_x(G.lg).gap_y(G.xs).items_center()
       .children(series.models.map((name) => h_flex().items_center().gap(G.xs)
         .child(div().size(8).flex_none().rounded_full().bg(colors.get(name) ?? OTHER_CHART_COLOR))
         .child(div().max_w(180).truncate().text_size(T.label).text_color(c.mutedForeground).tooltip(name).child(name))));
 
     return card(c).gap(G.md)
-      .child(cardHeader(
-        "Top models",
-        `${weeks.length} weeks · ${formatCompact(series.windowTotal)} tokens · ${series.includeCache ? "cache included" : "cache excluded"}`,
-        c,
-      ))
+      .child(h_flex().w_full().flex_wrap().gap(G.sm).items_center().justify_between()
+        .child(cardHeader("Top models", subtitle, c))
+        .child(segmented("ins-model-metric", [
+          { key: "tokens", label: "Tokens" },
+          { key: "requests", label: "Requests" },
+          { key: "cost", label: "Cost" },
+        ], this.modelMetric, (key, changeCx) => {
+          this.modelMetric = key;
+          this.scheduleDashboard(changeCx, { force: true });
+        }, c)))
       .when(maxTotal === 0, (el) => el.child(div().py(G.lg).text_size(T.body).text_color(c.mutedForeground)
         .child("No model usage in this window.")))
       .when(maxTotal > 0, (el) => el.child(v_flex().w_full().gap(G.sm)
         .child(h_flex().w_full().gap(G.sm).items_end()
-          .child(v_flex().w(28).flex_none().h(CHART_HEIGHT).justify_between().children([
-            axisLabel(formatCompact(maxTotal)),
-            axisLabel(formatCompact(maxTotal / 2)),
-            axisLabel("0"),
+          .child(v_flex().w(axisWidth).flex_none().h(CHART_HEIGHT).justify_between().children([
+            axisLabel(formatAxis(maxTotal)),
+            axisLabel(formatAxis(maxTotal / 2)),
+            axisLabel(metric === "cost" ? "$0" : "0"),
           ]))
           .child(h_flex().flex_1().min_w(0).gap(CELL_GAP).items_end().children(weeks.map(bar))))
         .child(h_flex().w_full().gap(G.sm)
-          .child(div().w(28).flex_none())
+          .child(div().w(axisWidth).flex_none())
           .child(h_flex().flex_1().min_w(0).gap(CELL_GAP).children(weeks.map((week, index) => div()
             .flex_1().min_w(0).text_size(9).text_color(c.dim).whitespace_nowrap()
-            .child(index % labelStep === 0 ? dayLabel(week.start, { year: false }) : "")))))
+            .child(index % labelStep === 0 ? (week.label || dayLabel(week.start, { year: false })) : "")))))
         .child(legend)));
   }
 
   leaderboardCard(c, leaders, range) {
+    const metric = leaders.metric ?? this.modelMetric ?? "tokens";
     const entries = leaders.entries;
     const half = Math.ceil(entries.length / 2);
     const left = entries.slice(0, half);
@@ -2289,6 +2358,28 @@ export default class Insights extends View {
       if (entry.change.kind === "down") return `↓${entry.change.label}`;
       return entry.change.label;
     };
+
+    const primaryText = (entry) => {
+      if (metric === "cost") return formatCost(entry.cost ?? entry.value ?? 0);
+      if (metric === "requests") return `${formatCompact(entry.requests ?? entry.messages ?? 0)} requests`;
+      return `${formatCompact(entry.tokens)} tokens`;
+    };
+    const primaryTooltip = (entry) => {
+      if (metric === "cost") return formatCost(entry.cost ?? entry.value ?? 0);
+      if (metric === "requests") return `${formatInt(entry.requests ?? entry.messages ?? 0)} requests`;
+      return `${formatInt(entry.tokens)} tokens`;
+    };
+    const previousTooltip = (entry) => {
+      if (entry.change.kind === "none") return "No previous period";
+      if (metric === "cost") return `Previous ${formatCost(entry.previous ?? 0)}`;
+      if (metric === "requests") return `Previous ${formatInt(entry.previous ?? 0)} requests`;
+      return `Previous ${formatInt(entry.previous ?? 0)} tokens`;
+    };
+    const headerSummary = metric === "cost"
+      ? `${range.label} · ${formatCost(leaders.totalCost ?? leaders.totalValue ?? 0)} · ${formatInt(leaders.totalSessions)} sessions`
+      : metric === "requests"
+        ? `${range.label} · ${formatCompact(leaders.totalRequests ?? leaders.totalValue ?? 0)} requests · ${formatInt(leaders.totalSessions)} sessions`
+        : `${range.label} · ${formatCompact(leaders.totalTokens)} tokens · ${formatInt(leaders.totalSessions)} sessions`;
 
     const row = (entry) => {
       const logo = usageLogo(entry.name, entry.provider);
@@ -2304,16 +2395,16 @@ export default class Insights extends View {
           .child(div().text_size(12).font_medium().text_color(c.text).truncate().tooltip(entry.name).child(entry.name))
           .child(div().text_size(10).text_color(c.dim).truncate().child(`by ${entry.sublabel}`)))
         .child(v_flex().items_end().gap(1)
-          .child(div().text_size(12).font_semibold().text_color(c.text).tooltip(`${formatInt(entry.tokens)} tokens`)
-            .child(`${formatCompact(entry.tokens)} tokens`))
+          .child(div().text_size(12).font_semibold().text_color(c.text).tooltip(primaryTooltip(entry))
+            .child(primaryText(entry)))
           .child(div().text_size(T.small).text_color(changeColor(entry.change, c))
-            .tooltip(entry.change.kind === "none" ? "No previous period" : `Previous ${formatInt(entry.previous ?? 0)} tokens`)
+            .tooltip(previousTooltip(entry))
             .child(changeLabel(entry))));
     };
 
     const empty = v_flex().w_full().items_center().gap(G.sm).p(G.lg)
       .child(div().text_size(12).font_medium().text_color(c.text).child("No usage in this period"))
-      .child(bodyText("Try All time, another year, or clear the filters.", c))
+      .child(bodyText("Try All time or clear the filters.", c))
       .child(button("ins-leaders-all", "Show all time", (_event, clickCx) => {
         this.setPeriod("all", clickCx);
         clickCx.notify();
@@ -2323,17 +2414,13 @@ export default class Insights extends View {
       .children(items.map((entry) => row(entry)));
 
     return card(c).gap(G.md)
-      .child(cardHeader(
-        "Model Usage",
-        `${range.label} · ${formatCompact(leaders.totalTokens)} tokens · ${formatInt(leaders.totalSessions)} sessions`,
-        c,
-      ))
+      .child(cardHeader("Model Usage", headerSummary, c))
       .when(entries.length === 0, (el) => el.child(empty))
       .when(entries.length > 0, (el) => el.child(h_flex().w_full().flex_wrap().items_start().gap_x(G.xl)
         .child(column(left))
         .when(right.length > 0, (inner) => inner.child(column(right)))))
       .when(leaders.totalGroups > entries.length, (el) => el.child(mutedText(
-        `Showing top ${entries.length} of ${leaders.totalGroups} by tokens.`, c)));
+        `Showing top ${entries.length} of ${leaders.totalGroups} by ${metric}.`, c)));
   }
 
   statusCard(c, snapshot, config) {

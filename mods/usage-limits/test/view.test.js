@@ -103,42 +103,22 @@ test("chooseDensity: full at 600px, no bars at 400px, percents only at 140px", (
   assert.equal(chooseDensity(m, 140), 3);
 });
 
-test("chooseDensity: with bars off it never picks the bars, and still narrows", () => {
-  const m = barModel(STATES(), PREFS, NOW);
-  assert.equal(chooseDensity(m, 600, false), 1);
-  assert.equal(chooseDensity(m, 140, false), chooseDensity(m, 140));
-});
-
-test("showResetTime: a calm window shows its time too", () => {
-  assert.equal(segmentView(W(), NOW, true).text, "50% · 2d 10h");
-});
-
-test("showResetTime off: a calm window stays percent only", () => {
-  assert.equal(segmentView(W(), NOW, false).text, "50%");
+test("a calm window stays percent only", () => {
+  assert.equal(segmentView(W(), NOW).text, "50%");
 });
 
 test("brief drops the time of a calm window only", () => {
-  assert.equal(segmentView(W(), NOW, true).brief, "50%");
-  assert.equal(segmentView(W({ percent: 74 }), NOW, true).brief, "74% · 2d 10h");
+  assert.equal(segmentView(W(), NOW).brief, "50%");
+  assert.equal(segmentView(W({ percent: 74 }), NOW).brief, "74% · 2d 10h");
 });
 
-test("showResetTime: no reset known, or already passed, adds no time", () => {
-  assert.equal(segmentView(W({ resetsAt: null }), NOW, true).text, "50%");
-  const s = segmentView(W({ resetsAt: NOW - 1 }), NOW, true);
+test("no reset known, or already passed, adds no time", () => {
+  assert.equal(segmentView(W({ resetsAt: null, percent: 74 }), NOW).text, "74%");
+  const s = segmentView(W({ resetsAt: NOW - 1 }), NOW);
   assert.deepEqual([s.text, s.brief], ["—", "—"]);
 });
 
-test("barModel: applies showResetTime from prefs", () => {
-  const texts = (prefs) => barModel(STATES(), prefs, NOW).groups[0].segments.map((s) => s.text);
-  assert.ok(texts({ ...PREFS, showResetTime: true }).every((t) => t.includes(" · ")));
-  assert.ok(!texts(PREFS).some((t) => t.includes(" · ")));
-});
 
-test("chooseDensity: times of calm windows go last, so providers still fit", () => {
-  const on = barModel(STATES(), { ...PREFS, showResetTime: true }, NOW);
-  assert.equal(chooseDensity(on, 2000), 0);
-  assert.equal(chooseDensity(on, 300), 3);
-});
 
 test("cardModel: a provider's plan, age and one row per window", () => {
   const s = STATES();
@@ -316,11 +296,26 @@ test("card: a folded group carries its tightest row as summary and keeps its row
   assert.equal(cardModel({ claude: { ...s.claude, lastGood: null } }, NOW, [claude]).groups[0].summary, null);
 });
 
-test("card: hidden from the panel is absent; hidden from the bar is not", () => {
+test("cardModel: with showRemaining, rows and folded summary show share left, drained fill, time-left tick, and used-based color", () => {
+  const report = { status: "ok", plan: "max", observedAt: NOW, source: "x", windows: [
+    W({ id: "5h", percent: 20, resetsAt: NOW + 2 * 3600, durationSec: 5 * 3600 }),
+    W({ id: "wk", percent: 92, resetsAt: NOW + 58 * 3600, durationSec: 168 * 3600 }),
+  ] };
+  const st = { claude: { report, lastGood: report, installed: true } };
+  const g = cardModel(st, NOW, [claude], { ...DEFAULTS, showRemaining: true, folded: ["claude"] }).groups[0];
+  assert.deepEqual([g.rows[0].percent, g.rows[0].level, g.rows[0].fill], ["80%", "ok", 0.8]);
+  assert.ok(Math.abs(g.rows[0].tick - 0.4) < 1e-9);
+  assert.deepEqual([g.rows[1].percent, g.rows[1].level, g.rows[1].fill], ["8%", "hot", 0.08]);
+  assert.ok(Math.abs(g.rows[1].tick - (1 - 0.6548)) < 0.001);
+  assert.equal(g.rows[1].hint, "Tick: 35% of the time is left.\nYou have 8% left, so you're using it up too fast.");
+  assert.deepEqual([g.summary.id, g.summary.percent, g.summary.level], ["wk", "8%", "hot"]);
+});
+
+test("card: hidden from the panel is absent; hidden from the bar keeps the provider in the panel, while window toggles apply to both", () => {
   const s = { claude: lim([win("5h", 30, NOW + 3600)]), codex: lim([win("wk", 10, NOW + 3600)]), opencode: spend(1200, 5000) };
   assert.deepEqual(cardModel(s, NOW, WITH_SPEND, { ...DEFAULTS, panelHidden: ["codex", "opencode"] }).groups.map((g) => g.providerId), ["claude"]);
   assert.deepEqual(cardModel(s, NOW, WITH_SPEND, { ...DEFAULTS, hidden: ["codex"], hiddenWindows: ["claude:5h"] }).groups.map((g) => [g.providerId, g.rows.length]), [
-    ["claude", 1], ["codex", 1], ["opencode", 0],
+    ["claude", 0], ["codex", 1], ["opencode", 0],
   ]);
 });
 
@@ -474,7 +469,7 @@ test("card, bar and density: a passed reset, tight windows and bar prefs give wh
           assert.deepEqual(strip(card), want.card, `${at}: card`);
           const bar = barModel(st, prefs, SNAP_NOW, providers);
           assert.deepEqual(bar, want.bar, `${at}: bar`);
-          const density = Object.fromEntries(DENSITY_WIDTHS.map((w) => [w, chooseDensity(bar, w, prefs.showBars)]));
+          const density = Object.fromEntries(DENSITY_WIDTHS.map((w) => [w, chooseDensity(bar, w)]));
           assert.deepEqual(density, want.density, `${at}: density`);
         }
       }

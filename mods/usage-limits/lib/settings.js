@@ -1,4 +1,4 @@
-import { inPanel, isShown, spendOnBar } from "./prefs.js";
+import { inPanel, isShown, isWindowShown, spendOnBar } from "./prefs.js";
 import { hasLimits, limitsSettled } from "./view.js";
 import { PROVIDERS } from "../providers/index.js";
 
@@ -25,11 +25,13 @@ function spendRow(p, s, prefs, states, providers) {
 function limitsRow(p, s, prefs) {
   const missing = s.installed === false;
   const on = isShown(prefs, p.id);
+  const panel = inPanel(prefs, p.id);
+  const active = on || panel;
   const windows = (shownReading(s)?.windows ?? []).map((w) => {
     const offBarByDefault = w.offBarByDefault === true;
-    return { id: w.id, long: w.long, offBarByDefault, on: on && isShown(prefs, p.id, w.id, offBarByDefault) };
+    return { id: w.id, long: w.long, offBarByDefault, on: active && isWindowShown(prefs, p.id, w.id, offBarByDefault) };
   });
-  return { kind: "limits", provider: p, on, dim: missing, reason: missing ? NOT_INSTALLED : failureMessage(s), inPanel: inPanel(prefs, p.id), windows };
+  return { kind: "limits", provider: p, on, dim: missing, reason: missing ? NOT_INSTALLED : failureMessage(s), inPanel: panel, windows };
 }
 
 export function settingsRows(prefs, states, providers = PROVIDERS) {

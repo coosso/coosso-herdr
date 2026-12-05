@@ -1,15 +1,14 @@
 import { setShared, shared } from "herdr";
-import { PANEL_CLOSE_DELAY_MS } from "./lib/mod.js";
+import { PANEL, hoveredAfter } from "./lib/view.js";
 import { KEY_BINDINGS } from "./lib/session-binding.js";
-import { closedSinceLeft, hoveredAfter, panelOnEnter } from "./lib/view.js";
 import { spendBarOn } from "./lib/settings.js";
-import { toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowBars, toggleShowResetTime, toggleSpendOnBar, toggleWindow } from "./lib/prefs.js";
+import { setBarAlign, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowRemaining, toggleSpendOnBar, toggleWindow } from "./lib/prefs.js";
 
 export const KEY_STATE = "usage-limits.state";
 export const KEY_PREFS = "usage-limits.prefs";
 export const KEY_REFRESH = "usage-limits.refresh";
 const REFRESH_COOLDOWN_S = 30;
-const SESSION_REREAD_ON_HOVER_MS = 10 * 1000;
+const SESSION_REREAD_ON_OPEN_MS = 10 * 1000;
 
 export const nowS = () => Math.floor(Date.now() / 1000);
 export const states = () => shared(KEY_STATE) ?? {};
@@ -45,25 +44,22 @@ function sessionActions(view) {
 }
 
 function pointerActions(view) {
-  const hover = (on, cx) => {
-    if (!on) {
-      view.leftAtMs = Date.now();
-      return;
-    }
-    if (closedSinceLeft(view.leftAtMs, Date.now(), PANEL_CLOSE_DELAY_MS)) view.hovered = null;
-    view.panel = panelOnEnter(view.panel, view.leftAtMs, Date.now(), PANEL_CLOSE_DELAY_MS);
-    view.leftAtMs = null;
-    if (Date.now() - view.sessionReadAtMs >= SESSION_REREAD_ON_HOVER_MS) view.readSession(cx);
-    cx.notify();
-  };
   return {
-    hover,
+    openChange(open, cx) {
+      view.open = Boolean(open);
+      if (view.open) {
+        if (Date.now() - view.sessionReadAtMs >= SESSION_REREAD_ON_OPEN_MS) view.readSession(cx);
+      } else {
+        view.hovered = null;
+        view.panel = PANEL.LIMITS;
+      }
+      cx.notify();
+    },
     hoverPanel(on, cx) {
       if (!on && view.hovered != null) {
         view.hovered = null;
         cx.notify();
       }
-      hover(on, cx);
     },
     hoverHeader(id, on, cx) {
       view.hovered = hoveredAfter(view.hovered, id, on);
@@ -100,8 +96,8 @@ function prefsActions(view) {
     toggleProvider: (id) => save((p) => toggleProvider(p, id)),
     toggleWindow: (providerId, windowId, offBarByDefault) => save((p) => toggleWindow(p, providerId, windowId, offBarByDefault)),
     toggleSpendBar: (id) => save((p) => toggleSpendOnBar(p, id, spendBarOn(p, states(), id, view.providers))),
-    toggleResetTime: () => save(toggleShowResetTime),
-    toggleBars: () => save(toggleShowBars),
+    toggleRemaining: () => save(toggleShowRemaining),
+    setBarAlign: (align) => save((p) => setBarAlign(p, align)),
     toggleOnBar: (row) => save((p) => toggleOnBar(p, row)),
   };
 }

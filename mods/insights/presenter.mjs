@@ -15,6 +15,7 @@ import {
   deriveDashboard,
 } from "./analytics.js";
 import { collectSnapshot, readCommittedSnapshot } from "./collector.mjs";
+import { withCcSwitch } from "./core/ccswitch.mjs";
 import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
 import { mergeSnapshots } from "./merge.mjs";
 import { timeZoneStoreKey } from "./remote.mjs";
@@ -205,7 +206,8 @@ export async function run(argv, environment = {}) {
 
   if (command === "prepare" || command === "status") {
     // Never takes the writer lock: a long indexer must not block the cached UI.
-    const snapshot = await withMachines(await readCommittedSnapshot(storePath), storePath);
+    // Every number comes from CC Switch when it is installed (core/ccswitch.mjs).
+    const snapshot = await withMachines(await withCcSwitch(await readCommittedSnapshot(storePath), home), storePath);
     const derived = derive(snapshot, dashboardOptions);
     return {
       exitCode: 0,
@@ -214,9 +216,9 @@ export async function run(argv, environment = {}) {
     };
   }
 
-  const snapshot = await withMachines(await collectSnapshot(command, {
+  const snapshot = await withMachines(await withCcSwitch(await collectSnapshot(command, {
     store: storePath, home, config: options.config,
-  }), storePath);
+  }), home), storePath);
   const derived = derive(snapshot, dashboardOptions);
   return {
     exitCode: 0,

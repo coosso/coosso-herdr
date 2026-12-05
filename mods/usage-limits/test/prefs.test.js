@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectivePrefs, inPanel, isFolded, isOnBar, isShown, spendOnBar, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowBars, toggleShowResetTime, toggleSpendOnBar, toggleWindow } from "../lib/prefs.js";
+import { effectivePrefs, inPanel, isFolded, isOnBar, isShown, isWindowShown, setBarAlign, spendOnBar, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowRemaining, toggleSpendOnBar, toggleWindow } from "../lib/prefs.js";
 
 test("layout presets apply until saved prefs exist", () => {
   const props = { hidden: ["codex"], hiddenWindows: ["claude:session"] };
-  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], showResetTime: false, showBars: true, sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], showResetTime: false, showBars: true, sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], showResetTime: false, showBars: true, sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], showResetTime: false, showBars: true, sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
+  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
+  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
+  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
+  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
 });
 
 test("anything not listed is shown, including new windows", () => {
@@ -30,27 +30,6 @@ test("toggles round-trip and don't mutate", () => {
   assert.deepEqual(toggleWindow(p2, "claude", "weekly_scoped:Fable").hiddenWindows, []);
 });
 
-test("reset time is off by default and a layout can preset it", () => {
-  assert.equal(effectivePrefs(null, {}).showResetTime, false);
-  assert.equal(effectivePrefs(null, { showResetTime: true }).showResetTime, true);
-  assert.equal(effectivePrefs({ hidden: [], hiddenWindows: [] }, { showResetTime: true }).showResetTime, false, "saved prefs win");
-});
-
-test("toggleShowResetTime round-trips and doesn't mutate", () => {
-  const p0 = { hidden: ["codex"], hiddenWindows: [], showResetTime: false };
-  const p1 = toggleShowResetTime(p0);
-  assert.equal(p1.showResetTime, true);
-  assert.equal(p0.showResetTime, false);
-  assert.deepEqual(p1.hidden, ["codex"]);
-  assert.equal(toggleShowResetTime(p1).showResetTime, false);
-});
-
-test("hiding a provider or window keeps the reset time choice", () => {
-  const p = { hidden: [], hiddenWindows: [], showResetTime: true };
-  assert.equal(toggleProvider(p, "codex").showResetTime, true);
-  assert.equal(toggleWindow(p, "claude", "session").showResetTime, true);
-});
-
 test("session numbers stay off the bar until ticked, and a layout can preset them", () => {
   assert.equal(isOnBar(effectivePrefs(null, {}), "context"), false);
   assert.equal(isOnBar(effectivePrefs(null, { sessionOnBar: ["calls"] }), "calls"), true);
@@ -65,21 +44,15 @@ test("toggleOnBar round-trips and doesn't mutate", () => {
 });
 
 test("every toggle keeps the other choices", () => {
-  const p = { hidden: ["codex"], hiddenWindows: ["a:b"], showResetTime: true, sessionOnBar: ["calls"] };
-  for (const q of [toggleProvider(p, "x"), toggleWindow(p, "x", "y"), toggleShowResetTime(p)]) assert.deepEqual(q.sessionOnBar, ["calls"]);
-  assert.equal(toggleOnBar(p, "context").showResetTime, true);
+  const p = { hidden: ["codex"], hiddenWindows: ["a:b"], showRemaining: true, sessionOnBar: ["calls"] };
+  for (const q of [toggleProvider(p, "x"), toggleWindow(p, "x", "y"), toggleShowRemaining(p)]) assert.deepEqual(q.sessionOnBar, ["calls"]);
+  assert.equal(toggleOnBar(p, "context").showRemaining, true);
 });
 
-test("bars show until switched off, and old saved prefs keep them", () => {
-  assert.equal(effectivePrefs({ hidden: [], hiddenWindows: [] }, null).showBars, true);
-  assert.equal(effectivePrefs({ showBars: false }, null).showBars, false);
-});
-
-test("toggleShowBars flips only that choice", () => {
-  const p = effectivePrefs({ hidden: ["codex"] }, null);
-  const off = toggleShowBars(p);
-  assert.deepEqual(off, { ...p, showBars: false });
-  assert.equal(toggleShowBars(off).showBars, true);
+test("old saved prefs with the removed reset-time and bars choices still read", () => {
+  const p = effectivePrefs({ hidden: ["codex"], showResetTime: true, showBars: false }, null);
+  assert.deepEqual(p.hidden, ["codex"]);
+  assert.equal("showResetTime" in p || "showBars" in p, false);
 });
 
 test("old prefs: nothing folded, everything in the panel, no spend choice", () => {
@@ -91,12 +64,12 @@ test("old prefs: nothing folded, everything in the panel, no spend choice", () =
   assert.equal(isShown(p, "codex"), false);
 });
 test("panel, fold and spend choices flip and keep the rest", () => {
-  let p = effectivePrefs({ hidden: ["codex"], showResetTime: true }, undefined);
+  let p = effectivePrefs({ hidden: ["codex"], showRemaining: true }, undefined);
   p = togglePanel(p, "claude"); p = togglePanel(p, "session"); p = toggleFolded(p, "codex");
   assert.equal(inPanel(p, "claude"), false);
   assert.equal(inPanel(p, "session"), false);
   assert.equal(isFolded(p, "codex"), true);
-  assert.deepEqual([p.hidden, p.showResetTime], [["codex"], true]);
+  assert.deepEqual([p.hidden, p.showRemaining], [["codex"], true]);
   assert.equal(inPanel(togglePanel(p, "claude"), "claude"), true);
 });
 test("spend on the bar: default until chosen, then the choice wins", () => {
@@ -109,7 +82,7 @@ test("spend on the bar: default until chosen, then the choice wins", () => {
 });
 test("every existing toggle keeps the new keys", () => {
   const p = toggleFolded(togglePanel(effectivePrefs(null, undefined), "pi"), "claude");
-  for (const q of [toggleProvider(p, "codex"), toggleWindow(p, "claude", "session"), toggleShowResetTime(p), toggleShowBars(p), toggleOnBar(p, "calls")]) {
+  for (const q of [toggleProvider(p, "codex"), toggleWindow(p, "claude", "session"), toggleShowRemaining(p), toggleOnBar(p, "calls")]) {
     assert.deepEqual([q.panelHidden, q.folded], [["pi"], ["claude"]]);
   }
 });
@@ -131,7 +104,7 @@ test("a window off the bar by default: shown only once ticked, untouched by the 
 });
 
 test("old saved prefs and presets read as before: no window ticked on, and the opt-out list still works", () => {
-  const old = { hidden: [], hiddenWindows: ["claude:session"], showResetTime: true };
+  const old = { hidden: [], hiddenWindows: ["claude:session"] };
   const p = effectivePrefs(old, undefined);
   assert.deepEqual(p.shownWindows, []);
   assert.deepEqual([isShown(p, "claude", "session"), isShown(p, "claude", "weekly_all"), isShown(p, "agy", "3p-weekly", OFF_BAR)], [false, true, false]);
@@ -141,7 +114,35 @@ test("old saved prefs and presets read as before: no window ticked on, and the o
 
 test("every toggle keeps the windows ticked on", () => {
   const p = toggleWindow(effectivePrefs(null, undefined), "agy", "3p-5h", OFF_BAR);
-  for (const q of [toggleProvider(p, "codex"), toggleWindow(p, "claude", "session"), toggleShowResetTime(p), toggleShowBars(p), toggleOnBar(p, "calls"), togglePanel(p, "pi"), toggleFolded(p, "claude"), toggleSpendOnBar(p, "pi", false)]) {
+  for (const q of [toggleProvider(p, "codex"), toggleWindow(p, "claude", "session"), toggleShowRemaining(p), toggleOnBar(p, "calls"), togglePanel(p, "pi"), toggleFolded(p, "claude"), toggleSpendOnBar(p, "pi", false)]) {
     assert.deepEqual(q.shownWindows, ["agy:3p-5h"]);
   }
+});
+
+test("showRemaining is off unless saved, and toggleShowRemaining flips only that choice", () => {
+  const p = effectivePrefs({ hidden: ["codex"] }, null);
+  assert.equal(p.showRemaining, false);
+  const on = toggleShowRemaining(p);
+  assert.deepEqual(on, { ...p, showRemaining: true });
+  assert.equal(toggleShowRemaining(on).showRemaining, false);
+  assert.equal(effectivePrefs({ showRemaining: true }, null).showRemaining, true);
+});
+
+test("isWindowShown follows window choices independently of the provider bar toggle", () => {
+  const p = { hidden: ["claude", "agy"], hiddenWindows: ["claude:session"], shownWindows: ["agy:3p-5h"] };
+  assert.equal(isWindowShown(p, "claude", "session"), false);
+  assert.equal(isWindowShown(p, "claude", "weekly_all"), true);
+  assert.equal(isWindowShown(p, "agy", "3p-5h", true), true);
+  assert.equal(isWindowShown(p, "agy", "3p-weekly", true), false);
+});
+
+test("barAlign defaults to left, switches between left/center/right, and ignores unknown values", () => {
+  const p = effectivePrefs({ hidden: ["codex"] }, null);
+  assert.equal(p.barAlign, "left");
+  const centered = setBarAlign(p, "center");
+  assert.deepEqual(centered, { ...p, barAlign: "center" });
+  assert.equal(setBarAlign(centered, "right").barAlign, "right");
+  assert.equal(setBarAlign(centered, "bogus").barAlign, "center");
+  assert.equal(effectivePrefs({ barAlign: "right" }, null).barAlign, "right");
+  assert.equal(effectivePrefs({ barAlign: "invalid" }, null).barAlign, "left");
 });

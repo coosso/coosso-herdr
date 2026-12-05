@@ -1,5 +1,5 @@
 import { timeLeft, level, pace, ago, tokens } from "./format.js";
-import { isShown, inPanel, isFolded, spendOnBar, effectivePrefs } from "./prefs.js";
+import { isShown, isWindowShown, inPanel, isFolded, spendOnBar, effectivePrefs } from "./prefs.js";
 import { PROVIDERS } from "../providers/index.js";
 
 const STALE_AFTER_S = 15 * 60;
@@ -16,7 +16,7 @@ const usedThisWeek = (reading) => reading?.spend?.week > 0;
 const isStale = (reading, now) => now - reading.observedAt > STALE_AFTER_S;
 const shownReading = (st) => (st?.report?.status === "ok" ? st.report : st?.lastGood ?? null);
 
-export function segmentView(w, now, showResetTime = false) {
+export function segmentView(w, now) {
   if (passed(w, now)) {
     return { id: w.id, short: w.short, text: NO_READING, brief: NO_READING, level: "ok", fill: 0, tick: null, expired: true };
   }
@@ -26,7 +26,7 @@ export function segmentView(w, now, showResetTime = false) {
   return {
     id: w.id,
     short: w.short,
-    text: showResetTime ? `${w.percent}%${timeToReset}` : brief,
+    text: brief,
     brief,
     level: lv,
     fill: fillOf(w.percent),
@@ -39,24 +39,29 @@ const capitalized = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const VERDICT = { "on pace": "you're on pace", ahead: "you're using it up too fast", under: "you have room to spare" };
 
-function tickHint(percent, p) {
+function tickHint(usedPercent, shownPercent, p, remaining = false) {
   if (!p) return null;
-  return `Tick: ${Math.round(p.elapsed * 100)}% of the time has passed.\nYou've used ${percent}%, so ${VERDICT[p.verdict]}.`;
+  if (remaining) {
+    return `Tick: ${Math.round((1 - p.elapsed) * 100)}% of the time is left.\nYou have ${shownPercent}% left, so ${VERDICT[p.verdict]}.`;
+  }
+  return `Tick: ${Math.round(p.elapsed * 100)}% of the time has passed.\nYou've used ${usedPercent}%, so ${VERDICT[p.verdict]}.`;
 }
 
-function cardRow(w, now) {
+function cardRow(w, now, remaining = false) {
   if (passed(w, now)) {
     return { id: w.id, long: w.long, percent: NO_READING, level: "ok", fill: 0, tick: null, hint: null, left: "", detail: "reset, waiting for a new reading" };
   }
   const p = pace(w, now);
+  const used = Math.min(100, Math.max(0, w.percent));
+  const shown = remaining ? 100 - used : w.percent;
   return {
     id: w.id,
     long: w.long,
-    percent: `${w.percent}%`,
+    percent: `${shown}%`,
     level: level(w.percent),
-    fill: fillOf(w.percent),
-    tick: p?.elapsed ?? null,
-    hint: tickHint(w.percent, p),
+    fill: fillOf(shown),
+    tick: p == null ? null : remaining ? 1 - p.elapsed : p.elapsed,
+    hint: tickHint(w.percent, shown, p, remaining),
     left: w.resetsAt != null ? timeLeft(w.resetsAt - now) : "",
     detail: "",
   };
@@ -129,17 +134,19 @@ const planOf = (report) => (report?.status === "ok" && report.plan ? capitalized
 
 function limitsGroup(p, st, now, prefs) {
   const { report = null, lastGood = null } = st ?? {};
-  const windows = (report?.status === "ok" ? report.windows : lastGood?.windows) ?? [];
+  const allWindows = (report?.status === "ok" ? report.windows : lastGood?.windows) ?? [];
+  const windows = allWindows.filter((w) => isWindowShown(prefs, p.id, w.id, w.offBarByDefault === true));
+  const remaining = prefs.showRemaining === true;
   const closest = tightest(windows, now);
   const plan = planOf(report);
   return {
     providerId: p.id, name: p.name, icon: p.icon,
     plan,
     ...(report ? readingStatus(report, lastGood, now) : LOADING),
-    rows: report ? windows.map((w) => cardRow(w, now)) : [],
+    rows: report ? windows.map((w) => cardRow(w, now, remaining)) : [],
     kind: "limits",
     folded: isFolded(prefs, p.id),
-    summary: report && closest ? cardRow(closest, now) : null,
+    summary: report && closest ? cardRow(closest, now, remaining) : null,
     foldedLabel: foldedLabel(p.name, plan, closest),
   };
 }
@@ -197,7 +204,7 @@ function limitsBarGroup(p, st, now, prefs, active) {
   const { mark, source } = barReading(st?.report ?? null, st?.lastGood ?? null);
   const segments = (source?.windows ?? [])
     .filter((w) => isShown(prefs, p.id, w.id, w.offBarByDefault === true))
-    .map((w) => segmentView(w, now, prefs.showResetTime));
+    .map((w) => segmentView(w, now));
   const dim = mark === FAILED_MARK || (source != null && isStale(source, now));
   return { providerId: p.id, name: p.name, icon: p.icon, mark, dim, segments, ...tagged(p), ...marked(p, active) };
 }
@@ -238,8 +245,8 @@ const activeWidth = (g) => (g.active ? ACTIVE_DOT_W : 0);
 
 const groupWidth = (g, density) => GROUP_W + tagWidth(g) + activeWidth(g) + (g.spend != null ? spendWidth(g) : 0) + g.segments.reduce((a, s) => a + segmentWidth(s, density), 0);
 
-export function chooseDensity(model, widthPx, showBars = true) {
-  const steps = showBars ? [DENSITY.FULL, DENSITY.NO_BARS, DENSITY.NO_LABELS, DENSITY.BRIEF] : [DENSITY.NO_BARS, DENSITY.NO_LABELS, DENSITY.BRIEF];
+export function chooseDensity(model, widthPx) {
+  const steps = [DENSITY.FULL, DENSITY.NO_BARS, DENSITY.NO_LABELS, DENSITY.BRIEF];
   return steps.find((d) => model.groups.reduce((sum, g) => sum + groupWidth(g, d), 0) <= widthPx) ?? DENSITY.BRIEF;
 }
 

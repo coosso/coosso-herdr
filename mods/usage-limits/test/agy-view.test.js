@@ -44,10 +44,17 @@ test("settings: every window listed, the others' boxes unticked until ticked, an
   assert.equal(agyRow(toggleWindow(DEFAULTS, "agy", "3p-weekly", true)).windows[3].on, true);
 });
 
-test("panel: every window, the others' too, with the reading's age and no plan", () => {
+test("panel: Gemini's windows by default, others' join when ticked, and showRemaining flips to left", () => {
   const g = cardModel(STATES(), NOW, PROVIDERS, DEFAULTS).groups.find((x) => x.providerId === "agy");
   assert.deepEqual([g.plan, g.status, g.dim], [null, "updated 5 min ago", false]);
-  assert.deepEqual(g.rows.map((r) => [r.long, r.percent]), [["5-hour", "10%"], ["Weekly", "60%"], ["5-hour · others", "50%"], ["Weekly · others", "0%"]]);
+  assert.deepEqual(g.rows.map((r) => [r.long, r.percent]), [["5-hour", "10%"], ["Weekly", "60%"]]);
+
+  const withOthers = toggleWindow(toggleWindow(DEFAULTS, "agy", "3p-5h", true), "agy", "3p-weekly", true);
+  const gAll = cardModel(STATES(), NOW, PROVIDERS, withOthers).groups.find((x) => x.providerId === "agy");
+  assert.deepEqual(gAll.rows.map((r) => [r.long, r.percent]), [["5-hour", "10%"], ["Weekly", "60%"], ["5-hour · others", "50%"], ["Weekly · others", "0%"]]);
+
+  const gLeft = cardModel(STATES(), NOW, PROVIDERS, { ...withOthers, showRemaining: true }).groups.find((x) => x.providerId === "agy");
+  assert.deepEqual(gLeft.rows.map((r) => [r.long, r.percent]), [["5-hour", "90%"], ["Weekly", "40%"], ["5-hour · others", "50%"], ["Weekly · others", "100%"]]);
 });
 
 test("an old reading is dimmed on the bar and in the panel", () => {

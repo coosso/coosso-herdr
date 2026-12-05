@@ -1,8 +1,9 @@
 // Pure analytics for Insights. No host imports: this file runs under Node too.
 // Local calendar dates are used everywhere; no UTC day arithmetic.
 
-export const PERIODS = ["week", "month", "year", "all"];
+export const PERIODS = ["week", "month", "all"];
 export const HEATMAP_MODES = ["daily", "weekly", "cumulative"];
+export const MODEL_METRICS = ["tokens", "requests", "cost"];
 export const PRESENTATION_VERSION = 1;
 // Machine filter value for rows from this computer. Remote machine names never
 // contain "/", so this cannot collide with one.
@@ -216,6 +217,29 @@ export function formatCompact(value) {
   return sign + formatInt(absolute);
 }
 
+export function formatCost(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return "$0.00";
+  if (number < 0.01) {
+    const text = number.toFixed(4).replace(/0+$/, "");
+    return `$${text.endsWith(".") ? `${text}00` : text}`;
+  }
+  const fixed = number.toFixed(2);
+  const [whole, frac] = fixed.split(".");
+  return `$${formatInt(Number(whole))}.${frac}`;
+}
+
+export function formatCostCompact(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return "$0";
+  if (number >= 999.5) return `$${formatCompact(number)}`;
+  if (number >= 100) return `$${Math.round(number)}`;
+  if (number >= 10) return `$${number.toFixed(1).replace(/\.0$/, "")}`;
+  if (number >= 0.01) return `$${number.toFixed(2).replace(/\.?0+$/, "")}`;
+  const text = number.toFixed(4).replace(/\.?0+$/, "");
+  return text === "0" ? "$0" : `$${text}`;
+}
+
 export function formatPercent(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return "—";
@@ -323,6 +347,12 @@ export function rowTokenTotal(rowOrTokens, includeCache = true) {
   return tokenTotal(rowOrTokens, includeCache);
 }
 
+export function rowMetricValue(row, metric = "tokens", includeCache = true) {
+  if (metric === "requests") return finite(row?.messages);
+  if (metric === "cost") return finite(row?.cost);
+  return rowTokenTotal(row, includeCache);
+}
+
 export function sumTokens(rows, includeCache = true) {
   let input = 0;
   let output = 0;
@@ -331,6 +361,7 @@ export function sumTokens(rows, includeCache = true) {
   let reasoning = 0;
   let total = 0;
   let messages = 0;
+  let cost = 0;
   let activeMs = 0;
   let longestTaskMs = 0;
   const sessions = new Set();
@@ -346,6 +377,7 @@ export function sumTokens(rows, includeCache = true) {
       ? tokens.input + tokens.output + (includeCache ? tokens.cacheRead + tokens.cacheWrite : 0)
       : tokens.total;
     messages += finite(row?.messages);
+    cost += finite(row?.cost);
     activeMs += finite(row?.activeMs);
     longestTaskMs = Math.max(longestTaskMs, finite(row?.longestTaskMs));
     if (row?.session) sessions.add(row.session);
@@ -359,6 +391,7 @@ export function sumTokens(rows, includeCache = true) {
     reasoning,
     total,
     messages,
+    cost,
     activeMs,
     longestTaskMs,
     sessions: sessions.size,
@@ -487,37 +520,24 @@ export function periodRange(period = "all", options = {}) {
   const selectedYear = Number.isInteger(options.year) ? options.year : currentYear;
 
   if (period === "week") {
-    const start = startOfWeek(today, weekStartsOn);
+    const start = addDays(today, -6);
     return {
       period: "week",
       start,
       end: today,
-      previous: { start: addDays(start, -7), end: addDays(today, -7) },
-      label: `Week of ${dayLabel(start, { year: false })}`,
+      previous: { start: addDays(today, -13), end: addDays(today, -7) },
+      label: "Last 7 days",
     };
   }
 
   if (period === "month") {
-    const start = `${today.slice(0, 7)}-01`;
-    const date = parseDay(today);
+    const start = addDays(today, -29);
     return {
       period: "month",
       start,
       end: today,
-      previous: { start: addMonthsClamped(start, -1), end: addMonthsClamped(today, -1) },
-      label: `${MONTHS_LONG[date.getMonth()]} ${date.getFullYear()}`,
-    };
-  }
-
-  if (period === "year") {
-    const start = `${selectedYear}-01-01`;
-    const end = selectedYear >= currentYear ? today : `${selectedYear}-12-31`;
-    return {
-      period: "year",
-      start,
-      end,
-      previous: { start: `${selectedYear - 1}-01-01`, end: addYearsClamped(end, -1) },
-      label: String(selectedYear),
+      previous: { start: addDays(today, -59), end: addDays(today, -30) },
+      label: "Last 30 days",
     };
   }
 
@@ -633,6 +653,7 @@ function topKey(map) {
 
 export function leaderboard(rows, previousRows, options = {}) {
   const groupBy = options.groupBy === "provider" ? "provider" : "model";
+  const metric = MODEL_METRICS.includes(options.metric) ? options.metric : "tokens";
   const includeCache = options.includeCache !== false;
   const hasPrevious = Array.isArray(previousRows);
   const groups = new Map();
@@ -642,11 +663,13 @@ export function leaderboard(rows, previousRows, options = {}) {
     const name = displayName(row?.[groupBy], groupBy);
     let group = groups.get(name);
     if (!group) {
-      group = { name, tokens: 0, rows: 0, messages: 0, longestTaskMs: 0, sessions: new Set(), providers: new Map(), models: new Map() };
+      group = { name, tokens: 0, cost: 0, rows: 0, messages: 0, longestTaskMs: 0, sessions: new Set(), providers: new Map(), models: new Map() };
       groups.set(name, group);
     }
     const tokens = rowTokenTotal(row, includeCache);
+    const value = rowMetricValue(row, metric, includeCache);
     group.tokens += tokens;
+    group.cost += finite(row?.cost);
     group.rows += 1;
     group.messages += finite(row?.messages);
     group.longestTaskMs = Math.max(group.longestTaskMs, finite(row?.longestTaskMs));
@@ -656,10 +679,10 @@ export function leaderboard(rows, previousRows, options = {}) {
     }
     if (groupBy === "model") {
       const provider = displayName(row?.provider, "provider");
-      group.providers.set(provider, (group.providers.get(provider) ?? 0) + tokens);
+      group.providers.set(provider, (group.providers.get(provider) ?? 0) + value);
     } else {
       const model = displayName(row?.model, "model");
-      group.models.set(model, (group.models.get(model) ?? 0) + tokens);
+      group.models.set(model, (group.models.get(model) ?? 0) + value);
     }
   }
 
@@ -667,14 +690,22 @@ export function leaderboard(rows, previousRows, options = {}) {
   if (hasPrevious) {
     for (const row of previousRows) {
       const name = displayName(row?.[groupBy], groupBy);
-      previousTotals.set(name, (previousTotals.get(name) ?? 0) + rowTokenTotal(row, includeCache));
+      previousTotals.set(name, (previousTotals.get(name) ?? 0) + rowMetricValue(row, metric, includeCache));
     }
   }
 
   let totalTokens = 0;
-  for (const group of groups.values()) totalTokens += group.tokens;
+  let totalRequests = 0;
+  let totalCost = 0;
+  for (const group of groups.values()) {
+    totalTokens += group.tokens;
+    totalRequests += group.messages;
+    totalCost += group.cost;
+  }
+  const totalValue = metric === "requests" ? totalRequests : metric === "cost" ? totalCost : totalTokens;
 
   const entries = [...groups.values()].map((group) => {
+    const value = metric === "requests" ? group.messages : metric === "cost" ? group.cost : group.tokens;
     const previous = hasPrevious ? (previousTotals.get(group.name) ?? 0) : null;
     const sublabel = groupBy === "model"
       ? (group.providers.size > 1 ? `${topKey(group.providers)} +${group.providers.size - 1}` : topKey(group.providers))
@@ -684,27 +715,34 @@ export function leaderboard(rows, previousRows, options = {}) {
       sublabel,
       provider: groupBy === "model" ? topKey(group.providers) : group.name,
       tokens: group.tokens,
+      requests: group.messages,
+      cost: group.cost,
+      value,
       rows: group.rows,
       messages: group.messages,
       longestTaskMs: group.longestTaskMs,
       sessions: group.sessions.size,
-      share: totalTokens > 0 ? group.tokens / totalTokens : 0,
-      sharePct: totalTokens > 0 ? (group.tokens / totalTokens) * 100 : 0,
+      share: totalValue > 0 ? value / totalValue : 0,
+      sharePct: totalValue > 0 ? (value / totalValue) * 100 : 0,
       previous,
-      change: compareChange(group.tokens, previous ?? 0, hasPrevious),
+      change: compareChange(value, previous ?? 0, hasPrevious),
     };
   });
 
-  entries.sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
+  entries.sort((a, b) => b.value - a.value || b.tokens - a.tokens || a.name.localeCompare(b.name));
   entries.forEach((entry, index) => { entry.rank = index + 1; });
 
   const limit = options.limit === undefined ? 10 : Math.max(0, Math.floor(Number(options.limit) || 0));
   return {
     groupBy,
+    metric,
     entries: limit > 0 ? entries.slice(0, limit) : entries,
     allEntries: entries,
     totalGroups: entries.length,
     totalTokens,
+    totalRequests,
+    totalCost,
+    totalValue,
     totalSessions: allSessions.size,
     hasPrevious,
     limit,
@@ -712,13 +750,16 @@ export function leaderboard(rows, previousRows, options = {}) {
 }
 
 /**
- * Weekly stacked model usage over a trailing window. Buckets each week's
- * tokens per model, keeps the top models, and folds the rest into "Other".
- * Pure presentation data: no row identity, only names and token totals.
+ * Stacked model usage over the selected period: daily for week/month,
+ * monthly for year, and trailing 26 weeks for all-time. Buckets each slot's
+ * selected metric (tokens, requests, or cost) per model, keeps the top models,
+ * and folds the rest into "Other". Pure presentation data: no row identity.
  */
 export function buildModelSeries(rows, options = {}) {
   const weekStartsOn = options.weekStartsOn === 1 ? 1 : 0;
   const includeCache = options.includeCache !== false;
+  const metric = MODEL_METRICS.includes(options.metric) ? options.metric : "tokens";
+  const period = PERIODS.includes(options.period) ? options.period : "all";
   const weekCount = Math.max(1, Math.floor(Number(options.weeks) || 26));
   const limit = Math.max(1, Math.floor(Number(options.limit) || 7));
   const endDay = isDay(options.endDay)
@@ -726,23 +767,54 @@ export function buildModelSeries(rows, options = {}) {
     : isDay(options.today)
       ? options.today
       : todayKey();
-  const endWeekStart = startOfWeek(endDay, weekStartsOn);
-  const startDay = addDays(endWeekStart, -(weekCount - 1) * 7);
+
+  let granularity = "week";
+  let startDay;
+  let bucketKey;
+  const slots = [];
+
+  if (period === "week" || period === "month") {
+    granularity = "day";
+    const totalDays = period === "week" ? 7 : 30;
+    startDay = isDay(options.startDay) ? options.startDay : addDays(endDay, -(totalDays - 1));
+    bucketKey = (day) => day;
+    for (let index = 0; index < totalDays; index += 1) {
+      const day = addDays(startDay, index);
+      slots.push({
+        start: day,
+        label: dayLabel(day, { year: false }),
+        tooltipTitle: dayLabel(day, { weekday: true }),
+      });
+    }
+  } else {
+    const endWeekStart = startOfWeek(endDay, weekStartsOn);
+    startDay = addDays(endWeekStart, -(weekCount - 1) * 7);
+    bucketKey = (day) => startOfWeek(day, weekStartsOn);
+    for (let index = 0; index < weekCount; index += 1) {
+      const weekStart = addDays(startDay, index * 7);
+      slots.push({
+        start: weekStart,
+        label: dayLabel(weekStart, { year: false }),
+        tooltipTitle: `Week of ${dayLabel(weekStart)}`,
+      });
+    }
+  }
 
   const modelTotals = new Map();
-  const weekly = new Map();
+  const buckets = new Map();
   for (const row of rows ?? []) {
     if (!isDay(row?.day) || row.day < startDay || row.day > endDay) continue;
     const name = displayName(row?.model, "model");
-    const tokens = rowTokenTotal(row, includeCache);
-    modelTotals.set(name, (modelTotals.get(name) ?? 0) + tokens);
-    const weekStart = startOfWeek(row.day, weekStartsOn);
-    let bucket = weekly.get(weekStart);
+    const value = rowMetricValue(row, metric, includeCache);
+    if (value <= 0) continue;
+    modelTotals.set(name, (modelTotals.get(name) ?? 0) + value);
+    const key = bucketKey(row.day);
+    let bucket = buckets.get(key);
     if (!bucket) {
       bucket = new Map();
-      weekly.set(weekStart, bucket);
+      buckets.set(key, bucket);
     }
-    bucket.set(name, (bucket.get(name) ?? 0) + tokens);
+    bucket.set(name, (bucket.get(name) ?? 0) + value);
   }
 
   const top = [...modelTotals.entries()]
@@ -755,33 +827,36 @@ export function buildModelSeries(rows, options = {}) {
   let maxTotal = 0;
   let windowTotal = 0;
   let hasOther = false;
-  for (let index = 0; index < weekCount; index += 1) {
-    const weekStart = addDays(startDay, index * 7);
-    const bucket = weekly.get(weekStart);
+  for (const slot of slots) {
+    const bucket = buckets.get(slot.start);
     const segments = [];
     let total = 0;
     for (const name of top) {
-      const tokens = bucket?.get(name) ?? 0;
-      if (tokens > 0) segments.push({ name, tokens });
-      total += tokens;
+      const value = bucket?.get(name) ?? 0;
+      if (value > 0) segments.push({ name, value, tokens: metric === "tokens" ? value : 0 });
+      total += value;
     }
     let other = 0;
     if (bucket) {
-      for (const [name, tokens] of bucket) {
-        if (!keep.has(name)) other += tokens;
+      for (const [name, value] of bucket) {
+        if (!keep.has(name)) other += value;
       }
     }
     if (other > 0) {
       hasOther = true;
-      segments.push({ name: "Other", tokens: other });
+      segments.push({ name: "Other", value: other, tokens: metric === "tokens" ? other : 0 });
       total += other;
     }
     if (total > maxTotal) maxTotal = total;
     windowTotal += total;
-    weeks.push({ start: weekStart, total, segments });
+    weeks.push({ start: slot.start, label: slot.label, tooltipTitle: slot.tooltipTitle, total, segments });
   }
 
   return {
+    metric,
+    period,
+    periodLabel: options.periodLabel ?? null,
+    granularity,
     weeks,
     models: hasOther ? [...top, "Other"] : top,
     maxTotal,
@@ -937,6 +1012,7 @@ function resolvedDashboardOptions(options = {}, fallbackToday = todayKey()) {
     period: PERIODS.includes(options.period) ? options.period : "all",
     year: Number.isInteger(options.year) ? options.year : Number(today.slice(0, 4)),
     heatmapMode: HEATMAP_MODES.includes(options.heatmapMode) ? options.heatmapMode : "daily",
+    modelMetric: MODEL_METRICS.includes(options.modelMetric) ? options.modelMetric : "tokens",
     leaderboardGroup: options.leaderboardGroup === "provider" ? "provider" : "model",
     selectedDay: isDay(options.selectedDay) ? options.selectedDay : today,
     today,
@@ -953,7 +1029,7 @@ export function deriveDashboard(snapshot, options = {}) {
   // Unlike the facet filters, the machine filter selects which usage exists at
   // all, so lifetime totals, streaks, and the heatmap follow it too.
   const rows = filterRowsByMachine(Array.isArray(snapshot?.rows) ? snapshot.rows : [], settings.filters.machine);
-  const { filters, period, year, heatmapMode, leaderboardGroup, today } = settings;
+  const { filters, period, year, heatmapMode, modelMetric, leaderboardGroup, today } = settings;
   const years = availableYears(rows, today);
   const includeCache = config.includeCache;
   // Token usage (metrics, heatmap, day detail) always covers everything;
@@ -975,12 +1051,17 @@ export function deriveDashboard(snapshot, options = {}) {
   const totals = sumTokens(periodRows, includeCache);
   const leaders = leaderboard(periodRows, previousRows, {
     groupBy: leaderboardGroup,
+    metric: modelMetric,
     includeCache,
     limit: 10,
   });
   const modelSeries = buildModelSeries(dimensionRows, {
+    period,
+    startDay: range.start,
     endDay: range.end,
+    periodLabel: range.label,
     weekStartsOn: config.weekStartsOn,
+    metric: modelMetric,
     includeCache,
   });
 
@@ -1017,6 +1098,7 @@ export function deriveDashboard(snapshot, options = {}) {
     period,
     year,
     heatmapMode,
+    modelMetric,
     leaderboardGroup,
     includeCache,
     today,
@@ -1072,6 +1154,7 @@ export function compactDashboard(derived) {
     period: derived?.period,
     year: derived?.year,
     heatmapMode: derived?.heatmapMode,
+    modelMetric: derived?.modelMetric ?? "tokens",
     leaderboardGroup: derived?.leaderboardGroup,
     includeCache: derived?.includeCache,
     today: derived?.today,
@@ -1100,9 +1183,13 @@ export function compactDashboard(derived) {
     },
     leaders: {
       groupBy: leaders.groupBy,
+      metric: leaders.metric ?? "tokens",
       entries: leaders.entries ?? [],
       totalGroups: leaders.totalGroups ?? 0,
       totalTokens: leaders.totalTokens ?? 0,
+      totalRequests: leaders.totalRequests ?? 0,
+      totalCost: leaders.totalCost ?? 0,
+      totalValue: leaders.totalValue ?? leaders.totalTokens ?? 0,
       totalSessions: leaders.totalSessions ?? 0,
       hasPrevious: Boolean(leaders.hasPrevious),
       limit: leaders.limit ?? 0,
@@ -1274,12 +1361,12 @@ export function isPresentation(value) {
 
 export function heatmapTooltip(cell, mode = "daily") {
   if (!cell || cell.future) return "";
-  const exact = formatInt(cell.value);
+  const amount = `${formatCompact(cell.value)} tokens`;
   if (mode === "weekly") {
-    return `Week of ${dayLabel(cell.weekStart, { year: false })}: ${exact} tokens · ${formatInt(cell.weekSessions)} sessions`;
+    return `Week of ${dayLabel(cell.weekStart, { year: false })}\n${amount}`;
   }
   if (mode === "cumulative") {
-    return `Through ${dayLabel(cell.date, { weekday: true })}: ${exact} tokens · ${formatInt(cell.cumulativeSessions)} sessions`;
+    return `Through ${dayLabel(cell.date, { year: false })}\n${amount}`;
   }
-  return `${dayLabel(cell.date, { weekday: true })}: ${exact} tokens · ${formatInt(cell.dailySessions)} sessions`;
+  return `${dayLabel(cell.date, { year: false })}\n${amount}`;
 }

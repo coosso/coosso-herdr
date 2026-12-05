@@ -1,11 +1,13 @@
 const listOf = (p, key) => [...(p?.[key] ?? [])];
+const BAR_ALIGNS = ["left", "center", "right"];
+const DEFAULT_BAR_ALIGN = "left";
 
 const normalize = (p) => ({
   hidden: listOf(p, "hidden"),
   hiddenWindows: listOf(p, "hiddenWindows"),
   shownWindows: listOf(p, "shownWindows"),
-  showResetTime: p?.showResetTime === true,
-  showBars: p?.showBars !== false,
+  showRemaining: p?.showRemaining === true,
+  barAlign: BAR_ALIGNS.includes(p?.barAlign) ? p.barAlign : DEFAULT_BAR_ALIGN,
   sessionOnBar: listOf(p, "sessionOnBar"),
   panelHidden: listOf(p, "panelHidden"),
   folded: listOf(p, "folded"),
@@ -18,11 +20,15 @@ export function effectivePrefs(saved, layoutPresets) {
 
 const windowKey = (providerId, windowId) => `${providerId}:${windowId}`;
 
-export function isShown(prefs, providerId, windowId, offBarByDefault = false) {
-  if (prefs.hidden.includes(providerId)) return false;
-  if (windowId == null) return true;
+export function isWindowShown(prefs, providerId, windowId, offBarByDefault = false) {
   const key = windowKey(providerId, windowId);
-  return offBarByDefault ? (prefs.shownWindows ?? []).includes(key) : !prefs.hiddenWindows.includes(key);
+  return offBarByDefault ? (prefs.shownWindows ?? []).includes(key) : !(prefs.hiddenWindows ?? []).includes(key);
+}
+
+export function isShown(prefs, providerId, windowId, offBarByDefault = false) {
+  if ((prefs.hidden ?? []).includes(providerId)) return false;
+  if (windowId == null) return true;
+  return isWindowShown(prefs, providerId, windowId, offBarByDefault);
 }
 
 const flip = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -37,12 +43,13 @@ export function toggleWindow(prefs, providerId, windowId, offBarByDefault = fals
   return offBarByDefault ? { ...n, shownWindows: flip(n.shownWindows, key) } : { ...n, hiddenWindows: flip(n.hiddenWindows, key) };
 }
 
-export function toggleShowResetTime(prefs) {
-  return { ...normalize(prefs), showResetTime: !prefs.showResetTime };
+export function toggleShowRemaining(prefs) {
+  return { ...normalize(prefs), showRemaining: !prefs.showRemaining };
 }
 
-export function toggleShowBars(prefs) {
-  return { ...normalize(prefs), showBars: !prefs.showBars };
+export function setBarAlign(prefs, align) {
+  const n = normalize(prefs);
+  return { ...n, barAlign: BAR_ALIGNS.includes(align) ? align : n.barAlign };
 }
 
 export const isOnBar = (prefs, row) => prefs.sessionOnBar.includes(row);

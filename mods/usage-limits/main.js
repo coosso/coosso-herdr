@@ -1,20 +1,27 @@
 import { View } from "gpui-kit";
-import { focused, theme, props, shared, setShared } from "herdr";
+import { agents, focused, theme, props, shared, setShared } from "herdr";
 import { activeAccountId, claudeConfigDirs, marksActiveAccount, providersFor } from "./providers/index.js";
 import { KEY_PREFS, KEY_REFRESH, KEY_STATE, nowS, refreshCooling, states, viewActions } from "./actions.js";
 import { runProviderHelper, readTerminalSession } from "./io/helpers.js";
-import { PANEL, barModel, cardModel, chooseDensity, sessionNumbersWidth, wanted } from "./lib/view.js";
+import { PANEL, cardModel, wanted } from "./lib/view.js";
 import { effectivePrefs, inPanel } from "./lib/prefs.js";
-import { sessionOnBar, sessionView } from "./lib/session.js";
+import { sessionView } from "./lib/session.js";
 import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
-import { statusBar } from "./ui/bar.js";
+import { focusBar } from "./ui/focus.js";
+import { focusModel, tabAgent } from "./lib/focus.js";
 import { limitsPanel } from "./ui/panel.js";
 import { settingsPanel } from "./ui/settings.js";
 
 const FETCH_EVERY_S = 5 * 60;
 const NOT_INSTALLED_FETCH_EVERY_S = 60 * 60;
 const TICK_MS = 60 * 1000;
-const BAR_PADDING_W = 24;
+
+// The reading the bar would show for the agent's provider: the latest good one.
+function readingOf(st, agent, providers) {
+  const model = focusModel(agent, providers, null, 0);
+  const s = model?.providerId ? st[model.providerId] : null;
+  return s?.report?.status === "ok" ? s.report : s?.lastGood ?? null;
+}
 
 const sessionWanted = (prefs) => inPanel(prefs, "session") || prefs.sessionOnBar.length > 0;
 
@@ -26,7 +33,7 @@ function panelIsEmpty(view, panel, session, prefs) {
 export default class UsageLimits extends View {
   init(_props, cx) {
     Object.assign(this, {
-      width: 0, panel: PANEL.LIMITS, leftAtMs: null, hovered: null,
+      width: 0, panel: PANEL.LIMITS, open: false, hovered: null,
       providers: providersFor(props()), activeAccount: null,
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
@@ -138,12 +145,13 @@ export default class UsageLimits extends View {
     this.followFocus(cx, prefs);
     this.fetchNewlyWanted(cx, prefs);
     const t = theme();
-    const model = barModel(states(), prefs, nowS(), this.providers, this.activeAccount);
-    const numbers = sessionOnBar(this.session?.data, prefs);
-    const room = this.width ? this.width - BAR_PADDING_W - sessionNumbersWidth(numbers) : Infinity;
-    return statusBar({
-      model, numbers, density: chooseDensity(model, room, prefs.showBars), border: props()?.border,
-      panel: this.drawPanel(t, prefs), onResize: this.act.resize, onHover: this.act.hover,
+    // Only the current tab's agent (ui/focus.js); the hover panel keeps every provider.
+    const agent = tabAgent(agents(), focused());
+    const st = agent ? states() : {};
+    const model = agent ? focusModel(agent, this.providers, readingOf(st, agent, this.providers), nowS(), { remaining: prefs.showRemaining, prefs }) : null;
+    return focusBar({
+      model, border: props()?.border, align: prefs.barAlign, open: this.open,
+      panel: this.drawPanel(t, prefs), onResize: this.act.resize, onOpenChange: this.act.openChange,
     }, t);
   }
 }

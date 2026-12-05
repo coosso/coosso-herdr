@@ -51,9 +51,7 @@ export const extraScenarios = {
 
 export const BAR_PREFS = {
   defaults: undefined,
-  hiddenProvider: { hidden: ["codex"], hiddenWindows: [], showResetTime: false },
-  hiddenWindowsAndResetTime: { hidden: [], hiddenWindows: ["claude:weekly_scoped:Fable", "codex:codex:primary"], showResetTime: true },
-  resetTimeNoBars: { hidden: [], hiddenWindows: ["claude:session"], showResetTime: true, showBars: false },
+  hiddenProvider: { hidden: ["codex"], hiddenWindows: [] },
 };
 
 export const DENSITY_WIDTHS = [2000, 800, 600, 500, 400, 300, 250, 200, 160, 140, 120, 100, 60];

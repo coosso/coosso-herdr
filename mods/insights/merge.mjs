@@ -40,12 +40,14 @@ function remoteRow(raw, machine) {
   for (const field of TOKEN_FIELDS) tokens[field] = toNonNegInt(raw.tokens?.[field]);
   tokens.total = tokenTotal(tokens);
   const session = text(raw.session);
+  const cost = Number(raw.cost);
   return {
     day: raw.day,
     session: session ? `${machine}/${session}` : "",
     machine,
     tokens,
     messages: toNonNegInt(raw.messages),
+    cost: Number.isFinite(cost) && cost > 0 ? cost : 0,
     activeMs: toNonNegInt(raw.activeMs),
     longestTaskMs: toNonNegInt(raw.longestTaskMs),
     ...labels(raw),

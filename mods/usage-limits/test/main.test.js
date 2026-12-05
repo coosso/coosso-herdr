@@ -86,8 +86,8 @@ async function throughWidthsToSettings(s, widths) {
     await s.fire("root", "on_size_change", { width, height: 24 });
     await s.frame(`width ${width}`);
   }
-  await s.fire("ul-content", "on_hover", true);
-  await s.frame("hovered");
+  await s.fire("ul-panel", "on_open_change", true);
+  await s.frame("opened");
   await s.press("ul-settings");
   await s.frame("settings");
 }
@@ -108,7 +108,7 @@ const SCENARIOS = {
     await s.fire("root", "on_size_change", { width: 2000, height: 24 });
     await s.frame("wide again");
     await s.fire("root", "on_size_change", { width: 120, height: 24 });
-    for (const id of ["opt-reset-time", "opt-bars", "p-opencode-bar", "p-pi-panel"]) {
+    for (const id of ["opt-remaining-1", "p-opencode-bar", "p-pi-panel"]) {
       await s.press(id);
       await s.frame(`toggled ${id}`);
     }
@@ -175,8 +175,8 @@ const SCENARIOS = {
     s.start();
     await s.frame("first render");
     await s.frame("again");
-    await s.press("opt-bars");
-    await s.frame("a box ticked");
+    await s.press("opt-remaining-1");
+    await s.frame("a choice picked");
     return s.frames;
   },
 
@@ -259,4 +259,55 @@ test("props.border false drops the line above the bar, for a layout whose status
     await s.frame("drawn");
     assert.equal(lined(s.frames[0].tree), want, JSON.stringify(props));
   }
+});
+
+test("panel opens and closes on click only (no hover open)", async () => {
+  const popoverOpen = (tree) => tree.children[1].children[0].style.find(([name]) => name === "open")?.[1];
+  const s = session({ helpers: ALL_OK });
+  s.start();
+  await s.frame("initial");
+  assert.equal(popoverOpen(s.frames.at(-1).tree), false);
+  assert.equal(host.ids.get("ul-content")?.handlers.on_hover, undefined);
+
+  // Click opens immediately.
+  await s.fire("ul-panel", "on_open_change", true);
+  await s.frame("clicked open");
+  assert.equal(popoverOpen(s.frames.at(-1).tree), true);
+
+  // Clicking again closes immediately and resets to limits panel.
+  await s.press("ul-settings");
+  await s.frame("settings");
+  await s.fire("ul-panel", "on_open_change", false);
+  await s.frame("clicked closed");
+  assert.equal(popoverOpen(s.frames.at(-1).tree), false);
+  assert.equal(s.view.panel, "limits");
+});
+
+test("bar align picker switches between left (default), center and right with matching popover anchor", async () => {
+  const hasStyle = (tree, name) => tree.children[1].style.some(([k]) => k === name);
+  const anchorOf = (tree) => tree.children[1].children[0].style.find(([k]) => k === "anchor")?.[1];
+  const s = session({ helpers: ALL_OK });
+  s.start();
+  await s.frame("initial left");
+  assert.equal(hasStyle(s.frames.at(-1).tree, "justify_start"), true);
+  assert.equal(anchorOf(s.frames.at(-1).tree), "bottom_left");
+
+  await s.fire("ul-panel", "on_open_change", true);
+  await s.press("ul-settings");
+  await s.frame("settings");
+
+  await s.press("opt-align-1");
+  await s.frame("center");
+  assert.equal(hasStyle(s.frames.at(-1).tree, "justify_center"), true);
+  assert.equal(anchorOf(s.frames.at(-1).tree), "bottom_center");
+
+  await s.press("opt-align-2");
+  await s.frame("right");
+  assert.equal(hasStyle(s.frames.at(-1).tree, "justify_end"), true);
+  assert.equal(anchorOf(s.frames.at(-1).tree), "bottom_right");
+
+  await s.press("opt-align-0");
+  await s.frame("back to left");
+  assert.equal(hasStyle(s.frames.at(-1).tree, "justify_start"), true);
+  assert.equal(anchorOf(s.frames.at(-1).tree), "bottom_left");
 });

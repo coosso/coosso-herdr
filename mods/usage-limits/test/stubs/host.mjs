@@ -45,11 +45,19 @@ export const v_flex = () => element("v_flex");
 export const svg = (path) => element("svg", [path]);
 export const image = (path) => element("image", [path]);
 export const HoverCard = { new: (id) => element("HoverCard", [id]) };
+export const Popover = {
+  new: (id) => {
+    const el = element("Popover", [id]);
+    host.ids.set(id, nodeOf(el));
+    return el;
+  },
+};
 
 const THEME = new Proxy({}, { get: (_target, key) => (typeof key === "string" && !key.startsWith("ansi") ? `theme.${key}` : undefined) });
 export const theme = () => THEME;
 export const props = () => host.props;
 export const focused = () => host.focused;
+export const agents = () => host.agents ?? [];
 export const appHome = () => "/app";
 export const shared = (key) => host.shared[key] ?? null;
 export const setShared = (key, value) => {
@@ -65,7 +73,15 @@ export function fakeCx() {
   const cx = { pending: [], notified: 0, timers: [] };
   cx.spawn = (run) => { cx.pending.push(run(cx)); };
   cx.notify = () => { cx.notified += 1; };
-  cx.timer = { every: (ms, run) => { cx.timers.push([ms, run]); } };
+  cx.timer = {
+    every: (ms, run) => { cx.timers.push([ms, run]); },
+    after: (ms, run) => {
+      const entry = { ms, run, cancelled: false };
+      cx.afterTimers.push(entry);
+      return { cancel() { entry.cancelled = true; } };
+    },
+  };
+  cx.afterTimers = [];
   return cx;
 }
 
