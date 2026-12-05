@@ -37,10 +37,10 @@ test("one row: the 5-hour window and the plain weekly one", () => {
   assert.equal(m.rows.length, 1);
   const { tick: fiveTick, ...five } = m.rows[0].five;
   assert.deepEqual(five, { fill: 0.36, level: "ok", left: "2h 15m", percent: 36 });
-  assert.ok(Math.abs(fiveTick - (1 - 2.25 / 5)) < 1e-9);
+  assert.ok(Math.abs(fiveTick - 2.25 / 5) < 1e-9);
   assert.equal(m.rows[0].week.left, "3d 4h");
   assert.equal(m.rows[0].week.percent, 23);
-  assert.ok(Math.abs(m.rows[0].week.tick - (1 - 76 / 168)) < 1e-9);
+  assert.ok(Math.abs(m.rows[0].week.tick - 76 / 168) < 1e-9);
 });
 
 test("a missing or passed window draws an empty bar with a dash", () => {
@@ -67,7 +67,7 @@ test("Antigravity gets two rows: its own models, then the others", () => {
   assert.equal(m.rows[1].five.left, "1h 0m");
 });
 
-test("with remaining, the bar shows what's left and the tick the time left", () => {
+test("with remaining, the bar shows what's left and the tick the time passed", () => {
   const reading = { windows: [
     { id: "session", short: "5h", percent: 54, resetsAt: NOW + 2 * HOUR, durationSec: 5 * HOUR },
     { id: "weekly_all", short: "wk", percent: 92, resetsAt: NOW + 84 * HOUR, durationSec: 168 * HOUR },
@@ -77,8 +77,8 @@ test("with remaining, the bar shows what's left and the tick the time left", () 
   assert.equal(used.five.percent, 54);
   assert.equal(left.five.percent, 46);
   assert.ok(Math.abs(left.five.fill - 0.46) < 1e-9);
-  assert.ok(Math.abs(used.five.tick - 0.6) < 1e-9);
-  assert.ok(Math.abs(left.five.tick - 0.4) < 1e-9);
+  assert.ok(Math.abs(used.five.tick - 0.4) < 1e-9);
+  assert.ok(Math.abs(left.five.tick - 0.6) < 1e-9);
   // The color still follows what's used: 92% used is red, though 8% is left.
   assert.equal(left.week.percent, 8);
   assert.equal(left.week.level, "hot");

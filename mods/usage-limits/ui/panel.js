@@ -2,9 +2,11 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { SESSION_TITLE, iconButton, levelColor, rule, sessionNumberColor, usageBar } from "./kit.js";
 import { limitsGroup, spendLine } from "./card.js";
+import { insightsPanelContent } from "./insights-panel.js";
 import { inPanel } from "../lib/prefs.js";
+import { PANEL } from "../lib/view.js";
 
-const PANEL_W = 340;
+const PANEL_W = 376;
 const SESSION_BAR_W = 60;
 
 export function panelShell(panel) {
@@ -44,11 +46,42 @@ function sessionPicker(panel) {
 const changeSession = (panel) => div().id("ul-change-session").text_size(11).text_color(panel.t.dim).cursor_pointer()
   .on_click((_e, cx) => panel.act.changeSession(cx)).child("Change Codex session");
 
-function footer(panel) {
+function panelSwitcher(active, act, t) {
+  const items = [
+    { key: PANEL.LIMITS, label: "Usage Limits" },
+    { key: PANEL.INSIGHTS, label: "Insights" },
+  ];
+  return h_flex().id("ul-mode-switch").flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.border).bg(t.background)
+    .children(items.map((item) => {
+      const on = active === item.key;
+      return div().id(`ul-mode-${item.key}`).px(9).py(2).rounded(5).text_size(11).whitespace_nowrap()
+        .when(on, (e) => e.bg(t.raised).text_color(t.foreground).font_medium().border_1().border_color(t.border))
+        .when(!on, (e) => e.text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => act.show(item.key, cx)))
+        .child(item.label);
+    }));
+}
+
+function footer(active, panel) {
   const { t, act, cooling } = panel;
-  return h_flex().gap(2).justify_end().items_center()
-    .child(iconButton({ id: "ul-refresh", icon: "refresh", label: cooling ? "Refreshing…" : "Refresh now", enabled: !cooling, onClick: act.refresh }, t))
-    .child(iconButton({ id: "ul-settings", icon: "gear", label: "Settings", enabled: true, onClick: (cx) => act.show("settings", cx) }, t));
+  return h_flex().gap(6).justify_between().items_center()
+    .child(panelSwitcher(active, act, t))
+    .child(h_flex().gap(2).items_center()
+      .when(active === PANEL.INSIGHTS, (e) => e.child(
+        iconButton({ id: "ul-open-insights", icon: "open-tab", label: "Open full Insights", enabled: true, onClick: act.openFullInsights }, t),
+      ))
+      .child(iconButton({ id: "ul-refresh", icon: "refresh", label: cooling ? "Refreshing…" : "Refresh now", enabled: !cooling, onClick: act.refresh }, t))
+      .child(iconButton({ id: "ul-settings", icon: "gear", label: "Open settings tab", enabled: true, onClick: act.openSettings }, t)));
+}
+
+function emptyLimitsBlock(panel) {
+  const { t, act } = panel;
+  return v_flex().py(14).gap(8).items_center()
+    .child(div().text_size(11.5).text_color(t.muted).child("No usage limits enabled for this panel."))
+    .child(div().id("ul-empty-settings").px(10).py(4).rounded(6).border_1().border_color(t.border).bg(t.raised)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).text_size(11).font_medium().text_color(t.foreground)
+      .on_click((_e, cx) => act.openSettings(cx))
+      .child("Open Settings"));
 }
 
 export function limitsPanel(model, session, panel) {
@@ -58,9 +91,21 @@ export function limitsPanel(model, session, panel) {
   if (session) body.child(sessionBlock(session, t)).child(rule(t));
   if (sessionInPanel && panel.manual) body.child(changeSession(panel));
   if (sessionInPanel && panel.choices) body.child(sessionPicker(panel)).child(rule(t));
-  model.groups.forEach((g, i) => {
-    if (i > 0) body.child(rule(t));
-    body.child(g.kind === "spend" ? spendLine(g, t) : limitsGroup(g, model.arrows, panel));
-  });
-  return body.child(rule(t)).child(footer(panel));
+  if (model.groups.length === 0 && !session && !(sessionInPanel && (panel.choices || panel.manual))) {
+    body.child(emptyLimitsBlock(panel));
+  } else {
+    model.groups.forEach((g, i) => {
+      if (i > 0) body.child(rule(t));
+      body.child(g.kind === "spend" ? spendLine(g, t) : limitsGroup(g, model.arrows, panel));
+    });
+  }
+  return body.child(rule(t)).child(footer(PANEL.LIMITS, panel));
+}
+
+export function insightsPanel(panel) {
+  const { t } = panel;
+  return panelShell(panel)
+    .child(insightsPanelContent(panel))
+    .child(rule(t))
+    .child(footer(PANEL.INSIGHTS, panel));
 }

@@ -74,6 +74,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   palette: "blue",
   includeCache: true,
   weekStartsOn: 0,
+  dayStartHour: 0,
   refreshSeconds: 60,
   sources: Object.freeze([PI_SOURCE, CODEX_SOURCE, OPENCODE_SOURCE, CLAUDE_SOURCE, ANTIGRAVITY_SOURCE]),
 });
@@ -86,6 +87,7 @@ const TOP_KEYS = new Set([
   "palette",
   "includeCache",
   "weekStartsOn",
+  "dayStartHour",
   "refreshSeconds",
   "sources",
 ]);
@@ -340,6 +342,11 @@ export function normalizeConfig(input) {
   if (weekStartsOn !== 0 && weekStartsOn !== 1) {
     fail("weekStartsOn must be 0 (Sunday) or 1 (Monday)");
   }
+  const dayStartHour =
+    input.dayStartHour === undefined ? DEFAULT_CONFIG.dayStartHour : input.dayStartHour;
+  if (!Number.isInteger(dayStartHour) || dayStartHour < 0 || dayStartHour > 23) {
+    fail("dayStartHour must be an integer from 0 to 23");
+  }
   const refreshSeconds =
     input.refreshSeconds === undefined
       ? DEFAULT_CONFIG.refreshSeconds
@@ -367,6 +374,7 @@ export function normalizeConfig(input) {
     palette,
     includeCache,
     weekStartsOn,
+    dayStartHour,
     refreshSeconds,
     sources,
   };

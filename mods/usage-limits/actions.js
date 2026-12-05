@@ -1,18 +1,44 @@
-import { setShared, shared } from "herdr";
+import { panes, run, setShared, shared } from "herdr";
 import { PANEL, hoveredAfter } from "./lib/view.js";
 import { KEY_BINDINGS } from "./lib/session-binding.js";
+import { MOD } from "./lib/mod.js";
 import { spendBarOn } from "./lib/settings.js";
-import { setBarAlign, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowRemaining, toggleSpendOnBar, toggleWindow } from "./lib/prefs.js";
+import {
+  setBarAlign,
+  setDayStartHour,
+  setInsightsMetric,
+  setInsightsPeriod,
+  toggleFolded,
+  toggleOnBar,
+  togglePanel,
+  toggleProvider,
+  toggleShowRemaining,
+  toggleSpendOnBar,
+  toggleWindow,
+} from "./lib/prefs.js";
 
 export const KEY_STATE = "usage-limits.state";
 export const KEY_PREFS = "usage-limits.prefs";
 export const KEY_REFRESH = "usage-limits.refresh";
+export const KEY_INSIGHTS = "usage-limits.insights";
 const REFRESH_COOLDOWN_S = 30;
 const SESSION_REREAD_ON_OPEN_MS = 10 * 1000;
 
 export const nowS = () => Math.floor(Date.now() / 1000);
 export const states = () => shared(KEY_STATE) ?? {};
+export const insightsState = () => shared(KEY_INSIGHTS) ?? null;
 export const refreshCooling = () => nowS() - Math.floor((shared(KEY_REFRESH) ?? 0) / 1000) < REFRESH_COOLDOWN_S;
+
+function openOrSelectModTab(mod, name, tabProps) {
+  const existing = (panes() ?? []).find((p) => p.mod === mod);
+  if (existing?.tab) {
+    run("tab.select", { id: existing.tab });
+    return;
+  }
+  const args = { name, mod };
+  if (tabProps) args.props = tabProps;
+  run("tab.new", args);
+}
 
 function sessionActions(view) {
   const reread = (cx) => {
@@ -45,14 +71,10 @@ function sessionActions(view) {
 
 function pointerActions(view) {
   return {
-    openChange(open, cx) {
-      view.open = Boolean(open);
-      if (view.open) {
-        if (Date.now() - view.sessionReadAtMs >= SESSION_REREAD_ON_OPEN_MS) view.readSession(cx);
-      } else {
-        view.hovered = null;
-        view.panel = PANEL.LIMITS;
-      }
+    hoverSection(panel, cx) {
+      view.panel = panel;
+      if (Date.now() - view.sessionReadAtMs >= SESSION_REREAD_ON_OPEN_MS) view.readSession(cx);
+      view.readInsights(cx, false);
       cx.notify();
     },
     hoverPanel(on, cx) {
@@ -76,10 +98,26 @@ function panelActions(view) {
   return {
     show(panel, cx) {
       view.panel = panel;
+      if (panel === PANEL.INSIGHTS) view.readInsights(cx, false);
+      cx.notify();
+    },
+    openSettings(cx) {
+      view.open = false;
+      view.hovered = null;
+      view.panel = PANEL.LIMITS;
+      openOrSelectModTab(MOD, "Usage Limits Settings", { mode: "settings" });
+      cx.notify();
+    },
+    openFullInsights(cx) {
+      view.open = false;
+      view.hovered = null;
+      view.panel = PANEL.LIMITS;
+      openOrSelectModTab("insights", "Insights");
       cx.notify();
     },
     refresh(cx) {
       if (!refreshCooling()) setShared(KEY_REFRESH, Date.now());
+      if (typeof view.readInsights === "function") view.readInsights(cx, true);
       cx.notify();
     },
     fold(id, cx) {
@@ -99,6 +137,19 @@ function prefsActions(view) {
     toggleRemaining: () => save(toggleShowRemaining),
     setBarAlign: (align) => save((p) => setBarAlign(p, align)),
     toggleOnBar: (row) => save((p) => toggleOnBar(p, row)),
+    setInsightsPeriod: (period, cx) => {
+      save((p) => setInsightsPeriod(p, period));
+      if (cx) cx.notify();
+    },
+    setInsightsMetric: (metric, cx) => {
+      save((p) => setInsightsMetric(p, metric));
+      if (cx) cx.notify();
+    },
+    setDayStartHour: (hour, cx) => {
+      save((p) => setDayStartHour(p, hour));
+      if (typeof view.readInsights === "function") view.readInsights(cx, true);
+      if (cx) cx.notify();
+    },
   };
 }
 

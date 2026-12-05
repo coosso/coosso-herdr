@@ -1,7 +1,7 @@
 // Pure analytics for Insights. No host imports: this file runs under Node too.
 // Local calendar dates are used everywhere; no UTC day arithmetic.
 
-export const PERIODS = ["week", "month", "all"];
+export const PERIODS = ["day", "week", "month", "all"];
 export const HEATMAP_MODES = ["daily", "weekly", "cumulative"];
 export const MODEL_METRICS = ["tokens", "requests", "cost"];
 export const PRESENTATION_VERSION = 1;
@@ -108,8 +108,15 @@ export function parseDay(value) {
   return new Date(year, month - 1, day, 12);
 }
 
-export function todayKey(now = new Date()) {
-  return dayKey(now);
+export function clampDayStartHour(value) {
+  const number = Math.floor(Number(value));
+  if (!Number.isFinite(number)) return 0;
+  return Math.max(0, Math.min(23, number));
+}
+
+export function todayKey(now = new Date(), dayStartHour = 0) {
+  const shift = clampDayStartHour(dayStartHour) * 3600 * 1000;
+  return dayKey(new Date(now.getTime() - shift));
 }
 
 export function addDays(day, count) {
@@ -309,6 +316,7 @@ export function normalizeConfig(config) {
     palette: PALETTES.includes(source.palette) ? source.palette : "blue",
     includeCache: source.includeCache !== false,
     weekStartsOn: source.weekStartsOn === 1 ? 1 : 0,
+    dayStartHour: clampDayStartHour(source.dayStartHour),
     refreshSeconds: clampRefreshSeconds(source.refreshSeconds),
     sources: Array.isArray(source.sources)
       ? source.sources
@@ -518,6 +526,16 @@ export function periodRange(period = "all", options = {}) {
   const weekStartsOn = options.weekStartsOn === 1 ? 1 : 0;
   const currentYear = Number(today.slice(0, 4));
   const selectedYear = Number.isInteger(options.year) ? options.year : currentYear;
+
+  if (period === "day") {
+    return {
+      period: "day",
+      start: today,
+      end: today,
+      previous: { start: addDays(today, -1), end: addDays(today, -1) },
+      label: "Today",
+    };
+  }
 
   if (period === "week") {
     const start = addDays(today, -6);
@@ -768,12 +786,38 @@ export function buildModelSeries(rows, options = {}) {
       ? options.today
       : todayKey();
 
+  const startHour = clampDayStartHour(options.dayStartHour);
   let granularity = "week";
   let startDay;
   let bucketKey;
   const slots = [];
 
-  if (period === "week" || period === "month") {
+  if (period === "day") {
+    startDay = endDay;
+    const dayRows = (rows ?? []).filter((row) => row?.day === endDay);
+    const hasHourly = dayRows.some((row) => row?.hourly && typeof row.hourly === "object");
+    if (hasHourly) {
+      granularity = "hour";
+      for (let i = 0; i < 24; i += 1) {
+        const h = (startHour + i) % 24;
+        const hh = String(h).padStart(2, "0");
+        slots.push({
+          key: hh,
+          start: endDay,
+          label: `${h}h`,
+          tooltipTitle: `Today ${hh}:00–${hh}:59`,
+        });
+      }
+    } else {
+      granularity = "day";
+      slots.push({
+        key: endDay,
+        start: endDay,
+        label: dayLabel(endDay, { year: false }),
+        tooltipTitle: dayLabel(endDay, { weekday: true }),
+      });
+    }
+  } else if (period === "week" || period === "month") {
     granularity = "day";
     const totalDays = period === "week" ? 7 : 30;
     startDay = isDay(options.startDay) ? options.startDay : addDays(endDay, -(totalDays - 1));
@@ -781,6 +825,7 @@ export function buildModelSeries(rows, options = {}) {
     for (let index = 0; index < totalDays; index += 1) {
       const day = addDays(startDay, index);
       slots.push({
+        key: day,
         start: day,
         label: dayLabel(day, { year: false }),
         tooltipTitle: dayLabel(day, { weekday: true }),
@@ -793,6 +838,7 @@ export function buildModelSeries(rows, options = {}) {
     for (let index = 0; index < weekCount; index += 1) {
       const weekStart = addDays(startDay, index * 7);
       slots.push({
+        key: weekStart,
         start: weekStart,
         label: dayLabel(weekStart, { year: false }),
         tooltipTitle: `Week of ${dayLabel(weekStart)}`,
@@ -802,19 +848,31 @@ export function buildModelSeries(rows, options = {}) {
 
   const modelTotals = new Map();
   const buckets = new Map();
-  for (const row of rows ?? []) {
-    if (!isDay(row?.day) || row.day < startDay || row.day > endDay) continue;
-    const name = displayName(row?.model, "model");
-    const value = rowMetricValue(row, metric, includeCache);
-    if (value <= 0) continue;
+  const addToBucket = (key, name, value) => {
+    if (value <= 0) return;
     modelTotals.set(name, (modelTotals.get(name) ?? 0) + value);
-    const key = bucketKey(row.day);
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = new Map();
       buckets.set(key, bucket);
     }
     bucket.set(name, (bucket.get(name) ?? 0) + value);
+  };
+
+  for (const row of rows ?? []) {
+    if (!isDay(row?.day) || row.day < startDay || row.day > endDay) continue;
+    const name = displayName(row?.model, "model");
+    if (granularity === "hour" && row?.hourly && typeof row.hourly === "object") {
+      for (const [hh, slot] of Object.entries(row.hourly)) {
+        const value = rowMetricValue(slot, metric, includeCache);
+        addToBucket(hh, name, value);
+      }
+      continue;
+    }
+    const value = rowMetricValue(row, metric, includeCache);
+    if (value <= 0) continue;
+    const key = granularity === "hour" ? String(startHour).padStart(2, "0") : bucketKey ? bucketKey(row.day) : row.day;
+    addToBucket(key, name, value);
   }
 
   const top = [...modelTotals.entries()]
@@ -828,7 +886,7 @@ export function buildModelSeries(rows, options = {}) {
   let windowTotal = 0;
   let hasOther = false;
   for (const slot of slots) {
-    const bucket = buckets.get(slot.start);
+    const bucket = buckets.get(slot.key ?? slot.start);
     const segments = [];
     let total = 0;
     for (const name of top) {
@@ -1025,7 +1083,10 @@ function resolvedDashboardOptions(options = {}, fallbackToday = todayKey()) {
  */
 export function deriveDashboard(snapshot, options = {}) {
   const config = normalizeConfig(snapshot?.config ?? {});
-  const settings = resolvedDashboardOptions(options);
+  const settings = resolvedDashboardOptions({
+    ...options,
+    today: isDay(options.today) ? options.today : todayKey(new Date(), config.dayStartHour),
+  });
   // Unlike the facet filters, the machine filter selects which usage exists at
   // all, so lifetime totals, streaks, and the heatmap follow it too.
   const rows = filterRowsByMachine(Array.isArray(snapshot?.rows) ? snapshot.rows : [], settings.filters.machine);
@@ -1061,6 +1122,7 @@ export function deriveDashboard(snapshot, options = {}) {
     endDay: range.end,
     periodLabel: range.label,
     weekStartsOn: config.weekStartsOn,
+    dayStartHour: config.dayStartHour,
     metric: modelMetric,
     includeCache,
   });

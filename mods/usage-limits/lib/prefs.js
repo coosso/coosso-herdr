@@ -1,6 +1,14 @@
 const listOf = (p, key) => [...(p?.[key] ?? [])];
 const BAR_ALIGNS = ["left", "center", "right"];
 const DEFAULT_BAR_ALIGN = "left";
+const INSIGHTS_PERIODS = ["day", "week", "month", "all"];
+const DEFAULT_INSIGHTS_PERIOD = "day";
+const INSIGHTS_METRICS = ["tokens", "requests", "cost"];
+const DEFAULT_INSIGHTS_METRIC = "tokens";
+const clampHour = (v) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
+};
 
 const normalize = (p) => ({
   hidden: listOf(p, "hidden"),
@@ -12,6 +20,9 @@ const normalize = (p) => ({
   panelHidden: listOf(p, "panelHidden"),
   folded: listOf(p, "folded"),
   spendOnBar: { ...(p?.spendOnBar ?? {}) },
+  insightsPeriod: INSIGHTS_PERIODS.includes(p?.insightsPeriod) ? p.insightsPeriod : DEFAULT_INSIGHTS_PERIOD,
+  insightsMetric: INSIGHTS_METRICS.includes(p?.insightsMetric) ? p.insightsMetric : DEFAULT_INSIGHTS_METRIC,
+  dayStartHour: clampHour(p?.dayStartHour),
 });
 
 export function effectivePrefs(saved, layoutPresets) {
@@ -50,6 +61,21 @@ export function toggleShowRemaining(prefs) {
 export function setBarAlign(prefs, align) {
   const n = normalize(prefs);
   return { ...n, barAlign: BAR_ALIGNS.includes(align) ? align : n.barAlign };
+}
+
+export function setInsightsPeriod(prefs, period) {
+  const n = normalize(prefs);
+  return { ...n, insightsPeriod: INSIGHTS_PERIODS.includes(period) ? period : n.insightsPeriod };
+}
+
+export function setInsightsMetric(prefs, metric) {
+  const n = normalize(prefs);
+  return { ...n, insightsMetric: INSIGHTS_METRICS.includes(metric) ? metric : n.insightsMetric };
+}
+
+export function setDayStartHour(prefs, hour) {
+  const n = normalize(prefs);
+  return { ...n, dayStartHour: clampHour(hour) };
 }
 
 export const isOnBar = (prefs, row) => prefs.sessionOnBar.includes(row);

@@ -37,6 +37,14 @@ export function freshInput(input, cacheRead, semantics) {
 
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const usd = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+const clampHour = (v) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
+};
+const localHourKey = (ms) => {
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? "00" : String(d.getHours()).padStart(2, "0");
+};
 
 function tokensOf(r) {
   const input = freshInput(num(r.input_tokens), num(r.cache_read_tokens), Number(r.input_token_semantics));
@@ -54,7 +62,8 @@ function addTokens(into, t) {
  * Rows in Insights' shape from CC Switch's per-call logs and daily rollups.
  * `known` (Insights' own rows) lends projects and active time per session.
  */
-export function rowsFromCcSwitch(calls, rollups, known = []) {
+export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
+  const shiftMs = clampHour(options.dayStartHour) * 3600 * 1000;
   const project = new Map();
   const active = new Map();
   for (const r of known) {
@@ -82,10 +91,20 @@ export function rowsFromCcSwitch(calls, rollups, known = []) {
     const harness = harnessOf(c.app_type);
     const model = c.pricing_model || c.model || "unknown";
     const session = `${harness}:${c.session_id || "ccswitch-proxy"}`;
-    const row = rowFor(localDay(num(c.created_at) * 1000), session, harness, providerOf(model, c.app_type), model);
-    addTokens(row.tokens, tokensOf(c));
+    const ms = num(c.created_at) * 1000;
+    const row = rowFor(localDay(ms - shiftMs), session, harness, providerOf(model, c.app_type), model);
+    const tk = tokensOf(c);
+    const cost = usd(c.total_cost_usd);
+    addTokens(row.tokens, tk);
     row.messages += 1;
-    row.cost += usd(c.total_cost_usd);
+    row.cost += cost;
+    const hh = localHourKey(ms);
+    if (!row.hourly) row.hourly = {};
+    const slot = row.hourly[hh] ?? { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 }, messages: 0, cost: 0 };
+    addTokens(slot.tokens, tk);
+    slot.messages += 1;
+    slot.cost += cost;
+    row.hourly[hh] = slot;
   }
   for (const r of rollups) {
     const harness = harnessOf(r.app_type);
@@ -128,7 +147,7 @@ function query(db, sql) {
  * The snapshot with its rows replaced by CC Switch's. Without a readable
  * database it keeps Insights' own rows and says why in a warning.
  */
-export async function withCcSwitch(snapshot, home) {
+export async function withCcSwitch(snapshot, home, options = {}) {
   const db = path.join(home, ...CCSWITCH_DB);
   try {
     await access(db);
@@ -137,7 +156,8 @@ export async function withCcSwitch(snapshot, home) {
   }
   try {
     const [calls, rollups] = await Promise.all([query(db, CALLS), query(db, ROLLUPS)]);
-    return { ...snapshot, rows: rowsFromCcSwitch(calls, rollups, snapshot.rows ?? []), dataSource: "ccswitch" };
+    const dayStartHour = options.dayStartHour ?? snapshot?.config?.dayStartHour ?? 0;
+    return { ...snapshot, rows: rowsFromCcSwitch(calls, rollups, snapshot.rows ?? [], { dayStartHour }), dataSource: "ccswitch" };
   } catch (error) {
     const warning = `CC Switch (${db}) couldn't be read, so Insights' own scan is shown: ${error.message}`;
     return { ...snapshot, warnings: [...(snapshot.warnings ?? []), warning], warningCount: (snapshot.warningCount ?? 0) + 1 };

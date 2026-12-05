@@ -25,6 +25,7 @@ import {
   machineFilterValue,
   machineLabel,
   normalizeConfig,
+  parseDay,
   periodRange,
   projectName,
   todayKey,
@@ -1759,9 +1760,9 @@ export default class Insights extends View {
   }
 
   setPeriod(period, cx) {
-    this.period = ["week", "month", "all"].includes(period) ? period : "all";
-    const today = todayKey();
+    this.period = ["day", "week", "month", "all"].includes(period) ? period : "all";
     const config = normalizeConfig(this.snapshot?.config ?? {});
+    const today = todayKey(new Date(), config.dayStartHour);
     this.selectedDay = periodRange(this.period, { today, weekStartsOn: config.weekStartsOn }).end;
     this.scheduleDashboard(cx, { force: true });
   }
@@ -2006,6 +2007,7 @@ export default class Insights extends View {
     // so it reads as page navigation instead of a floating section.
     return h_flex().w_full().flex_wrap().gap(G.sm).items_center()
       .child(segmented("ins-period", [
+        { key: "day", label: "Today" },
         { key: "week", label: "Week" },
         { key: "month", label: "Month" },
         { key: "all", label: "All" },
@@ -2310,7 +2312,20 @@ export default class Insights extends View {
       ));
 
     const axisLabel = (text) => div().text_size(9).text_color(c.dim).whitespace_nowrap().child(text);
-    const labelStep = weeks.length <= 12 ? 1 : Math.ceil(weeks.length / 6);
+    const xLabel = (week, index) => {
+      const label = week.label || dayLabel(week.start, { year: false });
+      if (series.granularity === "hour") return index % 4 === 0 ? label : "";
+      if (series.granularity === "day") {
+        if (weeks.length <= 12) return label;
+        return parseDay(week.start).getUTCDay() === 0 ? label : "";
+      }
+      const month = week.start.slice(0, 7);
+      if (index === 0) {
+        const nextMonth = weeks.length > 1 ? weeks[1].start.slice(0, 7) : null;
+        return nextMonth && nextMonth !== month ? "" : label;
+      }
+      return month !== weeks[index - 1].start.slice(0, 7) ? label : "";
+    };
     const legend = h_flex().w_full().flex_wrap().gap_x(G.lg).gap_y(G.xs).items_center()
       .children(series.models.map((name) => h_flex().items_center().gap(G.xs)
         .child(div().size(8).flex_none().rounded_full().bg(colors.get(name) ?? OTHER_CHART_COLOR))
@@ -2341,7 +2356,7 @@ export default class Insights extends View {
           .child(div().w(axisWidth).flex_none())
           .child(h_flex().flex_1().min_w(0).gap(CELL_GAP).children(weeks.map((week, index) => div()
             .flex_1().min_w(0).text_size(9).text_color(c.dim).whitespace_nowrap()
-            .child(index % labelStep === 0 ? (week.label || dayLabel(week.start, { year: false })) : "")))))
+            .child(xLabel(week, index))))))
         .child(legend)));
   }
 
@@ -2493,6 +2508,22 @@ export default class Insights extends View {
         { key: "0", label: "Sunday" },
         { key: "1", label: "Monday" },
       ], String(config.weekStartsOn), (key) => this.updateDraft((draft) => { draft.weekStartsOn = Number(key); }), c), c))
+      .child(preferenceRow(
+        "Today starts at",
+        (() => {
+          const h = config.dayStartHour ?? 0;
+          const fmt = (v) => `${String(v).padStart(2, "0")}:00`;
+          const setHour = (next, clickCx) => {
+            this.updateDraft((draft) => { draft.dayStartHour = (next + 24) % 24; });
+            if (clickCx) clickCx.notify();
+          };
+          return h_flex().gap(2).items_center().p(2).rounded(R.card).bg(c.secondary).border_1().border_color(c.border)
+            .child(button("ins-day-start-dec", "−", (_ev, clickCx) => setHour(h - 1, clickCx), c, { variant: "ghost", square: true, padding: 0 }))
+            .child(div().w(48).flex().justify_center().text_size(T.body).font_medium().text_color(c.text).child(fmt(h)))
+            .child(button("ins-day-start-inc", "+", (_ev, clickCx) => setHour(h + 1, clickCx), c, { variant: "ghost", square: true, padding: 0 }));
+        })(),
+        c,
+      ))
       .child(preferenceRow(
         "Include cache tokens",
         toggleSwitch("ins-include-cache", config.includeCache, (checked) => this.updateDraft((draft) => { draft.includeCache = checked; }), c, {

@@ -1,1 +1,11 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "title": "Usage Limits",
+  "palette": [
+    {
+      "title": "Usage Limits: Settings",
+      "command": "tab.new",
+      "args": { "name": "Usage Limits Settings", "mod": "usage-limits", "props": { "mode": "settings" } }
+    }
+  ]
+}

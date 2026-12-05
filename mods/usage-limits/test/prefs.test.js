@@ -4,10 +4,10 @@ import { effectivePrefs, inPanel, isFolded, isOnBar, isShown, isWindowShown, set
 
 test("layout presets apply until saved prefs exist", () => {
   const props = { hidden: ["codex"], hiddenWindows: ["claude:session"] };
-  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
-  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {} });
+  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, insightsPeriod: "day", insightsMetric: "tokens", dayStartHour: 0 });
+  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, insightsPeriod: "day", insightsMetric: "tokens", dayStartHour: 0 });
+  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, insightsPeriod: "day", insightsMetric: "tokens", dayStartHour: 0 });
+  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, insightsPeriod: "day", insightsMetric: "tokens", dayStartHour: 0 });
 });
 
 test("anything not listed is shown, including new windows", () => {

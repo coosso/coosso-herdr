@@ -50,8 +50,8 @@ function pick(windows, durationSec, short) {
 }
 
 // A line of the bar. By default the share used fills the bar and the tick marks
-// how much of the window has passed; with `remaining`, the share left fills it
-// and the tick marks how much time is left, so the bar drains with use. The
+// how much time is left; with `remaining`, the share left fills it and the tick
+// marks how much of the window has passed, so the bar drains with use. The
 // level (color) follows the share used either way.
 function half(w, now, remaining = false) {
   if (!live(w, now)) return { fill: 0, level: "ok", left: NO_READING, percent: null, tick: null };
@@ -63,7 +63,7 @@ function half(w, now, remaining = false) {
     level: level(w.percent),
     left: w.resetsAt != null ? timeLeft(w.resetsAt - now) : NO_READING,
     percent: shown,
-    tick: elapsed == null ? null : remaining ? 1 - elapsed : elapsed,
+    tick: elapsed == null ? null : remaining ? elapsed : 1 - elapsed,
   };
 }
 

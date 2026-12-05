@@ -42,9 +42,9 @@ const VERDICT = { "on pace": "you're on pace", ahead: "you're using it up too fa
 function tickHint(usedPercent, shownPercent, p, remaining = false) {
   if (!p) return null;
   if (remaining) {
-    return `Tick: ${Math.round((1 - p.elapsed) * 100)}% of the time is left.\nYou have ${shownPercent}% left, so ${VERDICT[p.verdict]}.`;
+    return `Tick: ${Math.round(p.elapsed * 100)}% of the time has passed.\nYou have ${shownPercent}% left, so ${VERDICT[p.verdict]}.`;
   }
-  return `Tick: ${Math.round(p.elapsed * 100)}% of the time has passed.\nYou've used ${usedPercent}%, so ${VERDICT[p.verdict]}.`;
+  return `Tick: ${Math.round((1 - p.elapsed) * 100)}% of the time is left.\nYou've used ${usedPercent}%, so ${VERDICT[p.verdict]}.`;
 }
 
 function cardRow(w, now, remaining = false) {
@@ -60,7 +60,7 @@ function cardRow(w, now, remaining = false) {
     percent: `${shown}%`,
     level: level(w.percent),
     fill: fillOf(shown),
-    tick: p == null ? null : remaining ? 1 - p.elapsed : p.elapsed,
+    tick: p == null ? null : remaining ? p.elapsed : 1 - p.elapsed,
     hint: tickHint(w.percent, shown, p, remaining),
     left: w.resetsAt != null ? timeLeft(w.resetsAt - now) : "",
     detail: "",
@@ -167,7 +167,7 @@ export function cardModel(states, now, providers = PROVIDERS, prefs = effectiveP
   return { groups, empty: groups.length === 0, arrows: groups.length >= 3 };
 }
 
-export const PANEL = { LIMITS: "limits", SETTINGS: "settings" };
+export const PANEL = { LIMITS: "limits", INSIGHTS: "insights", SETTINGS: "settings" };
 
 export const closedSinceLeft = (leftAt, nowMs, closeDelay) => leftAt != null && nowMs - leftAt > closeDelay;
 

@@ -132,7 +132,7 @@ test("cardModel: a row carries percent, level, bar and time left, on one line", 
   const report = { status: "ok", plan: "max", observedAt: NOW, source: "x", windows: [W({ percent: 74, resetsAt: NOW + 58 * 3600 })] };
   const r = cardModel({ claude: { report, lastGood: report, installed: true } }, NOW, [claude]).groups[0].rows[0];
   assert.deepEqual([r.percent, r.level, r.fill], ["74%", "warn", 0.74]);
-  assert.ok(Math.abs(r.tick - 0.6548) < 0.001);
+  assert.ok(Math.abs(r.tick - (1 - 0.6548)) < 0.001);
   assert.equal(r.left, "2d 10h");
   assert.equal(r.detail, "");
 });
@@ -144,9 +144,9 @@ const hintFor = (w) => {
 
 test("cardModel: a row's hint explains its tick with its own numbers", () => {
   const sixtyFivePercentOfWeekGone = { resetsAt: NOW + 58 * 3600 };
-  assert.equal(hintFor({ percent: 70, ...sixtyFivePercentOfWeekGone }), "Tick: 65% of the time has passed.\nYou've used 70%, so you're on pace.");
-  assert.equal(hintFor({ percent: 92, ...sixtyFivePercentOfWeekGone }), "Tick: 65% of the time has passed.\nYou've used 92%, so you're using it up too fast.");
-  assert.equal(hintFor({ percent: 20, ...sixtyFivePercentOfWeekGone }), "Tick: 65% of the time has passed.\nYou've used 20%, so you have room to spare.");
+  assert.equal(hintFor({ percent: 70, ...sixtyFivePercentOfWeekGone }), "Tick: 35% of the time is left.\nYou've used 70%, so you're on pace.");
+  assert.equal(hintFor({ percent: 92, ...sixtyFivePercentOfWeekGone }), "Tick: 35% of the time is left.\nYou've used 92%, so you're using it up too fast.");
+  assert.equal(hintFor({ percent: 20, ...sixtyFivePercentOfWeekGone }), "Tick: 35% of the time is left.\nYou've used 20%, so you have room to spare.");
 });
 
 test("cardModel: no tick, no hint", () => {
@@ -296,7 +296,7 @@ test("card: a folded group carries its tightest row as summary and keeps its row
   assert.equal(cardModel({ claude: { ...s.claude, lastGood: null } }, NOW, [claude]).groups[0].summary, null);
 });
 
-test("cardModel: with showRemaining, rows and folded summary show share left, drained fill, time-left tick, and used-based color", () => {
+test("cardModel: with showRemaining, rows and folded summary show share left, drained fill, time-passed tick, and used-based color", () => {
   const report = { status: "ok", plan: "max", observedAt: NOW, source: "x", windows: [
     W({ id: "5h", percent: 20, resetsAt: NOW + 2 * 3600, durationSec: 5 * 3600 }),
     W({ id: "wk", percent: 92, resetsAt: NOW + 58 * 3600, durationSec: 168 * 3600 }),
@@ -304,10 +304,10 @@ test("cardModel: with showRemaining, rows and folded summary show share left, dr
   const st = { claude: { report, lastGood: report, installed: true } };
   const g = cardModel(st, NOW, [claude], { ...DEFAULTS, showRemaining: true, folded: ["claude"] }).groups[0];
   assert.deepEqual([g.rows[0].percent, g.rows[0].level, g.rows[0].fill], ["80%", "ok", 0.8]);
-  assert.ok(Math.abs(g.rows[0].tick - 0.4) < 1e-9);
+  assert.ok(Math.abs(g.rows[0].tick - 0.6) < 1e-9);
   assert.deepEqual([g.rows[1].percent, g.rows[1].level, g.rows[1].fill], ["8%", "hot", 0.08]);
-  assert.ok(Math.abs(g.rows[1].tick - (1 - 0.6548)) < 0.001);
-  assert.equal(g.rows[1].hint, "Tick: 35% of the time is left.\nYou have 8% left, so you're using it up too fast.");
+  assert.ok(Math.abs(g.rows[1].tick - 0.6548) < 0.001);
+  assert.equal(g.rows[1].hint, "Tick: 65% of the time has passed.\nYou have 8% left, so you're using it up too fast.");
   assert.deepEqual([g.summary.id, g.summary.percent, g.summary.level], ["wk", "8%", "hot"]);
 });
 

@@ -346,7 +346,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -452,7 +452,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -564,7 +564,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -670,7 +670,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -782,7 +782,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -888,7 +888,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -1187,7 +1187,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -1293,7 +1293,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -1405,7 +1405,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -1511,7 +1511,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -1980,7 +1980,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -2086,7 +2086,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -2198,7 +2198,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -2304,7 +2304,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -4938,7 +4938,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -5044,7 +5044,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -5156,7 +5156,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -5262,7 +5262,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -5374,7 +5374,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -5480,7 +5480,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -5779,7 +5779,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -5885,7 +5885,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -5997,7 +5997,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -6103,7 +6103,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -6572,7 +6572,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -6678,7 +6678,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -6790,7 +6790,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -6896,7 +6896,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -8493,7 +8493,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -8599,7 +8599,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -8711,7 +8711,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -8817,7 +8817,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -8929,7 +8929,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -9035,7 +9035,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -9334,7 +9334,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -9440,7 +9440,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -9552,7 +9552,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -9658,7 +9658,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -10127,7 +10127,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -10233,7 +10233,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -10345,7 +10345,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -10451,7 +10451,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -12048,7 +12048,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -12154,7 +12154,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -12266,7 +12266,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -12372,7 +12372,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -12484,7 +12484,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -12590,7 +12590,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -12889,7 +12889,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -12995,7 +12995,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -13107,7 +13107,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -13213,7 +13213,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -13682,7 +13682,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -13788,7 +13788,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -13900,7 +13900,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -14006,7 +14006,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -15603,7 +15603,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -15709,7 +15709,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -15821,7 +15821,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -15927,7 +15927,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -16039,7 +16039,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -16145,7 +16145,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -16444,7 +16444,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -16550,7 +16550,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -16662,7 +16662,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -16768,7 +16768,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -17237,7 +17237,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -17343,7 +17343,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -17455,7 +17455,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -17561,7 +17561,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -19158,7 +19158,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -19264,7 +19264,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -19376,7 +19376,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -19482,7 +19482,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -19594,7 +19594,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -19700,7 +19700,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -19999,7 +19999,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -20105,7 +20105,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -20217,7 +20217,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -20323,7 +20323,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -20792,7 +20792,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -20898,7 +20898,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -21010,7 +21010,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -21116,7 +21116,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -22713,7 +22713,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -22819,7 +22819,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -22931,7 +22931,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -23037,7 +23037,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -23149,7 +23149,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -23255,7 +23255,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -23554,7 +23554,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -23660,7 +23660,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -23772,7 +23772,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -23878,7 +23878,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -24347,7 +24347,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -24453,7 +24453,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -24565,7 +24565,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -24671,7 +24671,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -77851,7 +77851,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 20% of the time is left.\nYou have 94% left, so you have room to spare."
+                     "Tick: 80% of the time has passed.\nYou have 94% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -77957,7 +77957,7 @@
                         ],
                         [
                          "left",
-                         22
+                         88
                         ],
                         [
                          "opacity",
@@ -78069,7 +78069,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 32% of the time is left.\nYou have 97% left, so you have room to spare."
+                     "Tick: 68% of the time has passed.\nYou have 97% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -78175,7 +78175,7 @@
                         ],
                         [
                          "left",
-                         35
+                         75
                         ],
                         [
                          "opacity",
@@ -78474,7 +78474,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -78580,7 +78580,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -78692,7 +78692,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -78798,7 +78798,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -79267,7 +79267,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -79373,7 +79373,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -79485,7 +79485,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -79591,7 +79591,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -81090,7 +81090,7 @@
                         ],
                         [
                          "left",
-                         9
+                         35
                         ],
                         [
                          "opacity",
@@ -81397,7 +81397,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -81503,7 +81503,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -81615,7 +81615,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -81721,7 +81721,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -82190,7 +82190,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -82296,7 +82296,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -82408,7 +82408,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -82514,7 +82514,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -84015,7 +84015,7 @@
                         ],
                         [
                          "left",
-                         9
+                         35
                         ],
                         [
                          "opacity",
@@ -84322,7 +84322,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -84428,7 +84428,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -84540,7 +84540,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -84646,7 +84646,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -85115,7 +85115,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -85221,7 +85221,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -85333,7 +85333,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -85439,7 +85439,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -86911,7 +86911,7 @@
                         ],
                         [
                          "left",
-                         9
+                         35
                         ],
                         [
                          "opacity",
@@ -87218,7 +87218,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -87324,7 +87324,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -87436,7 +87436,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -87542,7 +87542,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -88011,7 +88011,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -88117,7 +88117,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -88229,7 +88229,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -88335,7 +88335,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -89807,7 +89807,7 @@
                         ],
                         [
                          "left",
-                         9
+                         35
                         ],
                         [
                          "opacity",
@@ -90114,7 +90114,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -90220,7 +90220,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -90332,7 +90332,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -90438,7 +90438,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -90907,7 +90907,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -91013,7 +91013,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -91125,7 +91125,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -91231,7 +91231,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -93996,7 +93996,7 @@
                         ],
                         [
                          "left",
-                         9
+                         35
                         ],
                         [
                          "opacity",
@@ -94303,7 +94303,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -94409,7 +94409,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -94521,7 +94521,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 27% of the time is left.\nYou have 89% left, so you have room to spare."
+                     "Tick: 73% of the time has passed.\nYou have 89% left, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -94627,7 +94627,7 @@
                         ],
                         [
                          "left",
-                         30
+                         80
                         ],
                         [
                          "opacity",
@@ -95096,7 +95096,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 100% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 100% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -95202,7 +95202,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -95314,7 +95314,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 100% of the time is left.\nYou have 98% left, so you're on pace."
+                     "Tick: 0% of the time has passed.\nYou have 98% left, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -95420,7 +95420,7 @@
                         ],
                         [
                          "left",
-                         110
+                         0
                         ],
                         [
                          "opacity",
@@ -103775,7 +103775,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -103881,7 +103881,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -103993,7 +103993,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -104099,7 +104099,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -104211,7 +104211,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -104317,7 +104317,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -104616,7 +104616,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -104722,7 +104722,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -104834,7 +104834,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -104940,7 +104940,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -105409,7 +105409,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -105515,7 +105515,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -105627,7 +105627,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -105733,7 +105733,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -108254,7 +108254,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -108360,7 +108360,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -108472,7 +108472,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -108578,7 +108578,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -108690,7 +108690,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -108796,7 +108796,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -109095,7 +109095,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -109201,7 +109201,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -109313,7 +109313,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -109419,7 +109419,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -109888,7 +109888,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -109994,7 +109994,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -110106,7 +110106,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -110212,7 +110212,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -111810,7 +111810,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -111916,7 +111916,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -112028,7 +112028,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -112134,7 +112134,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -112246,7 +112246,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -112352,7 +112352,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -112651,7 +112651,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -112757,7 +112757,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -112869,7 +112869,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -112975,7 +112975,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -113444,7 +113444,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -113550,7 +113550,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -113662,7 +113662,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -113768,7 +113768,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -115329,7 +115329,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -115435,7 +115435,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -115547,7 +115547,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -115653,7 +115653,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -115765,7 +115765,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -115871,7 +115871,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -116170,7 +116170,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -116276,7 +116276,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -116388,7 +116388,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -116494,7 +116494,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -116963,7 +116963,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -117069,7 +117069,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -117181,7 +117181,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -117287,7 +117287,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -118880,7 +118880,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -118986,7 +118986,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -119098,7 +119098,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -119204,7 +119204,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -119316,7 +119316,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -119422,7 +119422,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -119721,7 +119721,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -119827,7 +119827,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -119939,7 +119939,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -120045,7 +120045,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -120514,7 +120514,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -120620,7 +120620,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -120732,7 +120732,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -120838,7 +120838,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -122322,7 +122322,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -122428,7 +122428,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -122540,7 +122540,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -122646,7 +122646,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -122758,7 +122758,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -122864,7 +122864,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -123163,7 +123163,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -123269,7 +123269,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -123381,7 +123381,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -123487,7 +123487,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -123956,7 +123956,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -124062,7 +124062,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -124174,7 +124174,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -124280,7 +124280,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -144096,7 +144096,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -144202,7 +144202,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -144314,7 +144314,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -144420,7 +144420,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -144532,7 +144532,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -144638,7 +144638,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -144937,7 +144937,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -145043,7 +145043,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -145155,7 +145155,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -145261,7 +145261,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -145373,7 +145373,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -145479,7 +145479,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -145778,7 +145778,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -145884,7 +145884,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -145996,7 +145996,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -146102,7 +146102,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -146571,7 +146571,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -146677,7 +146677,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -146789,7 +146789,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -146895,7 +146895,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -150027,7 +150027,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -150133,7 +150133,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -150245,7 +150245,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -150351,7 +150351,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -150463,7 +150463,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -150569,7 +150569,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -150893,7 +150893,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -150999,7 +150999,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -151111,7 +151111,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -151217,7 +151217,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -151329,7 +151329,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -151435,7 +151435,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -151734,7 +151734,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -151840,7 +151840,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -151952,7 +151952,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -152058,7 +152058,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -152527,7 +152527,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -152633,7 +152633,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -152745,7 +152745,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -152851,7 +152851,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -154448,7 +154448,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -154554,7 +154554,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -154666,7 +154666,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -154772,7 +154772,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -154884,7 +154884,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -154990,7 +154990,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -155314,7 +155314,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -155420,7 +155420,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -155532,7 +155532,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -155638,7 +155638,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -155750,7 +155750,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -155856,7 +155856,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -156155,7 +156155,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -156261,7 +156261,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -156373,7 +156373,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -156479,7 +156479,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -156948,7 +156948,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -157054,7 +157054,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -157166,7 +157166,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -157272,7 +157272,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -158869,7 +158869,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -158975,7 +158975,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -159087,7 +159087,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -159193,7 +159193,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -159305,7 +159305,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -159411,7 +159411,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -159735,7 +159735,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -159841,7 +159841,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -159953,7 +159953,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -160059,7 +160059,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -160171,7 +160171,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -160277,7 +160277,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -160576,7 +160576,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -160682,7 +160682,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -160794,7 +160794,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -160900,7 +160900,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -161369,7 +161369,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -161475,7 +161475,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -161587,7 +161587,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -161693,7 +161693,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -163290,7 +163290,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -163396,7 +163396,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -163508,7 +163508,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -163614,7 +163614,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -163726,7 +163726,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -163832,7 +163832,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -164156,7 +164156,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -164262,7 +164262,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -164374,7 +164374,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -164480,7 +164480,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -164592,7 +164592,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -164698,7 +164698,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -164997,7 +164997,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -165103,7 +165103,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -165215,7 +165215,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -165321,7 +165321,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -165790,7 +165790,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -165896,7 +165896,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -166008,7 +166008,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -166114,7 +166114,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -167711,7 +167711,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -167817,7 +167817,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -167929,7 +167929,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -168035,7 +168035,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -168147,7 +168147,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -168253,7 +168253,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -168577,7 +168577,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -168683,7 +168683,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -168795,7 +168795,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -168901,7 +168901,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -169013,7 +169013,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -169119,7 +169119,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -169418,7 +169418,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -169524,7 +169524,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -169636,7 +169636,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -169742,7 +169742,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -170211,7 +170211,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -170317,7 +170317,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -170429,7 +170429,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -170535,7 +170535,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -176461,7 +176461,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -176567,7 +176567,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -176679,7 +176679,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -176785,7 +176785,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -176897,7 +176897,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -177003,7 +177003,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -177327,7 +177327,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 12%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 12%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -177433,7 +177433,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -177545,7 +177545,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 34%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 34%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -177651,7 +177651,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -177763,7 +177763,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -177869,7 +177869,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -178168,7 +178168,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -178274,7 +178274,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -178386,7 +178386,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -178492,7 +178492,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -178961,7 +178961,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -179067,7 +179067,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -179179,7 +179179,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -179285,7 +179285,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -180739,7 +180739,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -180845,7 +180845,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -180957,7 +180957,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -181063,7 +181063,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -181175,7 +181175,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -181281,7 +181281,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -181580,7 +181580,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -181686,7 +181686,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -181798,7 +181798,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -181904,7 +181904,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -182171,7 +182171,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 40%, so you're using it up too fast."
+                     "Tick: 100% of the time is left.\nYou've used 40%, so you're using it up too fast."
                     ]
                    ],
                    "children": [
@@ -182277,7 +182277,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -182389,7 +182389,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 71% of the time has passed.\nYou've used 80%, so you're on pace."
+                     "Tick: 29% of the time is left.\nYou've used 80%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -182495,7 +182495,7 @@
                         ],
                         [
                          "left",
-                         79
+                         31
                         ],
                         [
                          "opacity",
@@ -182964,7 +182964,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -183070,7 +183070,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -183182,7 +183182,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -183288,7 +183288,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -186057,7 +186057,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -186163,7 +186163,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -186275,7 +186275,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -186381,7 +186381,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -186493,7 +186493,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -186599,7 +186599,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -186898,7 +186898,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -187004,7 +187004,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -187116,7 +187116,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -187222,7 +187222,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -187489,7 +187489,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 40%, so you're using it up too fast."
+                     "Tick: 100% of the time is left.\nYou've used 40%, so you're using it up too fast."
                     ]
                    ],
                    "children": [
@@ -187595,7 +187595,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -187707,7 +187707,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 71% of the time has passed.\nYou've used 80%, so you're on pace."
+                     "Tick: 29% of the time is left.\nYou've used 80%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -187813,7 +187813,7 @@
                         ],
                         [
                          "left",
-                         79
+                         31
                         ],
                         [
                          "opacity",
@@ -188282,7 +188282,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -188388,7 +188388,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -188500,7 +188500,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -188606,7 +188606,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -190020,7 +190020,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare."
+                     "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -190126,7 +190126,7 @@
                         ],
                         [
                          "left",
-                         88
+                         22
                         ],
                         [
                          "opacity",
@@ -190238,7 +190238,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -190344,7 +190344,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -190456,7 +190456,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare."
+                     "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -190562,7 +190562,7 @@
                         ],
                         [
                          "left",
-                         75
+                         35
                         ],
                         [
                          "opacity",
@@ -190861,7 +190861,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -190967,7 +190967,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -191079,7 +191079,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare."
+                     "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare."
                     ]
                    ],
                    "children": [
@@ -191185,7 +191185,7 @@
                         ],
                         [
                          "left",
-                         80
+                         30
                         ],
                         [
                          "opacity",
@@ -191452,7 +191452,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 40%, so you're using it up too fast."
+                     "Tick: 100% of the time is left.\nYou've used 40%, so you're using it up too fast."
                     ]
                    ],
                    "children": [
@@ -191558,7 +191558,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -191670,7 +191670,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 71% of the time has passed.\nYou've used 80%, so you're on pace."
+                     "Tick: 29% of the time is left.\nYou've used 80%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -191776,7 +191776,7 @@
                         ],
                         [
                          "left",
-                         79
+                         31
                         ],
                         [
                          "opacity",
@@ -192245,7 +192245,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -192351,7 +192351,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",
@@ -192463,7 +192463,7 @@
                     ],
                     [
                      "tooltip",
-                     "Tick: 0% of the time has passed.\nYou've used 2%, so you're on pace."
+                     "Tick: 100% of the time is left.\nYou've used 2%, so you're on pace."
                     ]
                    ],
                    "children": [
@@ -192569,7 +192569,7 @@
                         ],
                         [
                          "left",
-                         0
+                         110
                         ],
                         [
                          "opacity",

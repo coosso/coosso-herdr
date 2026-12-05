@@ -30,8 +30,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -41,8 +41,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -64,8 +64,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -204,8 +204,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -215,8 +215,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -238,8 +238,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -349,8 +349,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -360,8 +360,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -383,8 +383,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -503,8 +503,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -514,8 +514,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -537,8 +537,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -658,8 +658,8 @@
                 "percent": "93%",
                 "level": "hot",
                 "fill": 0.93,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 93%, so you're using it up too fast.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 93%, so you're using it up too fast.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -669,8 +669,8 @@
                 "percent": "74%",
                 "level": "warn",
                 "fill": 0.74,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 74%, so you're on pace.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 74%, so you're on pace.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -680,8 +680,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -703,8 +703,8 @@
                 "percent": "81%",
                 "level": "warn",
                 "fill": 0.81,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 81%, so you're using it up too fast.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 81%, so you're using it up too fast.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -714,8 +714,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -832,8 +832,8 @@
                 "percent": "93%",
                 "level": "hot",
                 "fill": 0.93,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 93%, so you're using it up too fast.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 93%, so you're using it up too fast.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -843,8 +843,8 @@
                 "percent": "74%",
                 "level": "warn",
                 "fill": 0.74,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 74%, so you're on pace.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 74%, so you're on pace.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -854,8 +854,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -877,8 +877,8 @@
                 "percent": "81%",
                 "level": "warn",
                 "fill": 0.81,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 81%, so you're using it up too fast.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 81%, so you're using it up too fast.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -888,8 +888,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -977,8 +977,8 @@
                 "percent": "93%",
                 "level": "hot",
                 "fill": 0.93,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 93%, so you're using it up too fast.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 93%, so you're using it up too fast.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -988,8 +988,8 @@
                 "percent": "74%",
                 "level": "warn",
                 "fill": 0.74,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 74%, so you're on pace.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 74%, so you're on pace.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -999,8 +999,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1022,8 +1022,8 @@
                 "percent": "81%",
                 "level": "warn",
                 "fill": 0.81,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 81%, so you're using it up too fast.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 81%, so you're using it up too fast.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1033,8 +1033,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -1131,8 +1131,8 @@
                 "percent": "93%",
                 "level": "hot",
                 "fill": 0.93,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 93%, so you're using it up too fast.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 93%, so you're using it up too fast.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -1142,8 +1142,8 @@
                 "percent": "74%",
                 "level": "warn",
                 "fill": 0.74,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 74%, so you're on pace.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 74%, so you're on pace.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -1153,8 +1153,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1176,8 +1176,8 @@
                 "percent": "81%",
                 "level": "warn",
                 "fill": 0.81,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 81%, so you're using it up too fast.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 81%, so you're using it up too fast.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1187,8 +1187,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -1297,8 +1297,8 @@
                 "percent": "6%",
                 "level": "ok",
                 "fill": 0.06,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -1308,8 +1308,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -1319,8 +1319,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1342,8 +1342,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1353,8 +1353,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -1471,8 +1471,8 @@
                 "percent": "6%",
                 "level": "ok",
                 "fill": 0.06,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -1482,8 +1482,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -1493,8 +1493,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1516,8 +1516,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1527,8 +1527,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -1616,8 +1616,8 @@
                 "percent": "6%",
                 "level": "ok",
                 "fill": 0.06,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -1627,8 +1627,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -1638,8 +1638,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1661,8 +1661,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1672,8 +1672,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }
@@ -1770,8 +1770,8 @@
                 "percent": "6%",
                 "level": "ok",
                 "fill": 0.06,
-                "tick": 0.8,
-                "hint": "Tick: 80% of the time has passed.\nYou've used 6%, so you have room to spare.",
+                "tick": 0.19999999999999996,
+                "hint": "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare.",
                 "left": "1h 0m",
                 "detail": ""
               },
@@ -1781,8 +1781,8 @@
                 "percent": "50%",
                 "level": "ok",
                 "fill": 0.5,
-                "tick": 0.6785714285714286,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 50%, so you have room to spare.",
+                "tick": 0.3214285714285714,
+                "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
                 "left": "2d 6h",
                 "detail": ""
               },
@@ -1792,8 +1792,8 @@
                 "percent": "3%",
                 "level": "ok",
                 "fill": 0.03,
-                "tick": 0.678573082010582,
-                "hint": "Tick: 68% of the time has passed.\nYou've used 3%, so you have room to spare.",
+                "tick": 0.321426917989418,
+                "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
                 "left": "2d 5h",
                 "detail": ""
               }
@@ -1815,8 +1815,8 @@
                 "percent": "0%",
                 "level": "ok",
                 "fill": 0,
-                "tick": 0,
-                "hint": "Tick: 0% of the time has passed.\nYou've used 0%, so you're on pace.",
+                "tick": 1,
+                "hint": "Tick: 100% of the time is left.\nYou've used 0%, so you're on pace.",
                 "left": "5h 10m",
                 "detail": ""
               },
@@ -1826,8 +1826,8 @@
                 "percent": "11%",
                 "level": "ok",
                 "fill": 0.11,
-                "tick": 0.7274305555555556,
-                "hint": "Tick: 73% of the time has passed.\nYou've used 11%, so you have room to spare.",
+                "tick": 0.2725694444444444,
+                "hint": "Tick: 27% of the time is left.\nYou've used 11%, so you have room to spare.",
                 "left": "1d 21h",
                 "detail": ""
               }

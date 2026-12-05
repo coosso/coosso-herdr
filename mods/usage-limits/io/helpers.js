@@ -1,10 +1,11 @@
-import { appHome, exec, shared } from "herdr";
+import { appHome, exec, home, shared } from "herdr";
 import { runSh } from "./sh.js";
 import { KEY_BINDINGS, codexBinding, sessionReadResult } from "../lib/session-binding.js";
 import { MOD } from "../lib/mod.js";
 
 const SPEND_HELPER_DEADLINE_MS = 15 * 1000;
 const SESSION_HELPER_DEADLINE_MS = 15 * 1000;
+const INSIGHTS_HELPER_DEADLINE_MS = 15 * 1000;
 const SESSION_MODE_BY_APP = { "claude-code": "claude", codex: "codex", opencode: "opencode", pi: "pi" };
 const CLAUDE_MODE = SESSION_MODE_BY_APP["claude-code"];
 const NO_SESSION = { session: null, choices: null, manual: false };
@@ -36,5 +37,48 @@ export async function readTerminalSession(terminal, { claudeDirs = [], numbers =
     return sessionReadResult(result, app, binding, pid, folderName(info.cwd));
   } catch {
     return NO_SESSION;
+  }
+}
+
+let cachedNodeBinary = null;
+
+async function resolveNodeBinary() {
+  if (cachedNodeBinary) return cachedNodeBinary;
+  try {
+    const direct = await exec("node", ["-v"], { timeout: 3000 });
+    if (direct.code === 0) {
+      cachedNodeBinary = "node";
+      return cachedNodeBinary;
+    }
+  } catch {
+    // Fall through to shell discovery for nvm/fnm/homebrew installs.
+  }
+  try {
+    const probe = 'command -v node || ls -1d "$HOME/.nvm/versions/node"/*/bin/node /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.volta/bin/node" "$HOME/.fnm/current/bin/node" "$HOME/.mise/shims/node" "$HOME/.asdf/shims/node" 2>/dev/null | sort -V | tail -n 1';
+    const found = await exec("sh", ["-c", probe], { timeout: 5000 });
+    const bin = found.stdout.trim().split("\n").pop()?.trim();
+    if (bin) {
+      cachedNodeBinary = bin;
+      return cachedNodeBinary;
+    }
+  } catch {
+    // Ignore discovery failure.
+  }
+  return "node";
+}
+
+export async function readInsightsUsage(dayStartHour = 0) {
+  try {
+    const nodeBin = await resolveNodeBinary();
+    const store = `${appHome()}/data/insights/store.json`;
+    const result = await exec(
+      nodeBin,
+      [helperPath("helpers/insights-usage.mjs"), "--home", home(), "--store", store, "--day-start-hour", String(dayStartHour)],
+      { timeout: INSIGHTS_HELPER_DEADLINE_MS },
+    );
+    if (result.code !== 0 || !result.stdout.trim()) return null;
+    return JSON.parse(result.stdout);
+  } catch {
+    return null;
   }
 }

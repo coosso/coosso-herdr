@@ -40,11 +40,12 @@ test("calls group by local day, session and model; projects and active time come
     call({ app_type: "codex", model: "gpt-6.2-sol", session_id: "c1", input_token_semantics: 1, input_tokens: 1500 }),
   ], [], known);
   const opus = rows.find((r) => r.model === "claude-opus-5-5");
-  assert.deepEqual({ ...opus, tokens: undefined }, {
+  assert.deepEqual({ ...opus, tokens: undefined, hourly: undefined }, {
     day: "2026-12-04", session: "claude:s1", harness: "claude", provider: "anthropic", model: "claude-opus-5-5",
-    project: "/w/app", tokens: undefined, messages: 2, cost: 0.05, activeMs: 9000, longestTaskMs: 4000,
+    project: "/w/app", tokens: undefined, hourly: undefined, messages: 2, cost: 0.05, activeMs: 9000, longestTaskMs: 4000,
   });
   assert.deepEqual(opus.tokens, { input: 4, output: 300, cacheRead: 2000, cacheWrite: 100, reasoning: 0, total: 2404 });
+  assert.equal(Object.values(opus.hourly).reduce((sum, s) => sum + s.messages, 0), 2);
   // Active time once per session and day, not again on its other model's row.
   assert.equal(rows.find((r) => r.model === "claude-sonnet-5-5").activeMs, 0);
   const codex = rows.find((r) => r.harness === "codex");
