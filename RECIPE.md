@@ -1,4 +1,4 @@
-# myherdr
+# oh-my-herdr
 
 My own Herdr layout: Herdr's default window (the shipped `main` layout)
 under its own name, with a usage-limits bar along the bottom. A sidebar with
@@ -27,7 +27,7 @@ percent, amber from 70%, red from 90% with the time to reset.
 
 ## Built from
 
-- `layouts/myherdr.json`: a copy of Herdr's `defaults/layouts/main.json`, with
+- `layouts/oh-my-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`, with
   one block added at the end of the `work` column:
   `{ "id": "usage-limits", "type": "block", "size": { "px": 28 }, "content": { "mod": "usage-limits" } }`.
 - Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
@@ -54,6 +54,6 @@ percent, amber from 70%, red from 90% with the time to reset.
 ## Done when
 
 - `./sync.sh` reports no errors and `herdr-app status` shows none.
-- `herdr-app do layout.switch '{"name":"myherdr"}'` shows Herdr's `main`
+- `herdr-app do layout.switch '{"name":"oh-my-herdr"}'` shows Herdr's `main`
   window with the usage bar under the panes, filled with Claude's and Codex's
   limits after a few seconds.

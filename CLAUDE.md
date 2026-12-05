@@ -1,4 +1,4 @@
-# myherdr
+# oh-my-herdr
 
 My own Herdr desktop app layout and mods, laid out the official way
 (like `~/.config/herdr-app` and `herdrdev/herdr-layout-examples`).
@@ -19,11 +19,11 @@ history, asking before force-pushing) still apply.
 ## Layout of the repo
 
 ```
-RECIPE.md              the brief another agent can rebuild this from (official format)
-layouts/myherdr.json   the layout; started as a copy of Herdr's shipped main.json
-mods/<name>/           mods I forked or wrote; each folder is the mod itself,
-                       as it sits in ~/.config/herdr-app/mods/<name>/
-sync.sh                copies layouts/ and mods/ into Herdr's home and checks them
+RECIPE.md                 the brief another agent can rebuild this from (official format)
+layouts/oh-my-herdr.json  the layout; started as a copy of Herdr's shipped main.json
+mods/<name>/              mods I forked or wrote; each folder is the mod itself,
+                          as it sits in ~/.config/herdr-app/mods/<name>/
+sync.sh                   copies layouts/ and mods/ into Herdr's home and checks them
 ```
 
 `mods/<name>/` folders may become separate repos later; keep each one
