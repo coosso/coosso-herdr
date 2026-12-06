@@ -257,7 +257,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sheet-side-fork",
                 "props": {
                   "part": "spaces"
                 }
@@ -436,13 +436,13 @@
           "children": []
         },
         {
-          "id": "usage-limits",
+          "id": "usage-insights",
           "type": "block",
           "size": {
             "px": 32
           },
           "content": {
-            "mod": "usage-limits"
+            "mod": "usage-insights"
           }
         }
       ]
