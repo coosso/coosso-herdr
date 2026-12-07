@@ -74,11 +74,10 @@ function usageValue(value, color, { bold = false } = {}) {
     .text_color(color).child(value);
 }
 
-function statsSummary(usage, onHoverSection, onOpenStats, t) {
+function statsSummary(usage, onHoverSection, t) {
   if (!usage) return null;
   return h_flex().id("ul-hover-stats").gap(6).items_center().flex_none()
     .when(Boolean(onHoverSection), (e) => e.on_hover((on, cx) => { if (on) onHoverSection(PANEL.STATS, cx); }))
-    .when(Boolean(onOpenStats), (e) => e.on_click((_e, cx) => onOpenStats(cx)))
     .child(h_flex().size(BLOCK_H).items_center().justify_center().flex_none()
       .child(svg(modIcon("stats")).size(STATS_ICON).text_color(t.muted)))
     .child(v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().items_end().flex_none()
@@ -91,8 +90,10 @@ const EDGE_DIVIDER_H = 16;
 
 export function focusBar({ model, models, stats, border, align = "left", lang = "en", panel, onResize, onHoverSection, onOpenStats }, t) {
   const items = Array.isArray(models) ? models : (model ? [model] : []);
-  const usageEl = statsSummary(stats, onHoverSection, onOpenStats, t);
+  const usageEl = statsSummary(stats, onHoverSection, t);
+  // The whole strip is one target: a click anywhere opens the Usage Monitor tab.
   const trigger = h_flex().id("ul-content").gap(12).items_center().flex_none().cursor_pointer()
+    .when(Boolean(onOpenStats), (e) => e.on_click((_e, cx) => onOpenStats(cx)))
     .when(items.length > 0, (e) => e.child(agentContent(items, onHoverSection, t, lang)))
     .when(items.length > 0 && Boolean(usageEl), (e) => e.child(div().w(1).h(EDGE_DIVIDER_H).bg(t.border).flex_none()))
     .when(Boolean(usageEl), (e) => e.child(usageEl));
