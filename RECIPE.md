@@ -1,9 +1,9 @@
 # coosso-herdr
 
 My own Herdr layout: Herdr's default window (the shipped `main` layout)
-under its own name, with a unified `usage-insights` bottom bar combining live
-provider rate limits and a standalone SQLite token/request/cost ledger with
-immutable monthly shard WebDAV sync.
+under its own name, with a unified **Usage Monitor** (`usage-monitor`) bottom
+bar combining live provider **Limits** and standalone SQLite **Stats**
+(tokens, requests, costs, and immutable monthly shard WebDAV sync).
 
 ![coosso-herdr](preview.png)
 
@@ -12,19 +12,18 @@ immutable monthly shard WebDAV sync.
 Herdr's `main` layout: a 268px sidebar (top bar, Spaces, Agents, footer),
 then the tab bar (46px) above the shown tab's panes, with the Files and
 Changes panel on the right, hidden until opened. Below the panes, as the last
-row of the right-hand column, a 32px bar from `usage-insights` (matching the
+row of the right-hand column, a 32px bar from `usage-monitor` (matching the
 sidebar footer height so their top borders form one continuous line, with a
 1×16px centered vertical divider on its left edge), left-aligned by default
 (configurable to left, center, or right):
 
-- **Live provider limits** (left side): the active tab's agent icon (20px) and
-  pinned providers, each with a two-line block (5-hour window on top, weekly
-  below): percentage, 60×4px progress bar with time-passed tick, and time to
-  reset. Green below 70%, amber from 70%, red from 90%. On tabs without an
-  agent, the bar keeps showing the last active agent's limits.
-- **Compact token usage** (right of a subtle vertical divider): 20px Insights
-  chart icon with two compact lines showing today's tokens above and all-time
-  tokens below.
+- **Limits** (left side): the active tab's agent icon (20px) and pinned
+  providers, each with a two-line block (5-hour window on top, weekly below):
+  percentage, 60×4px progress bar with time-passed tick, and time to reset.
+  Green below 70%, amber from 70%, red from 90%. On tabs without an agent, the
+  bar keeps showing the last active agent's limits.
+- **Stats** (right of a subtle vertical divider): 20px Stats chart icon with
+  two compact lines showing today's tokens above and all-time tokens below.
 
 ## How it behaves
 
@@ -39,37 +38,37 @@ sidebar footer height so their top borders form one continuous line, with a
   Changing the first terminal's directory picks up the destination's color
   or assigns a fresh one if the destination has no Space.
 - Duplicate default Space names get a numeric suffix starting at 2.
-- **Hover card (`Limits | Insights`)**: hovering the bottom bar opens a fast
+- **Hover card (`Limits | Stats`)**: hovering the bottom bar opens a fast
   `HoverCard` (60ms open, 180ms close delay). Hovering the agent limits section
-  shows **Limits**; moving onto the token usage section switches live to
-  **Insights**. A centered `Limits | Insights` segmented control in the footer
-  also switches views manually, alongside quick buttons to open the full
-  Insights tab, refresh readings, or open the dedicated **Limits & Insights**
-  Settings tab.
-- **Popover Insights**: shows a 2×2 summary grid (Total tokens, Requests, Total
+  shows **Limits**; moving onto the token stats section switches live to
+  **Stats**. A centered `Limits | Stats` segmented control in the footer also
+  switches views manually, alongside quick buttons to open the full Usage
+  Monitor tab, refresh readings, or open the unified Settings view.
+- **Popover Stats**: shows a 2×2 summary grid (Total tokens, Requests, Total
   cost, Cache hit rate), a stacked `Top models` bar chart with built-in
   `Tokens` / `Requests` / `Cost` switcher, and a `Today` / `Week` / `Month` /
-  `All` period bar below.
-- **Unified Usage & Insights tab**: opened from the popover (`Open Insights` /
-  gear button) or command palette (`usage-insights` with
+  `All` period bar below (plus combined / per-machine switching when multiple
+  machines are synced).
+- **Unified Usage Monitor tab**: opened from the popover (`Open Usage Monitor`
+  / gear button) or command palette (`usage-monitor` with
   `props: { mode: "tab", view: "dashboard" | "settings" }`). One single tab
-  houses both views — clicking `Settings` or `← Dashboard` (or the gear /
-  open-tab buttons from the bottom bar) flips in place without spawning a
-  second tab:
-  - **Dashboard view**: Lifetime KPIs, Tokens History heatmap (`Daily` /
-    `Weekly` / `Cumulative`, Sunday-aligned, 2-line hover tooltips), `Today` /
-    `Week` / `Month` / `All` model usage filters, summary band, `Top models`
-    stacked chart (`Tokens` / `Requests` / `Cost`), and Model Usage leaderboard.
+  houses both views — clicking `Settings` or `← Back` (or the gear / open-tab
+  buttons from the bottom bar) flips in place without spawning a second tab:
+  - **Dashboard view**: Live **Limits** cards, Lifetime **Stats** KPIs, Tokens
+    History heatmap (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, 2-line
+    hover tooltips), `Today` / `Week` / `Month` / `All` model usage filters,
+    summary band, `Top models` stacked chart (`Tokens` / `Requests` / `Cost`),
+    and Model Leaderboard.
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
-    `Sync & Sources` · `Advanced`): manages Quota display (`Used` /
+    `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
     Week start, shared `Today starts at` hour, Cache toggle, Popover defaults,
     Refresh interval, Providers & Quotas (with `Always show` pins and window
     chips), Current Session metrics, **Token Ledger Sync (WebDAV v2)** (syncs
-    Herdr's standalone `ledger.db` across machines every 5 minutes via immutable
-    monthly shards under `v2/machines/<machine_id>/`, with monotonic anti-wipe
-    protection and read-only legacy v1 peer support), Herdr Remote Machines,
-    Local Sources, and Configuration JSON.
+    Usage Monitor's standalone `ledger.db` across machines every 5 minutes via
+    immutable monthly shards under `v2/machines/<machine_id>/`, with monotonic
+    anti-wipe protection and read-only legacy v1 peer support), Herdr Remote
+    Machines, Local Sources, and Configuration JSON.
 - **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Ctrl+Shift+,` on
   Windows (`mod.open:mod-manager`) to enable/disable installed mods, browse
   herdr.dev/mods, and manage updates.
@@ -82,7 +81,7 @@ sidebar footer height so their top borders form one continuous line, with a
 
 - `layouts/coosso-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
   with one block added at the end of the `work` column:
-  `{ "id": "usage-insights", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-insights" } }`.
+  `{ "id": "usage-monitor", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-monitor" } }`.
 - Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
@@ -90,29 +89,30 @@ sidebar footer height so their top borders form one continuous line, with a
   (macOS) / `Ctrl+Shift+,` (Windows) in `profile/keys*.json`.
 - `mods/space-sidebar/`: fork of Herdr's [`defaults/mods/sheet-side`](https://github.com/herdrdev/herdr-app/tree/4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e/defaults/mods/sheet-side)
   at v0.1.20 (`4db83ff`, Apache-2.0), used for the Spaces block.
-- `mods/usage-insights/`: unified self-contained mod combining two MIT-licensed
-  upstream forks (both copyright notices kept in `mods/usage-insights/LICENSE`):
-  - Insights from [GaganSD/coding-agent-toolkit](https://github.com/GaganSD/coding-agent-toolkit/tree/8940c3b7aca799ad1d0f3c0f371892d9364422ed/herdr-insights)
-    at `8940c3b` (`insights/` subsystem: unified `insights/analytics.js`
-    powering both the full dashboard and `insights/presenter.mjs popover`,
-    `Today` 24-hour bucketing with configurable `dayStartHour`, `Tokens` /
-    `Requests` / `Cost` switching, rolling 7d/30d periods, and tuned heatmap
-    palettes).
-  - Standalone Ledger & Sync v2 (`ledger/` subsystem: Herdr-owned `node:sqlite`
-    `ledger.db` in `ledger/schema.mjs`, built-in + read-only CC Switch synced
-    rate card in `ledger/pricing.mjs`, incremental native log ingestors for
-    Claude Code, Codex, Antigravity, Pi, and OpenCode in
+- `mods/usage-monitor/`: unified self-contained **Usage Monitor** mod combining
+  two MIT-licensed upstream forks (both copyright notices kept in
+  `mods/usage-monitor/LICENSE`) with a standalone SQLite usage ledger:
+  - **Stats** (`stats/` subsystem, forked from [GaganSD/coding-agent-toolkit](https://github.com/GaganSD/coding-agent-toolkit/tree/8940c3b7aca799ad1d0f3c0f371892d9364422ed/herdr-insights)
+    at `8940c3b`): unified `stats/analytics.js` powering both the full dashboard
+    and `stats/presenter.mjs popover`, `Today` 24-hour bucketing with
+    configurable `dayStartHour`, `Tokens` / `Requests` / `Cost` switching,
+    rolling 7d/30d periods, and tuned heatmap palettes.
+  - **Standalone Ledger & Sync v2** (`ledger/` subsystem): Usage Monitor's
+    `node:sqlite` `ledger.db` in `ledger/schema.mjs`, built-in + read-only CC
+    Switch synced rate card in `ledger/pricing.mjs`, incremental native log
+    ingestors for Claude Code, Codex, Antigravity, Pi, and OpenCode in
     `ledger/native-ingest.mjs`, strict read-only CC Switch historical rollup
     migration + proxy backfill in `ledger/ccswitch-bridge.mjs`, pluggable
-    transports in `ledger/transport.mjs`, and immutable monthly shard sync v2
-    with monotonic anti-wipe guard in `ledger/sync.mjs`).
-  - Usage Limits from [nozikov/herdr-usage-limits](https://github.com/nozikov/herdr-usage-limits/tree/326dceb5f45c98e1215f990d90d9a16ef16832bd/mods/usage-limits)
-    at `326dceb` (`limits/` subsystem: active-tab + pinned-provider focus bar,
-    `HoverCard` with `Limits | Insights` switcher, `showRemaining` used/left
-    mode, and full-page Settings tab).
-  - Shared layer (`shared/mod.js`, `shared/chart.js`) and top-level `main.js`
-    mode router (`bar` | `settings` | `insights`) eliminate duplicate analytics,
-    SQLite readers, Node runtime detectors, and chart color/axis logic.
+    transports with automatic 5xx retry in `ledger/transport.mjs`, and
+    immutable monthly shard sync v2 with monotonic anti-wipe guard in
+    `ledger/sync.mjs`.
+  - **Limits** (`limits/` subsystem, forked from [nozikov/herdr-usage-limits](https://github.com/nozikov/herdr-usage-limits/tree/326dceb5f45c98e1215f990d90d9a16ef16832bd/mods/usage-limits)
+    at `326dceb`): active-tab + pinned-provider focus bar, `HoverCard` with
+    `Limits | Stats` switcher, `showRemaining` used/left mode, and full-page
+    Settings view.
+  - Shared layer (`shared/mod.js`, `shared/nav.js`, `shared/chart.js`,
+    `shared/i18n.js`, `shared/settings-view.js`) and top-level `main.js` mode
+    router (`bar` | `tab` | `stats` | `settings`).
 
 ## Watch out
 
@@ -127,8 +127,8 @@ sidebar footer height so their top borders form one continuous line, with a
 
 ## Done when
 
-- `node --test mods/mod-manager/test/*.test.js mods/usage-insights/test/*.test.*` passes.
+- `node --test mods/mod-manager/test/*.test.js mods/usage-monitor/test/*.test.*` passes.
 - `./sync.sh` reports no errors and `herdr-app status` shows `"errors": []`.
 - `herdr-app do layout.switch '{"name":"coosso-herdr"}'` shows the bottom
-  `usage-insights` bar with live limits and compact token counts, and both the
-  full Insights tab and Settings tab open cleanly.
+  `usage-monitor` bar with live Limits and compact Stats, and both the full
+  Usage Monitor dashboard and Settings view open cleanly.

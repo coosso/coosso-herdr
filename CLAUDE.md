@@ -9,7 +9,7 @@ My own Herdr desktop app layout and mods, laid out the official way
   `type(scope): short description`, optional body after a blank line, no AI
   attribution of any kind (no `Co-Authored-By: Claude`, no "Generated with
   Claude Code"), in commits and in PR descriptions.
-  Example: `feat(insights): add palette entries`.
+  Example: `feat(usage-monitor): add palette entries`.
 - Code comments, `RECIPE.md`, `mod.json` titles and descriptions: **English**.
 - Replies to me in chat stay in the language I write in.
 

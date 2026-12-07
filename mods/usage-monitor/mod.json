@@ -1,0 +1,21 @@
+{
+  "place": "none",
+  "title": "Usage Monitor",
+  "palette": [
+    {
+      "title": "Usage Monitor",
+      "command": "tab.new",
+      "args": { "name": "Usage Monitor", "mod": "usage-monitor", "props": { "mode": "tab", "view": "dashboard" } }
+    },
+    {
+      "title": "Usage Monitor: Split right",
+      "command": "pane.split",
+      "args": { "direction": "right", "mod": "usage-monitor", "props": { "mode": "tab", "view": "dashboard" } }
+    },
+    {
+      "title": "Usage Monitor: Settings",
+      "command": "tab.new",
+      "args": { "name": "Usage Monitor", "mod": "usage-monitor", "props": { "mode": "tab", "view": "settings" } }
+    }
+  ]
+}

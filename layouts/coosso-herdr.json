@@ -436,13 +436,13 @@
           "children": []
         },
         {
-          "id": "usage-insights",
+          "id": "usage-monitor",
           "type": "block",
           "size": {
             "px": 32
           },
           "content": {
-            "mod": "usage-insights"
+            "mod": "usage-monitor"
           }
         }
       ]

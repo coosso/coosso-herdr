@@ -1,6 +1,6 @@
 # coosso-herdr
 
-My Herdr layout, with the Space Sidebar and Usage & Insights mods. See
+My Herdr layout, with the Space Sidebar and Usage Monitor (`Limits` + `Stats`) mods. See
 [RECIPE.md](RECIPE.md) for the layout and mod behavior.
 
 ## Install on another Mac
@@ -41,7 +41,7 @@ your platform into Herdr's configuration. Leave it off to install only the
 layout and mods. Local terminal sessions, account data, and usage history
 stay on each machine.
 
-The Usage & Insights mod needs Node.js 22.15 or later for all supported data
+The Usage Monitor mod needs Node.js 22.15 or later for all supported data
 sources. Usage readings depend on the agents and data available on that machine.
 
 To install only the Space Sidebar mod, copy `mods/space-sidebar/` into
