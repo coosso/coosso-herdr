@@ -1,0 +1,9 @@
+{
+  "global": {
+    "cmd-shift-backspace": "space.close",
+    "cmd-shift-left": "tab.prev",
+    "cmd-shift-right": "tab.next",
+    "cmd-shift-up": "space.prev",
+    "cmd-shift-down": "space.next"
+  }
+}

@@ -6,7 +6,7 @@ import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
-export default class SheetSide extends View {
+export default class SpaceSidebar extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
@@ -71,7 +71,7 @@ export default class SheetSide extends View {
   footer(t, narrow) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
     const label = machine ?? "This computer";
-    const openMachines = () => openOverlay({ mod: "sheet-side-fork", kind: "popup", width: 220, height: 320,
+    const openMachines = () => openOverlay({ mod: "space-sidebar", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(updates().app.ready), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));

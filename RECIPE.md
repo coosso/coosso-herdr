@@ -27,13 +27,15 @@ sidebar footer height so their top borders form one continuous line, with a
 
 - As Herdr's `main` layout, including its layout options in Settings › Look
   (pane gaps and the rest).
-- Spaces in the same current directory on the same machine share a color
-  family. White letters sit on one of three background shades, from dark
-  to light in directory arrival order. The middle shade is the original
-  color, with a subtle dark and light variant on either side. The fourth
-  Space and later use the lightest shade. The saved order survives restarts
-  and sidebar reordering, and appears in the tooltip. Duplicate default
-  Space names get a numeric suffix starting at 2.
+- Hover over a Space to reveal its three-dot button. Clicking it or
+  right-clicking the row opens the same Space menu.
+- Spaces in the same current directory on the same machine use the same
+  mark color. Choosing a color for one applies it to that directory group.
+  A new directory uses an unused palette color when available. Otherwise,
+  it uses the least-used color that differs from the adjacent Space marks.
+  Changing the first terminal's directory picks up the destination's color
+  or assigns a fresh one if the destination has no Space.
+- Duplicate default Space names get a numeric suffix starting at 2.
 - **Hover card (`Limits | Insights`)**: hovering the bottom bar opens a fast
   `HoverCard` (60ms open, 180ms close delay). Hovering the agent limits section
   shows **Limits**; moving onto the token usage section switches live to
@@ -74,7 +76,7 @@ sidebar footer height so their top borders form one continuous line, with a
   with one block added at the end of the `work` column:
   `{ "id": "usage-insights", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-insights" } }`.
 - Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
-- `mods/sheet-side-fork/`: fork of Herdr's [`defaults/mods/sheet-side`](https://github.com/herdrdev/herdr-app/tree/4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e/defaults/mods/sheet-side)
+- `mods/space-sidebar/`: fork of Herdr's [`defaults/mods/sheet-side`](https://github.com/herdrdev/herdr-app/tree/4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e/defaults/mods/sheet-side)
   at v0.1.20 (`4db83ff`, Apache-2.0), used for the Spaces block.
 - `mods/usage-insights/`: unified self-contained mod combining two MIT-licensed
   upstream forks (both copyright notices kept in `mods/usage-insights/LICENSE`):

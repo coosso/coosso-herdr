@@ -6,7 +6,8 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
-import { assignColors, displayNames, locationKey, pathOrder, recolorPath, shadeColor } from "./space-appearance.js";
+
+import { assignColors, displayNames, locationKey, setPathValue } from "./space-appearance.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -32,7 +33,6 @@ function spaceLocations(sp, ps) {
   return { spaceByTab, locations };
 }
 const RAIL_CELL = 32;
-const PATH_ORDER_KEY = "spaces.pathOrder";
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
@@ -67,23 +67,42 @@ export const PALETTE = [
 ];
 export const DEFAULT_COLOR = PALETTE[0][0];
 const COLOR_TOKENS = PALETTE.map(([token]) => token);
+const COLOR_PATHS_KEY = "space.colorPaths";
+
+function saveIfChanged(key, previous, next) {
+  if (Object.keys(previous).length !== Object.keys(next).length
+    || Object.entries(next).some(([id, value]) => previous[id] !== value)) {
+    setShared(key, next);
+  }
+}
 
 export function setSpaceColor(id, color) {
   const sp = spaces();
+  const index = sp.findIndex(space => space.id === id);
+  if (index < 0) return;
   const { locations } = spaceLocations(sp, panes());
+  const keys = locations.map(location => location.colorKey);
+  const paths = shared(COLOR_PATHS_KEY) ?? {};
   const previous = shared("space.colors") ?? {};
-  const updated = recolorPath(sp, locations.map(location => location.colorKey), previous, id, color);
-  if (updated !== previous) setShared("space.colors", updated);
+  saveIfChanged(COLOR_PATHS_KEY, paths, setPathValue(sp, keys, paths, id, keys[index]));
+  saveIfChanged("space.colors", previous, setPathValue(sp, keys, previous, id, color));
 }
+
 // A colored square with the space's first letter, or its leading emoji. Theme colors can be
 // too pale under a letter, so color names map to one strong color per hue, light and dark alike.
 const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
 const lettersOn = () => layoutOptions().space_marks === "letter";
-// The color family used by the space and its menu swatches.
+// The color a space shows: the swatches in its menu use the same one.
 export const markFill = (t, color) => lettersOn() && STRONG[color ?? DEFAULT_COLOR] || colorFill(t, color);
+const luminance = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
 const letterMark = (name, fill, size, text) => h_flex().size(size).flex_none().rounded(5).bg(fill)
   .items_center().justify_center().text_size(text).font_bold()
-  .text_color("#ffffff")
+  // White on the strong colors; on a custom color, whichever of white or near-black reads better.
+  .text_color(/^#[0-9a-f]{6}$/i.test(fill) && !Object.values(STRONG).includes(fill) && luminance(fill) > 0.18 ? "#1b1b1b" : "#ffffff")
   .child(EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?"));
 
 const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
@@ -125,6 +144,7 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.hovered = null;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -134,7 +154,6 @@ export class SpaceList {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
-    try { this.pathOrder = new Map(JSON.parse(localStorage.getItem(PATH_ORDER_KEY) ?? "[]")); } catch { this.pathOrder = new Map(); }
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
@@ -356,7 +375,22 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "sheet-side-fork", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+    openOverlay({ mod: "space-sidebar", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+  }
+
+  hoverSpace(id, over, cx) {
+    if (over === (this.hovered === id)) return;
+    this.hovered = over ? id : null;
+    cx.notify();
+  }
+
+  menuButton(w, t, size = 22) {
+    return h_flex().id(`space-menu-${w.id}`).size(size).flex_none().items_center().justify_center().gap(2)
+      .cursor_pointer().opacity(0.68).hover(s => s.opacity(0.9))
+      .accessibility_label(`Actions for ${w.name}`).tooltip("Space actions")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); this.menu(w); })
+      .children(Array.from({ length: 3 }, () => div().size(2.5).rounded(1.25).bg(t.foreground)));
   }
 
   orderingDue(now, ms) {
@@ -413,20 +447,14 @@ export class SpaceList {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed, sp, ms, locations, colors, pathAppearance) {
+  grouped(t, collapsed, sp, ms, locations, colors) {
     const rows = this.ordered(sp, ms, locations);
     const names = displayNames(sp);
-    const letters = lettersOn();
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
-      const base = markFill(t, colors[r.w.id]);
-      const rank = pathAppearance.ranks.get(r.w.id) ?? 0;
-      const count = pathAppearance.counts.get(locations[r.i].colorKey);
-      const fill = letters ? shadeColor(base, count > 1 ? rank : undefined) : base;
+      const fill = markFill(t, colors[r.w.id]);
       const label = names.get(r.w.id);
-      const tooltip = count > 1 ? `${label} · ${rank + 1} of ${count} at this path` : label;
-      const appearance = { label, fill, tooltip };
-      return collapsed ? this.compact(r, t, appearance) : this.row(r, t, appearance, fromIndex, sp);
+      return collapsed ? this.compact(r, t, fill, label) : this.row(r, t, fill, fromIndex, sp, label);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -536,8 +564,9 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, { fill, label, tooltip }, fromIndex, sp) {
+  row({ w, i, g, tree }, t, fill, fromIndex, sp, label) {
     const on = w.active;
+    const showMenu = this.hovered === w.id && this.pressed === null;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
     const name = emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name;
@@ -552,6 +581,7 @@ export class SpaceList {
       .rounded(7)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_hover((over, cx) => this.hoverSpace(w.id, over, cx))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -591,60 +621,60 @@ export class SpaceList {
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(h_flex().flex_initial().min_w(SIDE_MIN).text_color(on ? t.foreground : t.muted).tooltip(tooltip)
+          .child(h_flex().flex_initial().min_w(SIDE_MIN).text_color(on ? t.foreground : t.muted).tooltip(label)
             .child(div().min_w(0).truncate().child(name))
             .when(Boolean(suffix), el => el.gap(3).child(div().flex_none().child(suffix.trimStart()))))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(g && !showMenu ? this.gitTail(g, tree, w.name, t) : div().flex_1())
+          .when(showMenu, el => el.child(this.menuButton(w, t))),
       );
   }
 
-  compact({ w }, t, { fill, tooltip }) {
+  compact({ w }, t, fill, label) {
     const emoji = EMOJI.exec(w.name)?.[0];
+    const showMenu = this.hovered === w.id;
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
-      .w(RAIL_CELL)
+      .w(showMenu ? RAIL_CELL + 10 : RAIL_CELL)
       .h(26)
       .rounded(6)
       .justify_center()
       .items_center()
+      .when(showMenu, el => el.justify_start().pl(4))
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .on_hover((over, cx) => this.hoverSpace(w.id, over, cx))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(tooltip)
+      .tooltip(label)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
         : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .child(div().absolute().right(2).when(showMenu, el => el.top(0))
+        .text_size(10).text_color(tone(t, w.status)).child(glyph(w.status)))
+      .when(showMenu, el => el.child(this.menuButton(w, t, 16).absolute().right(2))));
   }
 
   rows(t, collapsed, sp) {
     const ms = machines();
     const { locations } = spaceLocations(sp, panes());
     const keys = locations.map(location => location.colorKey);
+    const paths = shared(COLOR_PATHS_KEY) ?? {};
+    const currentPaths = Object.fromEntries(sp.map(({ id }, index) => [id, keys[index]]));
     const previous = shared("space.colors") ?? {};
     const stored = { ...previous };
     // Absent spaces can be on a machine whose layout has not loaded yet.
     const canPrune = sp.length > 0 && this.machinesLoaded && ms.length > 0 && ms.every(m => m.layout === "ready")
       && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name));
     if (canPrune) {
-      const ids = new Set(sp.map(p => p.id));
       for (const id of Object.keys(stored)) {
-        if (!ids.has(id)) delete stored[id];
+        if (!Object.hasOwn(currentPaths, id)) delete stored[id];
       }
     }
-    const colors = assignColors(sp, keys, stored, COLOR_TOKENS);
-    if (Object.keys(previous).length !== Object.keys(colors).length
-      || Object.entries(colors).some(([id, color]) => previous[id] !== color)) {
-      setShared("space.colors", colors);
-    }
-    const appearance = pathOrder(this.pathOrder, sp, keys, canPrune);
-    if (appearance.order !== this.pathOrder) {
-      this.pathOrder = appearance.order;
-      this.save(PATH_ORDER_KEY, [...this.pathOrder]);
-    }
-    return this.grouped(t, collapsed, sp, ms, locations, colors, appearance);
+    const colors = assignColors(sp, keys, stored, COLOR_TOKENS, paths);
+    saveIfChanged(COLOR_PATHS_KEY, paths, canPrune ? currentPaths : { ...paths, ...currentPaths });
+    saveIfChanged("space.colors", previous, colors);
+    return this.grouped(t, collapsed, sp, ms, locations, colors);
   }
 }

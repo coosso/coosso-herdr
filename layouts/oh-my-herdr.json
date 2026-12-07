@@ -6,7 +6,7 @@
       "kind": "choice",
       "label": "Pane gaps",
       "description": "Space between split panes.",
-      "default": "off",
+      "default": "8",
       "choices": [
         {
           "value": "off",
@@ -174,7 +174,7 @@
       "kind": "choice",
       "label": "Space marks",
       "description": "How spaces are marked in the sidebar.",
-      "default": "color",
+      "default": "letter",
       "choices": [
         {
           "value": "color",
@@ -257,7 +257,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side-fork",
+                "mod": "space-sidebar",
                 "props": {
                   "part": "spaces"
                 }
