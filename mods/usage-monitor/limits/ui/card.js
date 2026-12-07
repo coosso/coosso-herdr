@@ -39,7 +39,7 @@ export function rightLabel(text, t) {
 
 function header(g, t, lang, s, idPrefix = "ul") {
   const id = g.providerId;
-  const status = g.failed ? g.status : localizeLimitStatus(g.status, lang);
+  const status = localizeLimitStatus(g.status, lang);
   return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center()
     .child(providerIcon(id, g.icon, t.foreground))
     .child(div().flex_none().font_semibold().child(g.name))
@@ -55,7 +55,11 @@ export function limitsGroup(g, _arrows, panel, options = {}) {
   const s = tr(lang);
   const barW = options.barW ?? PANEL_BAR_W;
   const idPrefix = options.idPrefix ?? "ul";
-  return v_flex().gap(8).child(header(g, t, lang, s, idPrefix)).children(groupBody(g, t, lang, barW, idPrefix));
+  return v_flex().gap(8).child(header(g, t, lang, s, idPrefix))
+    .when(g.kind === "balance" && g.balance != null, (e) => e.child(h_flex().items_center().justify_between().gap(8)
+      .child(div().text_color(t.muted).child(s(g.valueLabel ?? "accountBalance")))
+      .child(div().font_medium().text_color(t.foreground).child(g.balance))))
+    .children(groupBody(g, t, lang, barW, idPrefix));
 }
 
 export function spendCard(g, t, lang = "en", idPrefix = "dash-ul") {

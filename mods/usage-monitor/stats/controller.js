@@ -66,19 +66,24 @@ import { renderUnifiedSettings } from "../shared/settings-view.js";
 import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs } from "../limits/lib/prefs.js";
 import { cardModel } from "../limits/lib/view.js";
+import { isApiQuota, quotaSections } from "../limits/lib/quota-groups.js";
+import { KEY_API_ACCOUNTS, apiVendorOf, removeApiAccount, saveApiAccount, setDefaultApiAccount, withApiAccounts } from "../limits/lib/api-accounts.js";
 import { limitsGroup, spendCard } from "../limits/ui/card.js";
 import {
   KEY_REFRESH,
   KEY_SYNC_STATUS,
   nowS,
+  providerKeyChanged,
   savedPrefs,
   states as limitStates,
   syncStatusState,
   viewActions as limitViewActions,
 } from "../limits/actions.js";
 import {
+  readSavedProviderKey,
   readWebdavSyncConfig,
   runWebdavSync,
+  writeProviderKey,
   writeWebdavSyncConfig,
 } from "../limits/io/helpers.js";
 
@@ -556,9 +561,12 @@ export default class StatsController {
     this.modelMetric = "tokens";
     this.selectedDay = todayKey();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
-    this.settingsSection = "general";
+    this.settingsSection = ["general", "providers", "api", "sync", "advanced"].includes(p?.section) ? p.section : "general";
     this.seenNavSeq = shared(KEY_NAV)?.seq ?? 0;
-    this.providers = providersFor(p);
+    this.providerCatalog = providersFor(p);
+    this.apiPopover = null;
+    this.apiDraft = null;
+    this.providerKeys = new Map(this.providers.filter(isApiQuota).map((p) => [p.id, this.apiKeyField(p.accountName)]));
     this.limitsAct = limitViewActions({
       prefs: () => effectivePrefs(savedPrefs(), props()),
       providers: this.providers,
@@ -629,7 +637,7 @@ export default class StatsController {
         if (name === "refresh") this.refresh(commandCx);
         else if (name === "settings") this.openSettings(commandCx);
         else if (name === "dashboard") {
-          this.showSettings = false;
+          this.setSettingsView(false);
           commandCx.notify();
         } else if (name.startsWith("period.")) {
           this.setPeriod(name.slice("period.".length), commandCx);
@@ -663,6 +671,10 @@ export default class StatsController {
   close() {
     this.closed = true;
     if (this.toolbarMode) return;
+    for (const { input, nameInput } of this.providerKeys.values()) {
+      input.release();
+      nameInput.release();
+    }
     this.cancelDashboardWork();
     this.activityGeneration = (this.activityGeneration ?? 0) + 1;
     try { this.activityTask?.cancel(); } catch { /* already gone */ }
@@ -1797,6 +1809,165 @@ export default class StatsController {
     });
   }
 
+  get providers() {
+    return withApiAccounts(this.providerCatalog, shared(KEY_API_ACCOUNTS));
+  }
+
+  apiKeyField(name = "", adding = false) {
+    const input = InputState.new();
+    input.set_masked(true);
+    const nameInput = InputState.new({ value: name });
+    return { input, nameInput, saved: adding ? false : null, adding, editing: adding, revealed: false, busy: false, message: null };
+  }
+
+  loadProviderKeys(cx) {
+    if (checking()) return;
+    const pending = [];
+    for (const p of this.providers.filter(isApiQuota)) {
+      if (!this.providerKeys.has(p.id)) this.providerKeys.set(p.id, this.apiKeyField(p.accountName));
+      const field = this.providerKeys.get(p.id);
+      if (field.saved === null && !field.busy && !field.loading) pending.push([p.id, field]);
+    }
+    if (pending.length === 0) return;
+    for (const [, field] of pending) field.loading = true;
+    cx.spawn(async (later) => {
+      for (const [id, field] of pending) {
+        const key = await readSavedProviderKey(id);
+        if (this.closed) return;
+        field.loading = false;
+        if (field.busy || field.saved !== null) continue;
+        field.saved = Boolean(key);
+        if (key && !field.input.value()) field.input.set_value(key);
+      }
+      later.notify();
+    });
+  }
+
+  setProviderKeyVisible(field, visible) {
+    if (field.revealed === visible) return;
+    field.revealed = visible;
+    field.input.set_masked(!visible);
+  }
+
+  maskProviderKeys() {
+    for (const field of this.providerKeys.values()) this.setProviderKeyVisible(field, false);
+  }
+
+  chooseApiProvider(vendor, cx) {
+    if (this.apiDraft || !this.providerCatalog.some((p) => p.id === vendor && isApiQuota(p))) return;
+    const id = `api-${vendor}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const used = this.providers.filter((p) => apiVendorOf(p) === vendor &&
+      (p.id !== vendor || this.providerKeys.get(vendor)?.saved || limitStates()[vendor]?.report?.keySource));
+    const names = new Set(used.map((p) => p.accountName));
+    let number = used.length + 1;
+    while (names.has(`Key ${number}`)) number++;
+    const name = `Key ${number}`;
+    this.apiDraft = { id, vendor, name };
+    this.providerKeys.set(id, this.apiKeyField(name, true));
+    cx.notify();
+  }
+
+  editApiProvider(id, cx) {
+    const p = this.providers.find((entry) => entry.id === id && isApiQuota(entry));
+    if (!p) return;
+    this.loadProviderKeys(cx);
+    const field = this.providerKeys.get(id);
+    if (!field || field.busy) return;
+    field.nameInput.set_value(p.accountName ?? "");
+    field.editing = true;
+    field.message = null;
+    cx.notify();
+  }
+
+  cancelApiProvider(id, cx) {
+    const field = this.providerKeys.get(id);
+    if (!field || field.busy) return;
+    if (this.apiDraft?.id === id) {
+      const config = shared(KEY_API_ACCOUNTS);
+      if (config?.entries?.[id]) setShared(KEY_API_ACCOUNTS, removeApiAccount(config, id));
+      this.apiDraft = null;
+      field.input.release();
+      field.nameInput.release();
+      this.providerKeys.delete(id);
+    } else {
+      field.editing = false;
+      field.message = null;
+      field.saved = null;
+      this.setProviderKeyVisible(field, false);
+      field.input.set_value("");
+      if (cx) this.loadProviderKeys(cx);
+    }
+    cx?.notify();
+  }
+
+  // "add", an account id, or null. Closing a popover drops whatever it was editing;
+  // a save in flight keeps it open.
+  setApiPopover(next, cx) {
+    const current = this.apiPopover;
+    if (current === next) return;
+    if (current) {
+      const id = current === "add" ? this.apiDraft?.id : current;
+      if (id && this.providerKeys.get(id)?.busy) return;
+      if (id) this.cancelApiProvider(id, cx);
+    }
+    this.apiPopover = next;
+    if (next && next !== "add") this.editApiProvider(next, cx);
+    cx?.notify();
+  }
+
+  saveProviderKey(id, remove, cx) {
+    const field = this.providerKeys.get(id);
+    if (!field || field.busy || checking()) return;
+    const account = this.providers.find((p) => p.id === id && isApiQuota(p));
+    const draftAccount = this.apiDraft?.id === id ? this.apiDraft : null;
+    const vendor = draftAccount?.vendor ?? (account && apiVendorOf(account));
+    if (!vendor) return;
+    const draft = field.input.value();
+    const key = remove ? "" : draft.trim();
+    const environment = !key && id === vendor && limitStates()[id]?.report?.keySource === "environment";
+    if (!remove && !environment && (!key || key.length > 4096 || /\s/.test(key))) {
+      field.message = "providerKeyRequired";
+      cx.notify();
+      return;
+    }
+    field.busy = true;
+    field.message = null;
+    const name = field.nameInput.value().replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) || draftAccount?.name || "";
+    // Register a new ID before writing its key so an interrupted save can be
+    // recovered through that same entry on the next app launch.
+    if (draftAccount) setShared(KEY_API_ACCOUNTS, saveApiAccount(shared(KEY_API_ACCOUNTS), id, vendor, name));
+    cx.spawn(async (later) => {
+      const changed = remove || (!environment && key !== await readSavedProviderKey(id));
+      const saved = !changed || await writeProviderKey(id, key);
+      if (saved) {
+        const config = shared(KEY_API_ACCOUNTS);
+        setShared(KEY_API_ACCOUNTS, remove ? removeApiAccount(config, id) : saveApiAccount(config, id, vendor, name));
+        if (changed) providerKeyChanged(id);
+      }
+      if (this.closed) return;
+      field.busy = false;
+      field.message = saved ? (remove ? "providerKeyRemoved" : "providerKeySaved") : "saveFailed";
+      if (saved && (this.apiPopover === id || (draftAccount && this.apiPopover === "add"))) this.apiPopover = null;
+      if (saved && remove && id !== vendor) {
+        field.input.release();
+        field.nameInput.release();
+        this.providerKeys.delete(id);
+        later.notify();
+        return;
+      }
+      if (saved) {
+        field.saved = !remove && !environment;
+        field.adding = false;
+        field.editing = false;
+        if (draftAccount) this.apiDraft = null;
+        this.setProviderKeyVisible(field, false);
+        if (field.input.value() === draft) field.input.set_value(key);
+      }
+      later.notify();
+    });
+    cx.notify();
+  }
+
   currentSyncDraft() {
     const base = this.syncConfig ?? { enabled: false, url: "", username: "", password: "", machine: "", machineId: null };
     if (!this.syncInputs) return base;
@@ -1861,8 +2032,16 @@ export default class StatsController {
     cx.notify();
   }
 
+  setSettingsView(open) {
+    if (open !== this.showSettings) {
+      this.setApiPopover(null);
+      this.maskProviderKeys();
+    }
+    this.showSettings = open;
+  }
+
   openSettings(cx) {
-    this.showSettings = true;
+    this.setSettingsView(true);
     this.syncSettingsControls();
     this.ensureSyncConfigLoaded(cx);
     cx.notify();
@@ -1892,7 +2071,7 @@ export default class StatsController {
     const nav = shared(KEY_NAV);
     if (nav?.seq && nav.seq !== this.seenNavSeq) {
       this.seenNavSeq = nav.seq;
-      this.showSettings = nav.view === "settings";
+      this.setSettingsView(nav.view === "settings");
       if (this.showSettings) this.syncSettingsControls();
     }
     if (this.showSettings) this.ensureSyncConfigLoaded(cx);
@@ -1983,7 +2162,7 @@ export default class StatsController {
           this.showSettings ? s("backBtn") : s("settings"),
           (_event, clickCx) => {
             if (this.showSettings) {
-              this.showSettings = false;
+              this.setSettingsView(false);
               clickCx.notify();
             } else {
               this.openSettings(clickCx);
@@ -2070,12 +2249,12 @@ export default class StatsController {
     return v_flex().w_full().gap(G.lg)
       .when(rowCount === 0, (el) => el.child(this.emptyNotice(c, config)))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c) : null))
+        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null))
         .child(this.metricStrip(c, lifetime, peak, streaks))
         .child(this.heatmapCard(c, config, heatmap, selectedDay))
         .child(this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionModelUsage"), c))
+        .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null))
         .child(this.filtersBar(c, config, range, derived.facets, years))
         .when(Boolean(derived.modelSeries?.weeks?.length), (el) => el.child(this.modelChartCard(c, derived.modelSeries)))
         .child(this.leaderboardCard(c, leaders, range)));
@@ -2097,27 +2276,29 @@ export default class StatsController {
           .child(button("ins-limits-empty-settings", s("openSettingsBtn"), (_event, clickCx) => this.openSettings(clickCx), c, { variant: "outline" })));
     }
 
-    const count = model.groups.length;
-    const gap = count >= 4 ? G.sm : G.md;
-    const padX = count >= 4 ? 12 : 14;
     const width = this.width || 960;
     const pagePad = (width < 620 ? G.md : width < 900 ? G.lg : G.xl) * 2;
     const containerW = Math.min(1180, Math.max(360, width - pagePad));
-    const colW = (containerW - gap * (count - 1)) / count - padX * 2;
-    const barW = Math.max(40, Math.min(110, Math.round((colW - 116) * 0.55)));
     const panelCtx = { t, prefs };
-
-    const row = h_flex().id("ins-limits-row").w_full().gap(gap).items_stretch()
-      .children(model.groups.map((g) => v_flex().id(`ins-limit-card-${g.providerId}`)
-        .flex_1().min_w(0).px(padX).py(12).rounded(R.card).bg(c.card).border_1().border_color(c.border)
-        .text_size(12).text_color(t.foreground)
-        .child(g.kind === "spend"
-          ? spendCard(g, t, lang, "dash-ul")
-          : limitsGroup(g, model.arrows, panelCtx, { barW, idPrefix: "dash-ul" }))));
 
     return v_flex().w_full().gap(G.md)
       .child(this.sectionHeader(s("sectionLiveLimits"), c))
-      .child(row);
+      .children(quotaSections(model.groups).map(({ label, cards }) => {
+        const count = cards.length;
+        const gap = count >= 4 ? G.sm : G.md;
+        const padX = count >= 4 ? 12 : 14;
+        const colW = (containerW - gap * (count - 1)) / count - padX * 2;
+        const barW = Math.max(40, Math.min(110, Math.round((colW - 116) * 0.55)));
+        return v_flex().id(`ins-limits-${label}`).w_full().gap(G.sm)
+          .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(s(label)))
+          .child(h_flex().w_full().gap(gap).items_stretch()
+            .children(cards.map((g) => v_flex().id(`ins-limit-card-${g.providerId}`)
+              .flex_1().min_w(0).px(padX).py(12).rounded(R.card).bg(c.card).border_1().border_color(c.border)
+              .text_size(12).text_color(t.foreground)
+              .child(g.kind === "spend"
+                ? spendCard(g, t, lang, "dash-ul")
+                : limitsGroup(g, model.arrows, panelCtx, { barW, idPrefix: "dash-ul" })))));
+      }));
   }
 
   // This computer, then every remote seen in saved data or live this session.
@@ -2131,7 +2312,7 @@ export default class StatsController {
     return list;
   }
 
-  machineSwitcher(c) {
+  machineSwitcher(c, slot = "stats") {
     const lang = this.lang();
     const s = tr(lang);
     const remotes = this.machineList().filter((machine) => machine?.name);
@@ -2145,13 +2326,14 @@ export default class StatsController {
       })),
     ];
     if (items.length <= 5) {
-      return segmented("ins-machine-tabs", items, value, (picked, pickCx) => {
+      return segmented(`ins-machine-tabs-${slot}`, items, value, (picked, pickCx) => {
         this.machineFilter = picked;
         this.scheduleDashboard(pickCx, { force: true });
+        pickCx.notify();
       }, c);
     }
-    const id = "ins-machine-filter";
-    const menu = Popover.new(id).trigger(menuTrigger("ins-machine-trigger", s("filterMachine"), machineLabel(value, lang), value !== "all", c))
+    const id = `ins-machine-filter-${slot}`;
+    const menu = Popover.new(id).trigger(menuTrigger(`ins-machine-trigger-${slot}`, s("filterMachine"), machineLabel(value, lang), value !== "all", c))
       .open(this.openFilter === id)
       .on_open_change((open, changeCx) => {
         this.openFilter = open ? id : null;
@@ -2170,9 +2352,10 @@ export default class StatsController {
         changeCx.notify();
       });
     if (this.openFilter === id && this.openOptions) {
-      menu.content(this.filterMenuContent("machine", value, this.openOptions, c, (picked, pickCx) => {
+      menu.content(this.filterMenuContent(`machine-${slot}`, value, this.openOptions, c, (picked, pickCx) => {
         this.machineFilter = picked;
         this.scheduleDashboard(pickCx, { force: true });
+        pickCx.notify();
       }));
     }
     return menu;
@@ -2738,13 +2921,39 @@ export default class StatsController {
       c,
       section: this.settingsSection,
       onSelectSection: (key, cx) => {
+        if (key !== "api") {
+          this.setApiPopover(null, cx);
+          this.maskProviderKeys();
+        }
         this.settingsSection = key;
         if (key === "sync") this.ensureSyncConfigLoaded(cx);
+        if (key === "api") this.loadProviderKeys(cx);
         cx.notify();
       },
       prefs,
       providers: this.providers,
+      apiCatalog: this.providerCatalog.filter(isApiQuota),
+      apiDraft: this.apiDraft,
+      apiPopover: this.apiPopover,
+      setApiPopover: (next, cx) => this.setApiPopover(next, cx),
       providerStates: limitStates(),
+      providerKeys: this.providerKeys,
+      chooseApiProvider: (id, cx) => this.chooseApiProvider(id, cx),
+      editApiProvider: (id, cx) => this.editApiProvider(id, cx),
+      cancelApiProvider: (id, cx) => this.cancelApiProvider(id, cx),
+      defaultApiProvider: (id, cx) => {
+        const p = this.providers.find((entry) => entry.id === id && isApiQuota(entry));
+        if (!p) return;
+        setShared(KEY_API_ACCOUNTS, setDefaultApiAccount(shared(KEY_API_ACCOUNTS), apiVendorOf(p), id));
+        cx.notify();
+      },
+      saveProviderKey: (id, remove, cx) => this.saveProviderKey(id, remove, cx),
+      toggleProviderKey: (id, cx) => {
+        const field = this.providerKeys.get(id);
+        if (!field) return;
+        this.setProviderKeyVisible(field, !field.revealed);
+        cx.notify();
+      },
       limitsAct: this.limitsAct,
       config,
       refreshInput: this.refreshInput,

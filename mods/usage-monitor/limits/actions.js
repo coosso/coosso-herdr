@@ -20,6 +20,7 @@ import {
 } from "./lib/prefs.js";
 
 export const KEY_STATE = "usage-monitor.state";
+export const KEY_PROVIDER_KEYS = "usage-monitor.providerKeysRevision";
 export const KEY_PREFS = "usage-monitor.prefs";
 export const KEY_LEGACY_PREFS = "usage-limits.prefs";
 export const KEY_REFRESH = "usage-monitor.refresh";
@@ -34,6 +35,13 @@ export const savedPrefs = () => shared(KEY_PREFS) ?? shared(KEY_LEGACY_PREFS) ??
 export const statsState = () => shared(KEY_STATS) ?? null;
 export const syncStatusState = () => shared(KEY_SYNC_STATUS) ?? null;
 export const refreshCooling = () => nowS() - Math.floor((shared(KEY_REFRESH) ?? 0) / 1000) < REFRESH_COOLDOWN_S;
+
+export function providerKeyChanged(id) {
+  const revisions = shared(KEY_PROVIDER_KEYS) ?? {};
+  const { [id]: _old, ...other } = states();
+  setShared(KEY_PROVIDER_KEYS, { ...revisions, [id]: (revisions[id] ?? 0) + 1 });
+  setShared(KEY_STATE, other);
+}
 
 function sessionActions(view) {
   const reread = (cx) => {

@@ -36,6 +36,7 @@ const DICT = {
     thisSession: "This session",
     thisSessionInline: "this session",
     tokensToday7d: "Tokens today / 7d",
+    accountBalance: "Account balance",
     chooseCodexSession: "Choose Codex session…",
     cancel: "Cancel",
     changeCodexSession: "Change Codex session",
@@ -144,7 +145,6 @@ const DICT = {
 
     // Settings sections
     secGeneral: "General",
-    secProviders: "Providers & Session",
     secSync: "Sync & Sources",
     secAdvanced: "Advanced",
     saveChanges: "Save changes",
@@ -187,8 +187,36 @@ const DICT = {
     unitSec: "sec",
 
     // Settings: Providers & Session
-    cardProvidersTitle: "Providers & Quotas",
-    cardProvidersDesc: "Pin providers to the bottom bar, toggle popover cards, and choose individual quota windows.",
+    cardProvidersDesc: "Track quota windows for signed-in agents. Pin subscriptions to the bottom bar or show them in the popover.",
+    quotaAgentSubscriptions: "Accounts",
+    quotaApi: "API Key",
+    quotaApiSubscriptions: "Subscription",
+    quotaApiPayAsYouGo: "Pay as you go",
+    quotaApiEmpty: "No API keys added yet.",
+    addApiKey: "Add API Key",
+    apiKeyName: "Name",
+    apiKeyUnnamed: "Key 1",
+    apiKeyDefault: "Default",
+    apiKeySetDefault: "Set as default",
+    apiKeyEdit: "Edit",
+    apiKeyChooseVendor: "Choose a provider",
+    apiKeyEnvTag: "Env",
+    apiKeyNotSet: "Not configured",
+    apiKeyRemove: "Remove",
+    providerKeyEnvName: "Environment key",
+    quotaKeyBudget: "Key budget remaining",
+    quotaKeyUsed: "Key spend",
+    cardApiProvidersDesc: "Check subscription quotas and pay-as-you-go balances across all tabs.",
+    providerKey: "API Key",
+    providerKeyShow: "Show API key",
+    providerKeyHide: "Hide API key",
+    providerKeyMissing: "API key not configured",
+    providerKeyLocal: "API key stored on this device",
+    providerKeyEnv: "API key from environment",
+    providerKeyRequired: "Enter a valid API key",
+    providerKeySaved: "API key saved on this device",
+    providerKeyRemoved: "Saved API key removed",
+    providerKeyRemove: "Remove saved key",
     alwaysShow: "Always show",
     panelLabel: "Panel",
     barLabel: "Bar",
@@ -236,7 +264,7 @@ const DICT = {
     format: "Format",
     reset: "Reset",
     saveConfig: "Save configuration",
-    dataNote: "Limits: Claude, Codex, Antigravity, OpenCode, OpenCode Go, and Pi. Stats: standalone SQLite ledger (native logs + read-only CC Switch bridge + WebDAV v2 shards).",
+    dataNote: "Stats use a local SQLite ledger with native logs, read-only CC Switch import, and WebDAV v2 sync.",
   },
 
   zh: {
@@ -244,8 +272,8 @@ const DICT = {
     appTitle: "Usage Monitor",
     settings: "设置",
     backBtn: "← 返回",
-    backDashboard: "← 返回 Stats",
-    settingsSubtitle: "统一管理底栏 Limits、Stats 面板、厂商配额与 WebDAV 云同步。",
+    backDashboard: "← 返回统计",
+    settingsSubtitle: "统一管理底栏额度、统计面板、厂商配额与 WebDAV 云同步。",
     refresh: "↻ 刷新",
     refreshNow: "立即刷新",
     refreshing: "刷新中…",
@@ -262,11 +290,12 @@ const DICT = {
     openSettingsBtn: "打开设置",
 
     // Popover switcher & limits panel
-    modeLimits: "Limits",
-    modeStats: "Stats",
+    modeLimits: "额度",
+    modeStats: "统计",
     thisSession: "当前会话",
     thisSessionInline: "当前会话",
     tokensToday7d: "今日 / 近 7 天 Token",
+    accountBalance: "账户余额",
     chooseCodexSession: "选择 Codex 会话…",
     cancel: "取消",
     changeCodexSession: "切换 Codex 会话",
@@ -351,8 +380,8 @@ const DICT = {
     currentStreak: "当前连续",
     observedSpan: "已记录跨度",
     allTime: "全部时间",
-    sectionLiveLimits: "Limits",
-    sectionTokenUsage: "Stats",
+    sectionLiveLimits: "额度",
+    sectionTokenUsage: "统计",
     sectionModelUsage: "模型用量",
     tokensHistory: "Token 历史",
     heatDaily: "按天",
@@ -375,7 +404,6 @@ const DICT = {
 
     // Settings sections
     secGeneral: "常规",
-    secProviders: "厂商与会话",
     secSync: "同步与数据源",
     secAdvanced: "高级",
     saveChanges: "保存更改",
@@ -383,8 +411,8 @@ const DICT = {
     // Settings: General
     cardLanguageTitle: "界面语言",
     cardLanguageDesc: "切换 Usage Monitor 界面的显示语言，立即生效。",
-    cardBarTitle: "底栏与 Limits",
-    cardBarDesc: "控制底栏实时 Limits 与浮板的显示方式。",
+    cardBarTitle: "底栏与额度",
+    cardBarDesc: "控制底栏实时额度与浮板的显示方式。",
     quotaDisplay: "额度显示方式",
     quotaDisplayDesc: "显示已使用百分比或重置前剩余百分比。",
     optUsed: "已用",
@@ -394,8 +422,8 @@ const DICT = {
     optLeft: "居左",
     optCenter: "居中",
     optRight: "居右",
-    cardStatsTitle: "Stats 与浮板",
-    cardStatsDesc: "Stats 面板与底栏浮板共用的统计与视觉选项。",
+    cardStatsTitle: "统计与浮板",
+    cardStatsDesc: "统计面板与底栏浮板共用的统计与视觉选项。",
     heatmapPalette: "热力图配色",
     heatmapPaletteDesc: "Token 历史热力图的渐变色系。",
     optBlue: "蓝色",
@@ -418,8 +446,36 @@ const DICT = {
     unitSec: "秒",
 
     // Settings: Providers & Session
-    cardProvidersTitle: "厂商与额度",
-    cardProvidersDesc: "设置常驻底栏的厂商、浮板卡片开关以及要追踪的额度窗口。",
+    quotaAgentSubscriptions: "账户",
+    quotaApi: "API Key",
+    quotaApiSubscriptions: "订阅",
+    quotaApiPayAsYouGo: "按量付费",
+    quotaApiEmpty: "尚未添加 API Key。",
+    addApiKey: "添加 API Key",
+    apiKeyName: "名称",
+    apiKeyUnnamed: "Key 1",
+    apiKeyDefault: "默认",
+    apiKeySetDefault: "设为默认",
+    apiKeyEdit: "编辑",
+    apiKeyChooseVendor: "选择服务商",
+    apiKeyEnvTag: "环境变量",
+    apiKeyNotSet: "未配置",
+    apiKeyRemove: "移除",
+    providerKeyEnvName: "环境变量 Key",
+    quotaKeyBudget: "此 Key 剩余预算",
+    quotaKeyUsed: "此 Key 已用金额",
+    cardApiProvidersDesc: "查询订阅配额和按量付费余额，可跨标签显示。",
+    providerKey: "API Key",
+    providerKeyShow: "显示 API Key",
+    providerKeyHide: "隐藏 API Key",
+    providerKeyMissing: "尚未配置 API Key",
+    providerKeyLocal: "API Key 已保存在本机",
+    providerKeyEnv: "使用环境变量中的 API Key",
+    providerKeyRequired: "请输入有效的 API Key",
+    providerKeySaved: "API Key 已保存到本机",
+    providerKeyRemoved: "已移除本机保存的 API Key",
+    providerKeyRemove: "移除已保存的 Key",
+    cardProvidersDesc: "追踪 Agent 登录账号的订阅额度，可跟随当前 Agent 或常驻底栏。",
     alwaysShow: "常驻底栏",
     panelLabel: "浮板显示",
     barLabel: "底栏",
@@ -467,7 +523,7 @@ const DICT = {
     format: "格式化",
     reset: "重置",
     saveConfig: "保存配置",
-    dataNote: "Limits：Claude、Codex、Antigravity、OpenCode、OpenCode Go 与 Pi。Stats：Herdr 独立 SQLite 账本（原生日志直采 + CC Switch 只读补齐 + WebDAV v2 月分片同步）。",
+    dataNote: "统计使用本机 SQLite 账本，支持原生日志、CC Switch 只读导入和 WebDAV v2 同步。",
   },
 };
 
@@ -524,6 +580,9 @@ function localizeAgoPhrase(phrase) {
 export function localizeLimitStatus(status, lang = "en") {
   if (lang !== "zh" || typeof status !== "string") return status ?? "";
   if (status === "loading…") return "加载中…";
+  if (status === "API key rejected") return "服务商拒绝了此 API Key";
+  if (status === "Couldn't read account balance") return "读取账户余额失败";
+  if (status === "Couldn't read API plan usage") return "读取订阅用量失败";
   if (status === "reset, waiting for a new reading") return "已重置，等待新数据";
   if (status === "updated just now") return "刚刚更新";
   if (status.startsWith("updated ")) return `${localizeAgoPhrase(status.slice(8))}更新`;

@@ -1,6 +1,7 @@
 import { timeLeft, level, pace, ago, tokens } from "./format.js";
 import { isAlwaysShown, isShown, isWindowShown, inPanel, isFolded, spendOnBar, effectivePrefs } from "./prefs.js";
 import { PROVIDERS } from "../providers/index.js";
+import { isApiQuota } from "./quota-groups.js";
 
 const STALE_AFTER_S = 15 * 60;
 const NO_READING = "—";
@@ -79,16 +80,17 @@ export function tightest(windows, now) {
 }
 
 export function hasLimits(states, providers = PROVIDERS) {
-  return providers.some((p) => !isSpend(p) && states[p.id]?.installed !== false && (shownReading(states[p.id])?.windows.length ?? 0) > 0);
+  return providers.some((p) => !isSpend(p) && !isApiQuota(p) && states[p.id]?.installed !== false && (shownReading(states[p.id])?.windows.length ?? 0) > 0);
 }
 
 export function limitsSettled(states, prefs, providers = PROVIDERS) {
-  return providers.every((p) => isSpend(p) || !wanted(prefs, p, states, providers) || states[p.id]?.installed === false || states[p.id]?.report != null);
+  return providers.every((p) => isSpend(p) || isApiQuota(p) || !wanted(prefs, p, states, providers) || states[p.id]?.installed === false || states[p.id]?.report != null);
 }
 
 const spendDefault = (states, prefs, providers) => limitsSettled(states, prefs, providers) && !hasLimits(states, providers);
 
 export function wanted(prefs, p, states, providers = PROVIDERS) {
+  if (isApiQuota(p)) return inPanel(prefs, p.id) || isShown(prefs, p.id);
   if (inPanel(prefs, p.id) || isAlwaysShown(prefs, p.id)) return true;
   return isSpend(p) ? spendOnBar(prefs, p.id, spendDefault(states, prefs, providers)) : isShown(prefs, p.id);
 }
@@ -156,13 +158,23 @@ const tagged = (p) => (p.tag ? { tag: p.tag } : {});
 
 function panelGroup(p, st, now, prefs) {
   if (!inPanel(prefs, p.id) || st?.installed === false) return null;
+  if (isApiQuota(p) && !st?.report?.keySource) return null;
+  if (p.kind === "balance") {
+    const report = st.report;
+    return {
+      providerId: p.id, name: p.name, icon: p.icon, kind: "balance", rows: [],
+      balance: report.balance ?? null,
+      valueLabel: report.valueLabel ?? "accountBalance",
+      ...readingStatus(report, null, now),
+    };
+  }
   return isSpend(p) ? spendGroup(p, st, now) : limitsGroup(p, st, now, prefs);
 }
 
 export function cardModel(states, now, providers = PROVIDERS, prefs = effectivePrefs(), active = null) {
   const groups = providers.map((p) => {
     const g = panelGroup(p, states[p.id], now, prefs);
-    return g && { ...g, ...marked(p, active) };
+    return g && { ...g, ...marked(p, active), ...(p.quotaGroup ? { quotaGroup: p.quotaGroup } : {}) };
   }).filter(Boolean);
   return { groups, empty: groups.length === 0, arrows: groups.length >= 3 };
 }
@@ -216,6 +228,7 @@ export function barModel(states, prefs, now, providers = PROVIDERS, active = nul
     return spendOnBar(prefs, id, spendDefaultOn);
   };
   const groups = providers
+    .filter((p) => !isApiQuota(p))
     .map((p) => (isSpend(p) ? spendBarGroup(p, states[p.id], now, spendShown(p.id)) : limitsBarGroup(p, states[p.id], now, prefs, active)))
     .filter(Boolean);
   return { groups, empty: groups.length === 0 };

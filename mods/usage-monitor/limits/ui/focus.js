@@ -6,6 +6,7 @@ import { div, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
 import { levelColor, modIcon, providerIcon, usageBar } from "./kit.js";
 import { PANEL } from "../lib/view.js";
+import { localizeLimitStatus, tr } from "../../shared/i18n.js";
 
 const TEXT = 10;
 const LINE = 11;
@@ -35,27 +36,32 @@ const block = (g, t) => v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().flex_
   .when(g.five != null, (e) => e.child(line(g.five, t)))
   .when(g.week != null, (e) => e.child(line(g.week, t)));
 
-const EMPTY_LINE = { fill: 0, level: "ok", left: "", percent: null, tick: null };
-const EMPTY = { five: EMPTY_LINE, week: EMPTY_LINE };
-
-function providerItem(m, t) {
+function providerItem(m, t, lang) {
   return h_flex().gap(8).items_center().flex_none()
     .when(Boolean(m?.icon), (e) => e.child(h_flex().size(BLOCK_H).items_center().justify_center().flex_none()
+      .when(m.kind === "api-plan", (icon) => icon.tooltip(m.name))
       .child(providerIcon(m.providerId, m.icon, t.foreground).size(ICON))))
     .when(m?.kind === "spend", (e) => e.child(v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().items_end().flex_none()
       .child(usageValue(m.spend?.today ?? "", t.muted, { bold: false }))
       .child(usageValue(m.spend?.week ?? "", t.muted, { bold: true }))))
-    .when(m?.kind !== "spend", (e) => e.child(h_flex().gap(BLOCK_GAP).items_center().flex_none()
-      .children((m?.rows ?? [EMPTY]).map((g) => block(g, t)))));
+    .when(m?.kind === "balance", (e) => e.child(v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().items_start().flex_none()
+      .tooltip(m.status ? localizeLimitStatus(m.status, lang) : tr(lang)(m.valueLabel ?? "accountBalance"))
+      .child(usageValue(m.name, t.muted))
+      .child(usageValue(m.balance ?? "—", t.foreground, { bold: true }))))
+    .when(m?.kind === "api-plan", (e) => e.child(v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().flex_none()
+      .when(m.status != null, (col) => col.tooltip(localizeLimitStatus(m.status, lang)))
+      .when(m.windows.length === 0, (col) => col.child(usageValue("—", t.muted)))
+      .children(m.windows.map((w) => h_flex().gap(5).items_center().child(text(w.label, 25, t.muted)).child(line(w, t))))))
+    .when(m?.kind !== "spend" && m?.kind !== "balance" && m?.kind !== "api-plan", (e) => e.child(h_flex().gap(BLOCK_GAP).items_center().flex_none()
+      .children((m.rows ?? []).map((g) => block(g, t)))));
 }
 
-function agentContent(models, onHoverSection, t) {
-  const list = Array.isArray(models) && models.length > 0 ? models : [null];
+function agentContent(models, onHoverSection, t, lang) {
   const row = h_flex().id("ul-hover-limits").gap(12).items_center().flex_none()
     .when(Boolean(onHoverSection), (e) => e.on_hover((on, cx) => { if (on) onHoverSection(PANEL.LIMITS, cx); }));
-  list.forEach((m, i) => {
+  models.forEach((m, i) => {
     if (i > 0) row.child(div().w(1).h(EDGE_DIVIDER_H).bg(t.border).flex_none());
-    row.child(providerItem(m, t));
+    row.child(providerItem(m, t, lang));
   });
   return row;
 }
@@ -83,14 +89,13 @@ function statsSummary(usage, onHoverSection, onOpenStats, t) {
 const ANCHOR = { left: "bottom_left", center: "bottom_center", right: "bottom_right" };
 const EDGE_DIVIDER_H = 16;
 
-export function focusBar({ model, models, stats, border, align = "left", panel, onResize, onHoverSection, onOpenStats }, t) {
+export function focusBar({ model, models, stats, border, align = "left", lang = "en", panel, onResize, onHoverSection, onOpenStats }, t) {
   const items = Array.isArray(models) ? models : (model ? [model] : []);
   const usageEl = statsSummary(stats, onHoverSection, onOpenStats, t);
   const trigger = h_flex().id("ul-content").gap(12).items_center().flex_none().cursor_pointer()
-    .child(agentContent(items, onHoverSection, t))
-    .when(Boolean(usageEl), (e) => e
-      .child(div().w(1).h(EDGE_DIVIDER_H).bg(t.border).flex_none())
-      .child(usageEl));
+    .when(items.length > 0, (e) => e.child(agentContent(items, onHoverSection, t, lang)))
+    .when(items.length > 0 && Boolean(usageEl), (e) => e.child(div().w(1).h(EDGE_DIVIDER_H).bg(t.border).flex_none()))
+    .when(Boolean(usageEl), (e) => e.child(usageEl));
   const inner = h_flex().flex_1().min_w(0).h_full().px(12).items_center()
     .when(align === "left", (e) => e.justify_start())
     .when(align === "center", (e) => e.justify_center())

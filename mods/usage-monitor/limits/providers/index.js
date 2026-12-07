@@ -1,12 +1,10 @@
 import claude, { claudeAccount } from "./claude.js";
 import codex from "./codex.js";
 import agy from "./agy.js";
-import opencode from "./opencode.js";
-import opencodeGo from "./opencode-go.js";
-import pi from "./pi.js";
+import { API_PROVIDERS } from "./api.js";
 import { accountTag, claudeAccounts } from "../lib/accounts.js";
 
-export const PROVIDERS = [claude, codex, agy, opencode, opencodeGo, pi];
+export const PROVIDERS = [claude, codex, agy, ...API_PROVIDERS];
 
 const OTHERS = PROVIDERS.filter((p) => p !== claude);
 const MARKED_FROM_ACCOUNTS = 2;

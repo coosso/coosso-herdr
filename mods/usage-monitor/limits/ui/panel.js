@@ -5,6 +5,7 @@ import { limitsGroup, spendLine } from "./card.js";
 import { statsPanelContent } from "./stats-panel.js";
 import { inPanel } from "../lib/prefs.js";
 import { PANEL } from "../lib/view.js";
+import { quotaSections } from "../lib/quota-groups.js";
 import { tr } from "../../shared/i18n.js";
 
 const PANEL_W = 376;
@@ -95,9 +96,13 @@ export function limitsPanel(model, session, panel) {
   if (model.groups.length === 0 && !session && !(sessionInPanel && (panel.choices || panel.manual))) {
     body.child(emptyLimitsBlock(panel, s));
   } else {
-    model.groups.forEach((g, i) => {
-      if (i > 0) body.child(rule(t));
-      body.child(g.kind === "spend" ? spendLine(g, t, s) : limitsGroup(g, model.arrows, panel));
+    quotaSections(model.groups).forEach(({ label, cards }, index) => {
+      if (index > 0) body.child(rule(t));
+      body.child(div().text_size(11).font_medium().text_color(t.muted).child(s(label)));
+      cards.forEach((g, i) => {
+        if (i > 0) body.child(rule(t));
+        body.child(g.kind === "spend" ? spendLine(g, t, s) : limitsGroup(g, model.arrows, panel));
+      });
     });
   }
   return body.child(rule(t)).child(footer(PANEL.LIMITS, panel, s));

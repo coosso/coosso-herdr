@@ -1,5 +1,6 @@
 import { nextState } from "./state.js";
 import { errorReport } from "./report.js";
+import { isApiQuota } from "./quota-groups.js";
 
 export const NOT_FOUND_EXIT_CODE = 127;
 export const NEVER_FETCHED = { report: null, lastGood: null, installed: null };
@@ -14,6 +15,7 @@ export function fetchedState(prev, p, result, now) {
 }
 
 export function crashedState(prev, p, error, now) {
+  if (isApiQuota(p)) return nextState(prev, p.parse("", now), true);
   const report = errorReport(p.helper, messageOf(error), now);
   return isSpend(p) ? nextState(prev, report, true) : { ...prev, report };
 }

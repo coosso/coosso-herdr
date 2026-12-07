@@ -110,9 +110,13 @@ describe("unified popover summary & shared chart helpers", () => {
     assert.equal(tr("en")("appTitle"), "Usage Monitor");
     assert.equal(tr("en")("modeLimits"), "Limits");
     assert.equal(tr("en")("modeStats"), "Stats");
+    assert.equal(tr("en")("sectionLiveLimits"), "Limits");
+    assert.equal(tr("en")("sectionTokenUsage"), "Stats");
     assert.equal(tr("zh")("appTitle"), "Usage Monitor");
-    assert.equal(tr("zh")("modeLimits"), "Limits");
-    assert.equal(tr("zh")("modeStats"), "Stats");
+    assert.equal(tr("zh")("modeLimits"), "额度");
+    assert.equal(tr("zh")("modeStats"), "统计");
+    assert.equal(tr("zh")("sectionLiveLimits"), "额度");
+    assert.equal(tr("zh")("sectionTokenUsage"), "统计");
     assert.equal(rangeLabel("week", "en"), "Last 7 days");
     assert.equal(rangeLabel("week", "zh"), "近 7 天");
     assert.equal(weeksSpanLabel(26, "zh"), "近 26 周");

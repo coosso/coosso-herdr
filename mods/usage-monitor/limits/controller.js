@@ -1,6 +1,7 @@
 import { agents, checking, focused, theme, props, shared, setShared } from "herdr";
 import { activeAccountId, claudeConfigDirs, marksActiveAccount, providersFor } from "./providers/index.js";
 import {
+  KEY_PROVIDER_KEYS,
   KEY_REFRESH,
   KEY_STATE,
   KEY_STATS,
@@ -22,6 +23,8 @@ import { PANEL, cardModel, wanted } from "./lib/view.js";
 import { effectivePrefs, inPanel } from "./lib/prefs.js";
 import { sessionView } from "./lib/session.js";
 import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
+import { isApiQuota } from "./lib/quota-groups.js";
+import { KEY_API_ACCOUNTS, withApiAccounts } from "./lib/api-accounts.js";
 import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
@@ -41,7 +44,7 @@ export default class LimitsController {
     const modProps = props();
     Object.assign(this, {
       width: 0, panel: PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
-      providers: providersFor(modProps), activeAccount: null, lastAgent: null,
+      providerCatalog: providersFor(modProps), activeAccount: null, lastAgent: null,
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
@@ -51,6 +54,7 @@ export default class LimitsController {
     this.act = viewActions(this);
     this.sessionWas = sessionWanted(this.prefs());
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
+    this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
     this.seenDayStartHour = this.prefs().dayStartHour;
     this.tick(cx, true);
     cx.timer.every(TICK_MS, (next) => this.tick(next, false));
@@ -60,11 +64,16 @@ export default class LimitsController {
     return effectivePrefs(savedPrefs(), props());
   }
 
+  get providers() {
+    return withApiAccounts(this.providerCatalog, shared(KEY_API_ACCOUNTS));
+  }
+
   tick(cx, force) {
     const st = states();
     const prefs = this.prefs();
-    for (const p of this.providers) {
-      if (!wanted(prefs, p, st, this.providers)) continue;
+    const providers = this.providers;
+    for (const p of providers) {
+      if (!wanted(prefs, p, st, providers)) continue;
       const every = st[p.id]?.installed === false ? NOT_INSTALLED_FETCH_EVERY_S : FETCH_EVERY_S;
       if (force || nowS() - (this.lastFetchAtS[p.id] ?? 0) >= every) this.fetch(p, cx);
     }
@@ -110,13 +119,19 @@ export default class LimitsController {
   }
 
   fetch(p, cx) {
-    if (this.fetching[p.id]) return;
+    if (this.fetching[p.id] || (isApiQuota(p) && checking())) return;
     this.fetching[p.id] = true;
     this.lastFetchAtS[p.id] = nowS();
+    const keyRevision = shared(KEY_PROVIDER_KEYS)?.[p.id];
     cx.spawn(async (later) => {
       const prev = states()[p.id] ?? NEVER_FETCHED;
       const next = await runProviderHelper(p).then((r) => fetchedState(prev, p, r, nowS())).catch((e) => crashedState(prev, p, e, nowS()));
       this.fetching[p.id] = false;
+      if (isApiQuota(p) && keyRevision !== shared(KEY_PROVIDER_KEYS)?.[p.id]) {
+        const current = this.providers.find(({ id }) => id === p.id);
+        if (current) this.fetch(current, later);
+        return;
+      }
       setShared(KEY_STATE, { ...states(), [p.id]: next });
       later.notify();
     });
@@ -165,9 +180,15 @@ export default class LimitsController {
 
   fetchNewlyWanted(cx, prefs) {
     const st = states();
-    const want = this.providers.filter((p) => wanted(prefs, p, st, this.providers));
+    const keys = shared(KEY_PROVIDER_KEYS) ?? {};
+    const providers = this.providers;
+    for (const p of providers) {
+      if (isApiQuota(p) && keys[p.id] !== this.seenProviderKeys[p.id]) this.fetch(p, cx);
+    }
+    this.seenProviderKeys = keys;
+    const want = providers.filter((p) => wanted(prefs, p, st, providers));
     for (const p of want) if (this.unwanted[p.id]) this.fetch(p, cx);
-    this.unwanted = Object.fromEntries(this.providers.filter((p) => !want.includes(p)).map((p) => [p.id, true]));
+    this.unwanted = Object.fromEntries(providers.filter((p) => !want.includes(p)).map((p) => [p.id, true]));
     const asked = shared(KEY_REFRESH) ?? 0;
     if (asked === this.seenRefresh) return;
     this.seenRefresh = asked;
@@ -197,10 +218,10 @@ export default class LimitsController {
       this.readStats(cx, true);
     }
     this.followFocus(cx, prefs);
-    this.fetchNewlyWanted(cx, prefs);
     // Current tab's agent, or keep the last seen agent on tabs without one.
     const list = agents();
     const current = tabAgent(list, focused());
+    this.fetchNewlyWanted(cx, prefs);
     if (current) {
       if (this.lastAgent?.address !== current.address) {
         setShared(KEY_LAST_AGENT, { address: current.address, app: current.app, program: current.program });
@@ -210,7 +231,9 @@ export default class LimitsController {
       this.lastAgent = shared(KEY_LAST_AGENT) ?? list[0] ?? null;
     }
     const fallbackAgent = this.lastAgent ? (list.find((a) => a.address === this.lastAgent.address) ?? this.lastAgent) : null;
-    const models = focusModels(current, this.providers, states(), nowS(), { remaining: prefs.showRemaining, prefs, fallbackAgent });
+    const models = focusModels(current, this.providers, states(), nowS(), {
+      remaining: prefs.showRemaining, prefs, fallbackAgent,
+    });
     const st = statsState();
     const dayTokens = st?.periods?.day?.totals?.total;
     const allTokens = st?.periods?.all?.totals?.total;
@@ -219,7 +242,7 @@ export default class LimitsController {
       totalText: formatCompact(allTokens ?? 0, prefs.language),
     } : null;
     return focusBar({
-      models, stats, border: props()?.border, align: prefs.barAlign,
+      models, stats, border: props()?.border, align: prefs.barAlign, lang: prefs.language,
       panel: this.drawPanel(t, prefs), onResize: this.act.resize,
       onHoverSection: this.act.hoverSection,
       onOpenStats: this.act.openFullStats,

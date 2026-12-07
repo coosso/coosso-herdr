@@ -109,7 +109,22 @@ sidebar footer height so their top borders form one continuous line, with a
   - **Limits** (`limits/` subsystem, forked from [nozikov/herdr-usage-limits](https://github.com/nozikov/herdr-usage-limits/tree/326dceb5f45c98e1215f990d90d9a16ef16832bd/mods/usage-limits)
     at `326dceb`): active-tab + pinned-provider focus bar, `HoverCard` with
     `Limits | Stats` switcher, `showRemaining` used/left mode, and full-page
-    Settings view.
+    Settings view. The dashboard and popover group readings by quota source.
+    **Accounts** follow the signed-in agent and show its quota windows.
+    Settings → **API Key** lists one fixed-height row per key; **+ Add API
+    Key** and each row's **Edit** open anchored popovers, so the page never
+    shifts while editing. Credentials apply across tabs. A vendor can have multiple named keys. Its default key is
+    eligible for the bottom bar, and other keys can show their own readings in
+    the Limits dashboard and popover. Existing single-key configurations carry
+    over. **Pay as you go** includes DeepSeek and OpenRouter.
+    OpenRouter uses an account management key for account credits and shows
+    key-level budget or spend with a regular key. **Subscription** includes
+    MiniMax M Plan, Zhipu GLM Coding Plan, and Kimi Coding Plan. The Plan
+    integrations use the Mainland China service endpoints and show the quota
+    windows each service returns. Saved keys stay outside the ledger and
+    sync payloads. Pi and OpenCode usage is available in Stats.
+  - OpenRouter, MiniMax, Zhipu, and Kimi marks come from [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/5034719d101444e1e5931831bdc1a858c9111f8a)
+    under the MIT license in `mods/usage-monitor/logos/LICENSE.lobe-icons`.
   - Shared layer (`shared/mod.js`, `shared/nav.js`, `shared/chart.js`,
     `shared/i18n.js`, `shared/settings-view.js`) and top-level `main.js` mode
     router (`bar` | `tab` | `stats` | `settings`).

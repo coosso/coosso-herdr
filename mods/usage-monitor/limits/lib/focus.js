@@ -3,6 +3,8 @@
 // free of `herdr` imports so it can be tested.
 import { timeLeft, level, pace, tokens } from "./format.js";
 import { isAlwaysShown, isShown, isWindowShown } from "./prefs.js";
+import { isApiQuota } from "./quota-groups.js";
+import { apiVendorOf, defaultApiAccounts } from "./api-accounts.js";
 
 const HOUR_S = 3600;
 const FIVE_HOURS_S = 5 * HOUR_S;
@@ -14,8 +16,6 @@ const MATCHERS = [
   [/claude/, "claude"],
   [/codex/, "codex"],
   [/antigravity|\bagy\b|gemini/, "agy"],
-  [/opencode/, "opencode"],
-  [/^pi$|\bpi\b/, "pi"],
 ];
 
 export function providerIdFor(agent) {
@@ -101,21 +101,35 @@ export function focusModel(agent, providers, reading, now, { remaining = false, 
   const id = providerIdFor(agent);
   if (prefs && id && !isShown(prefs, id)) return null;
   const provider = (providers ?? []).find((p) => p.id === id) ?? null;
+  if (!provider) return null;
   const windows = reading?.windows ?? [];
   const rows = groups(id, windows).map((g) => row(id, g, now, remaining, prefs)).filter(Boolean);
   if (prefs && windows.length > 0 && rows.length === 0) return null;
   return {
     providerId: id,
-    name: provider?.name ?? agent.program?.name ?? agent.app ?? "Agent",
-    icon: provider?.icon ?? agent.program?.icon ?? null,
+    name: provider.name,
+    icon: provider.icon ?? agent.program?.icon ?? null,
     rows: rows.length ? rows : [row(id, [], now, remaining, null)],
   };
 }
 
-const readingForState = (s) => (s?.report?.status === "ok" ? s.report : s?.lastGood ?? null);
+const readingForState = (s, provider) => (
+  provider?.kind === "balance" || s?.report?.status === "ok" ? s?.report : s?.lastGood ?? null
+);
 
 export function providerFocusModel(provider, reading, now, { remaining = false, prefs = null } = {}) {
   if (!provider) return null;
+  if (provider.kind === "balance") {
+    return {
+      providerId: provider.id,
+      name: provider.name,
+      icon: provider.icon ?? null,
+      kind: "balance",
+      balance: reading?.balance ?? null,
+      valueLabel: reading?.valueLabel ?? "accountBalance",
+      status: reading?.message ?? null,
+    };
+  }
   if (provider.kind === "spend") {
     const spend = reading?.spend;
     return {
@@ -128,6 +142,17 @@ export function providerFocusModel(provider, reading, now, { remaining = false, 
     };
   }
   const windows = reading?.windows ?? [];
+  if (isApiQuota(provider)) {
+    const shown = windows.filter((w) => !prefs || isWindowShown(prefs, provider.id, w.id, w.offBarByDefault === true));
+    return {
+      providerId: provider.id,
+      name: provider.name,
+      icon: provider.icon,
+      kind: "api-plan",
+      windows: shown.slice(0, 2).map((w) => ({ label: w.short, ...half(w, now, remaining) })),
+      status: reading?.message ?? null,
+    };
+  }
   const rows = groups(provider.id, windows).map((g) => row(provider.id, g, now, remaining, prefs)).filter(Boolean);
   if (prefs && windows.length > 0 && rows.length === 0) return null;
   return {
@@ -140,31 +165,37 @@ export function providerFocusModel(provider, reading, now, { remaining = false, 
 }
 
 /**
- * All providers to display on the bottom bar: every provider pinned with
- * `alwaysShow` (across all tabs), plus the active tab's agent if not already
- * pinned. When nothing is pinned and the tab has no agent, falls back to
- * `fallbackAgent`.
+ * Pinned subscriptions and the active agent's subscription come first,
+ * followed by configured API quotas. A tab without an agent uses the
+ * fallback agent when there are no other readings on the bar.
  */
 export function focusModels(activeAgent, providers, states, now, { remaining = false, prefs = null, fallbackAgent = null } = {}) {
   const list = [];
+  const api = [];
   const included = new Set();
+  const defaults = defaultApiAccounts(providers ?? [], (p) => Boolean(states?.[p.id]?.report?.keySource));
   for (const p of providers ?? []) {
-    if (!isAlwaysShown(prefs, p.id)) continue;
     const st = states?.[p.id];
     if (st?.installed === false) continue;
-    const m = providerFocusModel(p, readingForState(st), now, { remaining, prefs });
+    const isApi = isApiQuota(p);
+    const shown = isApi
+      ? defaults.get(apiVendorOf(p)) === p.id && st?.report?.keySource && (!prefs || isShown(prefs, p.id))
+      : isAlwaysShown(prefs, p.id);
+    if (!shown) continue;
+    const m = providerFocusModel(p, readingForState(st, p), now, { remaining, prefs });
     if (m) {
-      list.push(m);
+      (isApi ? api : list).push(m);
       included.add(p.id);
     }
   }
-  const follow = activeAgent ?? (list.length === 0 ? fallbackAgent : null);
+  const follow = activeAgent ?? (list.length === 0 && api.length === 0 ? fallbackAgent : null);
   if (follow) {
     const id = providerIdFor(follow);
     if (!id || !included.has(id)) {
-      const m = focusModel(follow, providers, id ? readingForState(states?.[id]) : null, now, { remaining, prefs });
+      const p = providers?.find((provider) => provider.id === id);
+      const m = focusModel(follow, providers, readingForState(states?.[id], p), now, { remaining, prefs });
       if (m) list.push(m);
     }
   }
-  return list;
+  return [...list, ...api];
 }

@@ -20,7 +20,7 @@ test("accounts: no list, or nothing usable in it, gives today's providers as the
 
 test("accounts: two accounts become two Claude providers in place of the one, first keeps claude", () => {
   const ps = providersFor(TWO);
-  assert.deepEqual(ps.map((p) => [p.id, p.name]), [["claude", "Claude"], ["claude-work", "Claude Work"], ["codex", "Codex"], ["agy", "Antigravity"], ["opencode", "OpenCode"], ["opencode-go", "OpenCode Go"], ["pi", "Pi"]]);
+  assert.deepEqual(ps.map((p) => p.id), ["claude", "claude-work", "codex", "agy", "deepseek", "openrouter", "minimax-plan", "zhipu-plan", "kimi-plan"]);
   assert.deepEqual(ps.slice(0, 2).map((p) => p.args), [["~/.claude"], ["~/.claude-work"]]);
   assert.deepEqual(claudeConfigDirs(ps), ["~/.claude", "~/.claude-work"]);
   assert.equal(ps[1].helper, PROVIDERS[0].helper);

@@ -1,23 +1,56 @@
-import { appHome, exec, home, readTextFile, shared } from "herdr";
+import { appHome, exec, home, readTextFile, shared, writeTextFile } from "herdr";
 import { exists, readdir } from "fs/promises";
 import { runSh } from "./sh.js";
 import { KEY_BINDINGS, codexBinding, sessionReadResult } from "../lib/session-binding.js";
+import { isApiQuota } from "../lib/quota-groups.js";
+import { apiVendorOf } from "../lib/api-accounts.js";
 import { detectNodeBinary, parseRuntimeNode } from "../../stats/runtime.mjs";
 import { MOD } from "../../shared/mod.js";
 
 const SPEND_HELPER_DEADLINE_MS = 15 * 1000;
 const SESSION_HELPER_DEADLINE_MS = 15 * 1000;
 const STATS_HELPER_DEADLINE_MS = 15 * 1000;
-const SESSION_MODE_BY_APP = { "claude-code": "claude", codex: "codex", opencode: "opencode", pi: "pi" };
+const BALANCE_HELPER = "helpers/account-balances.mjs";
+const SESSION_MODE_BY_APP = { "claude-code": "claude", codex: "codex" };
 const CLAUDE_MODE = SESSION_MODE_BY_APP["claude-code"];
 const NO_SESSION = { session: null, choices: null, manual: false };
 
 const helperPath = (helper) => `${appHome()}/mods/${MOD}/${helper}`;
 const folderName = (cwd) => (cwd ?? "").split("/").pop();
 
-export function runProviderHelper(p) {
+export async function runProviderHelper(p) {
+  if (isApiQuota(p)) return runBalanceHelper("read", apiVendorOf(p), p.id);
   const args = [helperPath(p.helper), ...(p.args ?? [])];
   return p.kind === "spend" ? runSh(args, { timeout: SPEND_HELPER_DEADLINE_MS }) : runSh(args);
+}
+
+async function runBalanceHelper(action, ...ids) {
+  return exec(await resolveNodeBinary(), [helperPath(BALANCE_HELPER), action, ledgerDataDir(), ...ids], {
+    timeout: SPEND_HELPER_DEADLINE_MS,
+  });
+}
+
+const providerKeyPath = (id) => `${ledgerDataDir()}/provider-keys/${id}.key`;
+
+export async function readSavedProviderKey(providerId) {
+  try {
+    return (await readTextFile(providerKeyPath(providerId)))?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export async function writeProviderKey(providerId, key) {
+  if (!/^[a-z0-9-]+$/.test(providerId)) return false;
+  try {
+    if ((await runBalanceHelper("prepare")).code !== 0) return false;
+    const path = providerKeyPath(providerId);
+    const expected = await readTextFile(path);
+    if (key || expected !== null) await writeTextFile(path, key, expected);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function bindingFor(app, terminal, pid) {
