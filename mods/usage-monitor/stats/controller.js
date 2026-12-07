@@ -564,7 +564,9 @@ export default class StatsController {
     this.modelMetric = "tokens";
     this.selectedDay = todayKey();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
-    this.settingsSection = ["general", "providers", "api", "sync", "advanced"].includes(p?.section) ? p.section : "general";
+    // "providers" and "api" were the two tabs merged into "subscriptions".
+    const section = p?.section === "providers" || p?.section === "api" ? "subscriptions" : p?.section;
+    this.settingsSection = ["general", "subscriptions", "sync", "advanced"].includes(section) ? section : "general";
     this.seenNavSeq = shared(KEY_NAV)?.seq ?? 0;
     this.providerCatalog = providersFor(p);
     this.apiPopover = null;
@@ -2937,11 +2939,11 @@ export default class StatsController {
       c,
       section: this.settingsSection,
       onSelectSection: (key, cx) => {
-        if (key !== "api") this.setApiPopover(null, cx);
+        if (key !== "subscriptions") this.setApiPopover(null, cx);
         if (key !== this.settingsSection) this.maskProviderKeys();
         this.settingsSection = key;
         if (key === "sync") this.ensureSyncConfigLoaded(cx);
-        if (key === "api") this.loadProviderKeys(cx);
+        if (key === "subscriptions") this.loadProviderKeys(cx);
         cx.notify();
       },
       prefs,

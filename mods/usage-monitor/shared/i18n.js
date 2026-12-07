@@ -31,7 +31,7 @@ const DICT = {
     openSettingsBtn: "Open Settings",
 
     // Popover switcher & limits panel
-    modeLimits: "Limits",
+    modeLimits: "Subscriptions",
     modeStats: "Stats",
     thisSession: "This session",
     thisSessionInline: "this session",
@@ -121,7 +121,7 @@ const DICT = {
     currentStreak: "Current streak",
     observedSpan: "Observed span",
     allTime: "All time",
-    sectionLiveLimits: "Limits",
+    sectionLiveLimits: "Subscriptions",
     sectionTokenUsage: "Stats",
     sectionModelUsage: "Model usage",
     tokensHistory: "Tokens History",
@@ -145,6 +145,8 @@ const DICT = {
 
     // Settings sections
     secGeneral: "General",
+    secSubscriptions: "Subscriptions",
+    cardSubscriptionsDesc: "Agent accounts and API keys. Pin any of them to the bottom bar or show it in the popover.",
     secSync: "Sync & Sources",
     secAdvanced: "Advanced",
     saveChanges: "Save changes",
@@ -292,7 +294,7 @@ const DICT = {
     openSettingsBtn: "打开设置",
 
     // Popover switcher & limits panel
-    modeLimits: "额度",
+    modeLimits: "订阅",
     modeStats: "统计",
     thisSession: "当前会话",
     thisSessionInline: "当前会话",
@@ -382,7 +384,7 @@ const DICT = {
     currentStreak: "当前连续",
     observedSpan: "已记录跨度",
     allTime: "全部时间",
-    sectionLiveLimits: "额度",
+    sectionLiveLimits: "订阅",
     sectionTokenUsage: "统计",
     sectionModelUsage: "模型用量",
     tokensHistory: "Token 历史",
@@ -406,6 +408,8 @@ const DICT = {
 
     // Settings sections
     secGeneral: "常规",
+    secSubscriptions: "订阅",
+    cardSubscriptionsDesc: "Agent 登录账号与 API Key。任意一项都可常驻底栏或在浮板显示。",
     secSync: "同步与数据源",
     secAdvanced: "高级",
     saveChanges: "保存更改",

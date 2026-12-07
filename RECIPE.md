@@ -119,9 +119,12 @@ sidebar footer height so their top borders form one continuous line, with a
     sources are one row each with their scan status dot. A click anywhere on
     the bar opens the Usage Monitor tab.
     **Accounts** follow the signed-in agent and show its quota windows.
-    Settings → **API Key** lists one fixed-height row per key; **+ Add API
-    Key** and each row's **Edit** open anchored popovers, so the page never
-    shifts while editing. Credentials apply across tabs. A vendor can have multiple named keys. Its default key is
+    Settings → **Subscriptions** holds two lists, Accounts and API keys, built
+    from the same row: identity, quota windows or reading, then the same
+    **Always show** and **Panel** switches. Any key can be pinned to the bar
+    like an account; a vendor's default key is on it unless switched off.
+    **+ Add API Key** and each key's **Edit** open anchored popovers, so the
+    page never shifts. Credentials apply across tabs. A vendor can have multiple named keys. Its default key is
     eligible for the bottom bar, and other keys can show their own readings in
     the Limits dashboard and popover. Existing single-key configurations carry
     over. **Pay as you go** includes DeepSeek and OpenRouter.

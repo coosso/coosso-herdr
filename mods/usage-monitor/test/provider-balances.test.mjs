@@ -7,7 +7,7 @@ import { prepareProviderKeys, readProviderBalance } from "../helpers/account-bal
 import { focusModels } from "../limits/lib/focus.js";
 import { QUOTA_GROUP, quotaSections } from "../limits/lib/quota-groups.js";
 import { removeApiAccount, withApiAccounts } from "../limits/lib/api-accounts.js";
-import { effectivePrefs } from "../limits/lib/prefs.js";
+import { apiOnBar, effectivePrefs, toggleApiOnBar } from "../limits/lib/prefs.js";
 import { cardModel } from "../limits/lib/view.js";
 import { PROVIDERS } from "../limits/providers/index.js";
 const deepseek = PROVIDERS.find((p) => p.id === "deepseek");
@@ -72,6 +72,26 @@ test("named keys of the same vendor have separate readings and one default on th
   ]);
   const after = withApiAccounts(PROVIDERS, removeApiAccount(config, sandbox));
   assert.equal(focusModels({ app: "pi" }, after, states, 5, { prefs })[0].providerId, "deepseek");
+});
+
+test("any key can be pinned to the bar the same way an account is", () => {
+  const work = "api-deepseek-work";
+  const sandbox = "api-deepseek-sandbox";
+  const config = { entries: {
+    [work]: { vendor: "deepseek", name: "工作" },
+    [sandbox]: { vendor: "deepseek", name: "测试" },
+  }, defaults: { deepseek: sandbox } };
+  const providers = withApiAccounts(PROVIDERS, config);
+  const reading = (balance) => ({ report: deepseek.parse(JSON.stringify({ keySource: "saved", balances: [balance] }), 5) });
+  const states = { [work]: reading("20 CNY"), [sandbox]: reading("30 CNY") };
+  const onBar = (saved) => focusModels({ app: "pi" }, providers, states, 5, { prefs: effectivePrefs(saved) }).map((m) => m.providerId);
+  assert.deepEqual(onBar({}), [sandbox]);
+  assert.deepEqual(onBar({ alwaysShow: [work] }), [work, sandbox]);
+  assert.deepEqual(onBar({ alwaysShow: [work], hidden: [sandbox] }), [work]);
+  assert.equal(apiOnBar(effectivePrefs({}), sandbox, true), true);
+  assert.equal(apiOnBar(effectivePrefs({}), work, false), false);
+  assert.equal(apiOnBar(toggleApiOnBar(effectivePrefs({}), work, false), work, false), true);
+  assert.equal(apiOnBar(toggleApiOnBar(effectivePrefs({}), sandbox, true), sandbox, true), false);
 });
 
 test("a second key never borrows the vendor's legacy or environment credential", async (t) => {

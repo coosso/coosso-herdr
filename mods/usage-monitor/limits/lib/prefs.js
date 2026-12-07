@@ -55,6 +55,14 @@ export function toggleAlwaysShow(prefs, providerId) {
   return { ...n, alwaysShow: flip(n.alwaysShow, providerId) };
 }
 
+// "Always on the bar" for an API key: a vendor's default key is on the bar
+// unless hidden; any other key is pinned the way an account is.
+export const apiOnBar = (prefs, id, isDefault) => (isDefault ? isShown(prefs, id) : isAlwaysShown(prefs, id));
+
+export function toggleApiOnBar(prefs, id, isDefault) {
+  return isDefault ? toggleProvider(prefs, id) : toggleAlwaysShow(prefs, id);
+}
+
 export function toggleProvider(prefs, providerId) {
   return { ...normalize(prefs), hidden: flip(prefs.hidden, providerId) };
 }

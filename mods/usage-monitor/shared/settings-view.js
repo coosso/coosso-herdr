@@ -18,7 +18,7 @@ import {
   toggleSwitch,
 } from "../stats/ui.js";
 import { modIcon, providerIcon } from "../limits/ui/kit.js";
-import { inPanel, isOnBar, isShown } from "../limits/lib/prefs.js";
+import { apiOnBar, inPanel, isOnBar } from "../limits/lib/prefs.js";
 import { settingsRows } from "../limits/lib/settings.js";
 import { API_QUOTA_GROUPS, isApiQuota } from "../limits/lib/quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "../limits/lib/api-accounts.js";
@@ -100,30 +100,52 @@ function labeledToggle(id, label, checked, onChange, c, a11y) {
     .child(toggleSwitch(id, checked, onChange, c, { label: a11y }));
 }
 
-// One line per account: identity on a fixed-width column so the window chips
-// line up across rows, chips in the middle, and the two switches on the right.
-// Toggling anything only recolours; no row changes height.
-function accountRow(row, state, limitsAct, lang, s, c, divided) {
-  const p = row.provider;
-  const color = row.dim ? c.dim : c.text;
-  const pill = statusPill(row, state, s, c);
-  const active = row.alwaysShow || row.on || row.inPanel;
-
-  return h_flex().w_full().items_center().gap(G.md).py(10)
+// One line per subscription, accounts and API keys alike: who it is on a
+// fixed-width column, its quota windows or reading in the middle, its own
+// actions, then the same two switches in the same place on every row.
+// Toggling only recolours; no row changes height.
+function subscriptionRow({ id, icon, title, subtitle = null, tags = [], middle = null, actions = null,
+  onBar, onToggleBar, panel, onTogglePanel, dim = false, divided = false, a11yName }, s, c) {
+  const color = dim ? c.dim : c.text;
+  return h_flex().id(`ui-sub-${id}`).w_full().min_h(44).items_center().gap(G.md).px(12).py(6)
     .when(divided, (el) => el.border_t(1).border_color(c.border))
-    .child(h_flex().w(200).flex_none().min_w(0).items_center().gap(10)
+    .child(h_flex().w(260).flex_none().min_w(0).items_center().gap(10)
       .child(h_flex().size(26).flex_none().rounded(R.control).bg(c.card).border_1().border_color(c.border)
-        .items_center().justify_center()
-        .child(providerIcon(p.id, p.icon, color)))
-      .child(div().min_w(0).text_size(12.5).font_semibold().text_color(color).truncate().child(p.name))
-      .when(Boolean(pill), (el) => el.child(div().flex_none().child(pill))))
-    .child(h_flex().flex_1().min_w(0).flex_wrap().gap(6)
-      .children(row.windows.map((w) => windowChip(p, w, active, limitsAct, lang, c))))
+        .items_center().justify_center().child(icon(color)))
+      .child(div().flex_none().text_size(12.5).font_semibold().text_color(color).child(title))
+      .when(Boolean(subtitle), (el) => el.child(div().min_w(0).truncate().text_size(12.5).text_color(c.mutedForeground).child(subtitle)))
+      .children(tags.filter(Boolean).map((tag) => div().flex_none().child(tag))))
+    .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6).when(Boolean(middle), (el) => el.child(middle)))
+    .when(Boolean(actions), (el) => el.child(h_flex().flex_none().items_center().gap(G.xs).child(actions)))
     .child(h_flex().flex_none().items_center().gap(14)
-      .child(labeledToggle(`ui-prov-always-${p.id}`, s("alwaysShow"), row.alwaysShow,
-        () => limitsAct.toggleAlwaysShow(p.id), c, `${s("alwaysShow")} ${p.name}`))
-      .child(labeledToggle(`ui-prov-panel-${p.id}`, s("panelLabel"), row.inPanel,
-        () => limitsAct.togglePanel(p.id), c, `${s("panelLabel")} ${p.name}`)));
+      .child(labeledToggle(`ui-sub-bar-${id}`, s("alwaysShow"), onBar, onToggleBar, c, `${s("alwaysShow")} ${a11yName}`))
+      .child(labeledToggle(`ui-sub-panel-${id}`, s("panelLabel"), panel, onTogglePanel, c, `${s("panelLabel")} ${a11yName}`)));
+}
+
+function subscriptionList(rows, c) {
+  return v_flex().w_full().rounded(R.control).bg(c.muted).border_1().border_color(c.border).children(rows);
+}
+
+function accountRows(ctx) {
+  const { c, lang, s, prefs, providerStates, providers, limitsAct } = ctx;
+  return settingsRows(prefs, providerStates, providers.filter((p) => !isApiQuota(p))).map((row, index) => {
+    const p = row.provider;
+    const active = row.alwaysShow || row.on || row.inPanel;
+    return subscriptionRow({
+      id: p.id,
+      icon: (color) => providerIcon(p.id, p.icon, color),
+      title: p.name,
+      tags: [statusPill(row, providerStates[p.id], s, c)],
+      middle: row.windows.length > 0 ? h_flex().flex_wrap().gap(6).children(row.windows.map((w) => windowChip(p, w, active, limitsAct, lang, c))) : null,
+      onBar: row.alwaysShow,
+      onToggleBar: () => limitsAct.toggleAlwaysShow(p.id),
+      panel: row.inPanel,
+      onTogglePanel: () => limitsAct.togglePanel(p.id),
+      dim: row.dim,
+      divided: index > 0,
+      a11yName: p.name,
+    }, s, c);
+  });
 }
 
 function formatSyncStatus(status, busy, savedNote, lang, s, c) {
@@ -302,8 +324,8 @@ function apiReading(p, ctx, configured) {
 }
 
 // The edit / add form, shown inside a popover so nothing on the page moves.
-function apiKeyForm(id, vendor, ctx, { adding = false, isDefault = false } = {}) {
-  const { c, s, prefs, providerKeys, limitsAct } = ctx;
+function apiKeyForm(id, vendor, ctx, { adding = false } = {}) {
+  const { c, s, providerKeys } = ctx;
   const field = providerKeys.get(id);
   if (!field) return div();
   const busy = Boolean(field.busy);
@@ -321,11 +343,6 @@ function apiKeyForm(id, vendor, ctx, { adding = false, isDefault = false } = {})
       .child(div().flex_1().min_w(0).truncate().text_size(T.card).font_semibold().text_color(c.text).child(vendor.name)))
     .child(textField(s("apiKeyName"), field.nameInput, c, null, busy))
     .child(textField(s("providerKey"), field.input, c, eye, busy))
-    .when(!adding, (el) => el.child(h_flex().w_full().items_center().gap(G.lg)
-      .when(isDefault, (row) => row.child(labeledToggle(`ui-api-provider-bar-${id}`, s("barLabel"), isShown(prefs, id),
-        () => limitsAct.toggleProvider(id), c, `${s("barLabel")} ${vendor.name}`)))
-      .child(labeledToggle(`ui-api-provider-panel-${id}`, s("panelLabel"), inPanel(prefs, id),
-        () => limitsAct.togglePanel(id), c, `${s("panelLabel")} ${vendor.name}`))))
     .when(error, (el) => el.child(div().text_size(T.small).text_color(c.destructive).child(s(field.message))))
     .child(h_flex().w_full().items_center().justify_between().gap(G.sm).pt(G.xs)
       .child(h_flex().when(!adding && field.saved === true, (el) => el.child(button(`ui-api-remove-${id}`,
@@ -361,100 +378,94 @@ function apiPopover(id, trigger, content, ctx, anchor = "top_right") {
     .when(open, (el) => el.content(content()));
 }
 
-// One fixed-height line per key. Editing happens in a popover anchored to
-// the row's Edit button, so the list never grows, shrinks or scrolls.
-function apiAccountRow(p, vendor, ctx, isDefault, divided) {
-  const { c, s, providerKeys, providerStates } = ctx;
-  const report = providerStates[p.id]?.report;
-  const configured = apiConfigured(p, providerKeys, providerStates);
-  const env = report?.keySource === "environment" && providerKeys.get(p.id)?.saved !== true;
-  const name = p.accountName || (env ? s("providerKeyEnvName") : s("apiKeyUnnamed"));
-  const tag = (text) => div().flex_none().px(6).py(1).rounded_full().bg(c.card).border_1().border_color(c.border)
-    .text_size(T.small).text_color(c.mutedForeground).child(text);
-
-  return h_flex().w_full().h(44).items_center().gap(G.md).px(12)
-    .when(divided, (el) => el.border_t(1).border_color(c.border))
-    .child(h_flex().flex_1().min_w(0).items_center().gap(G.sm)
-      .child(providerIcon(vendor.id, vendor.icon, c.text).size(18))
-      .child(div().flex_none().text_size(12.5).font_semibold().text_color(c.text).child(vendor.name))
-      .child(div().min_w(0).truncate().text_size(12.5).text_color(c.mutedForeground).child(name))
-      .when(isDefault && configured, (el) => el.child(tag(s("apiKeyDefault"))))
-      .when(env, (el) => el.child(tag(s("apiKeyEnvTag")))))
-    .child(div().flex_none().child(apiReading(p, ctx, configured)))
-    .child(h_flex().flex_none().items_center().gap(G.xs)
-      .when(configured && !isDefault, (el) => el.child(button(`ui-api-default-${p.id}`, s("apiKeySetDefault"),
-        (_e, cx) => ctx.defaultApiProvider(p.id, cx), c, { variant: "ghost" })))
-      .child(apiPopover(p.id, popTrigger(`ui-api-edit-${p.id}`, s("apiKeyEdit"), c),
-        () => apiKeyForm(p.id, vendor, ctx, { isDefault }), ctx)));
-}
-
-function apiProvidersTab(ctx) {
-  const { c, s, providers, apiCatalog, providerKeys, providerStates, apiDraft } = ctx;
+function apiRows(ctx) {
+  const { c, s, prefs, providers, apiCatalog, providerKeys, providerStates, limitsAct, lang } = ctx;
   const configured = (p) => apiConfigured(p, providerKeys, providerStates);
   const defaults = defaultApiAccounts(providers, configured);
   const visible = providers.filter((p) => isApiQuota(p) && (p.id !== apiVendorOf(p) || configured(p)));
+  const ordered = API_QUOTA_GROUPS.flatMap(({ id }) => apiCatalog.filter((vendor) => vendor.quotaGroup === id)
+    .flatMap((vendor) => visible.filter((p) => apiVendorOf(p) === vendor.id).map((p) => [p, vendor])));
+  const tag = (text) => div().px(6).py(1).rounded_full().bg(c.card).border_1().border_color(c.border)
+    .text_size(T.small).text_color(c.mutedForeground).child(text);
+  return ordered.map(([p, vendor], index) => {
+    const report = providerStates[p.id]?.report;
+    const isDefault = defaults.get(vendor.id) === p.id;
+    const isConfigured = configured(p);
+    const env = report?.keySource === "environment" && providerKeys.get(p.id)?.saved !== true;
+    const name = p.accountName || (env ? s("providerKeyEnvName") : s("apiKeyUnnamed"));
+    const windows = settingsRows(prefs, providerStates, [p])[0]?.windows ?? [];
+    const onBar = apiOnBar(prefs, p.id, isDefault);
+    const panel = inPanel(prefs, p.id);
+    return subscriptionRow({
+      id: p.id,
+      icon: () => providerIcon(vendor.id, vendor.icon, c.text),
+      title: vendor.name,
+      subtitle: name,
+      tags: [isDefault && isConfigured ? tag(s("apiKeyDefault")) : null, env ? tag(s("apiKeyEnvTag")) : null],
+      middle: windows.length > 0 && !(report?.keySource && report.status !== "ok")
+        ? h_flex().flex_wrap().gap(6).children(windows.map((w) => windowChip(p, w, onBar || panel, limitsAct, lang, c)))
+        : apiReading(p, ctx, isConfigured),
+      actions: h_flex().items_center().gap(G.xs)
+        .when(isConfigured && !isDefault, (el) => el.child(button(`ui-api-default-${p.id}`, s("apiKeySetDefault"),
+          (_e, cx) => ctx.defaultApiProvider(p.id, cx), c, { variant: "ghost" })))
+        .child(apiPopover(p.id, popTrigger(`ui-api-edit-${p.id}`, s("apiKeyEdit"), c),
+          () => apiKeyForm(p.id, vendor, ctx), ctx)),
+      onBar,
+      onToggleBar: () => limitsAct.toggleApiOnBar(p.id, isDefault),
+      panel,
+      onTogglePanel: () => limitsAct.togglePanel(p.id),
+      divided: index > 0,
+      a11yName: `${vendor.name} ${name}`,
+    }, s, c);
+  });
+}
+
+function subscriptionsTab(ctx) {
+  const { c, s, prefs, limitsAct, apiCatalog, apiDraft } = ctx;
   const draftVendor = apiDraft && apiCatalog.find((p) => p.id === apiDraft.vendor);
   const addContent = () => (draftVendor
     ? apiKeyForm(apiDraft.id, draftVendor, ctx, { adding: true })
     : apiVendorPicker(ctx));
+  const accounts = accountRows(ctx);
+  const keys = apiRows(ctx);
+  const subhead = (label, trailing = null) => h_flex().w_full().h(H.control).items_center().justify_between().gap(G.sm)
+    .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(label))
+    .when(Boolean(trailing), (el) => el.child(trailing));
 
-  return card(c).gap(G.md)
-    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
-      .child(cardHeader(s("quotaApi"), s("cardApiProvidersDesc"), c))
-      .child(apiPopover("add", popTrigger("ui-add-api-key", `+ ${s("addApiKey")}`, c), addContent, ctx)))
-    .when(visible.length === 0, (el) => el.child(mutedText(s("quotaApiEmpty"), c)))
-    .children(API_QUOTA_GROUPS.map(({ id, label }) => {
-      const accounts = apiCatalog.filter((vendor) => vendor.quotaGroup === id)
-        .flatMap((vendor) => visible.filter((p) => apiVendorOf(p) === vendor.id).map((p) => [p, vendor]));
-      if (accounts.length === 0) return null;
-      return v_flex().w_full().gap(G.xs)
-        .child(div().text_size(T.small).font_medium().text_color(c.dim).child(s(label)))
-        .child(v_flex().w_full().rounded(R.control).bg(c.muted).border_1().border_color(c.border)
-          .children(accounts.map(([p, vendor], index) =>
-            apiAccountRow(p, vendor, ctx, defaults.get(vendor.id) === p.id, index > 0))));
-    }).filter(Boolean));
-}
+  const subscriptionsCard = card(c).gap(G.md)
+    .child(cardHeader(s("secSubscriptions"), s("cardSubscriptionsDesc"), c))
+    .child(v_flex().w_full().gap(G.xs)
+      .child(subhead(s("quotaAgentSubscriptions")))
+      .child(subscriptionList(accounts, c)))
+    .child(v_flex().w_full().gap(G.xs)
+      .child(subhead(s("quotaApi"), apiPopover("add", popTrigger("ui-add-api-key", `+ ${s("addApiKey")}`, c), addContent, ctx)))
+      .when(keys.length === 0, (el) => el.child(div().px(12).py(10).rounded(R.control).border_1().border_color(c.border)
+        .child(mutedText(s("quotaApiEmpty"), c))))
+      .when(keys.length > 0, (el) => el.child(subscriptionList(keys, c))));
 
-function providersTab(ctx) {
-  const { c, lang, s, prefs, providerStates, providers, limitsAct } = ctx;
-  const rows = settingsRows(prefs, providerStates, providers.filter((p) => !isApiQuota(p)));
   const showSessionPanel = inPanel(prefs, "session");
   const sessionItems = [
     { id: "context", label: s("sessionContext"), icon: "gauge", desc: s("sessionContextDesc") },
     { id: "calls", label: s("sessionCalls"), icon: "calls", desc: s("sessionCallsDesc") },
     { id: "compactions", label: s("sessionCompactions"), icon: "compactions", desc: s("sessionCompactionsDesc") },
   ];
-
-  const providersCard = card(c).gap(G.md)
-    .child(cardHeader(s("quotaAgentSubscriptions"), s("cardProvidersDesc"), c))
-    .child(inset(c, 12, 0).py(2)
-      .children(rows.map((row, index) => accountRow(row, providerStates[row.provider.id], limitsAct, lang, s, c, index > 0))));
-
   const sessionCard = card(c).gap(G.md)
     .child(h_flex().w_full().items_center().justify_between().gap(G.md)
       .child(cardHeader(s("cardSessionTitle"), s("cardSessionDesc"), c))
-      .child(h_flex().items_center().gap(G.sm)
-        .child(div().text_size(T.small).text_color(c.mutedForeground).child(s("showInPanel")))
-        .child(toggleSwitch("ui-set-session-panel", showSessionPanel, () => limitsAct.togglePanel("session"), c, {
-          label: s("showInPanel"),
-        }))))
+      .child(labeledToggle("ui-set-session-panel", s("showInPanel"), showSessionPanel, () => limitsAct.togglePanel("session"), c, s("showInPanel"))))
     .child(inset(c, 12, 0).py(2)
-      .children(sessionItems.map((item, idx) => h_flex().w_full().items_center().justify_between().gap(G.md).py(9)
+      .children(sessionItems.map((item, idx) => h_flex().w_full().items_center().justify_between().gap(G.md).py(8)
         .when(idx > 0, (el) => el.border_t(1).border_color(c.border))
         .child(h_flex().flex_1().min_w(0).items_center().gap(10)
           .child(h_flex().size(24).flex_none().rounded(5).bg(c.card).border_1().border_color(c.border)
             .items_center().justify_center()
             .child(svg(modIcon(item.icon)).size(12).text_color(c.mutedForeground)))
-          .child(v_flex().flex_1().min_w(0).gap(1)
-            .child(div().text_size(12).font_medium().text_color(c.text).child(item.label))
-            .child(div().text_size(T.small).text_color(c.dim).child(item.desc))))
-        .child(h_flex().flex_none().items_center().gap(6)
-          .child(div().text_size(T.small).text_color(c.dim).child(s("barLabel")))
-          .child(toggleSwitch(`ui-set-session-${item.id}`, isOnBar(prefs, item.id), () => limitsAct.toggleOnBar(item.id), c, {
-            label: `${item.label} ${s("barLabel")}`,
-          }))))));
+          .child(div().flex_none().text_size(12).font_medium().text_color(c.text).child(item.label))
+          .child(div().flex_1().min_w(0).truncate().text_size(T.small).text_color(c.dim).child(item.desc)))
+        .child(labeledToggle(`ui-set-session-${item.id}`, s("barLabel"), isOnBar(prefs, item.id),
+          () => limitsAct.toggleOnBar(item.id), c, `${item.label} ${s("barLabel")}`)))));
 
-  return v_flex().w_full().gap(G.lg).children([providersCard, sessionCard]);
+  return v_flex().w_full().gap(G.lg).children([subscriptionsCard, sessionCard]);
 }
 
 function syncSourcesTab({ c, lang, s, sync, syncAct, remoteMachinesCard, sourcesCard, scanCard }) {
@@ -529,15 +540,13 @@ export function renderUnifiedSettings(ctx) {
   const fullCtx = { ...ctx, lang, s };
   const sections = [
     { key: "general", label: s("secGeneral") },
-    { key: "providers", label: s("quotaAgentSubscriptions") },
-    { key: "api", label: s("quotaApi") },
+    { key: "subscriptions", label: s("secSubscriptions") },
     { key: "sync", label: s("secSync") },
     { key: "advanced", label: s("secAdvanced") },
   ];
 
   let body;
-  if (section === "providers") body = providersTab(fullCtx);
-  else if (section === "api") body = apiProvidersTab(fullCtx);
+  if (section === "subscriptions") body = subscriptionsTab(fullCtx);
   else if (section === "sync") body = syncSourcesTab(fullCtx);
   else if (section === "advanced") body = advancedTab(fullCtx);
   else body = generalTab(fullCtx);
