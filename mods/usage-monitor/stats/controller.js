@@ -184,6 +184,8 @@ const PROVIDER_LOGO_FILES = {
   bedrock: "amazonaws.svg",
   opencode: "opencode.svg",
   ollama: "ollama.svg",
+  zhipu: "zhipu.svg",
+  zai: "zhipu.svg",
 };
 
 function providerLogo(provider) {
@@ -205,6 +207,7 @@ const MODEL_LOGO_PATTERNS = [
   [/mistral|mixtral|codestral/i, "mistralai.svg"],
   [/ollama/i, "ollama.svg"],
   [/llama/i, "meta.svg"],
+  [/\bglm\b|glm[-_.]?\d|chatglm/i, "zhipu.svg"],
 ];
 
 function modelLogo(model) {
@@ -1799,10 +1802,13 @@ export default class StatsController {
       this.syncLoading = false;
       if (this.closed) return;
       this.syncConfig = cfg;
+      const password = InputState.new({ value: cfg.password || "", placeholder: "WebDAV password" });
+      password.set_masked(true);
       this.syncInputs = {
+        password,
+        passwordRevealed: false,
         url: InputState.new({ value: cfg.url || "", placeholder: "https://example.com/webdav/herdr-usage" }),
         username: InputState.new({ value: cfg.username || "", placeholder: "WebDAV username" }),
-        password: InputState.new({ value: cfg.password || "", placeholder: "WebDAV password" }),
         machine: InputState.new({ value: cfg.machine || "", placeholder: "e.g. macbook-pro" }),
       };
       later.notify();
@@ -1851,6 +1857,10 @@ export default class StatsController {
 
   maskProviderKeys() {
     for (const field of this.providerKeys.values()) this.setProviderKeyVisible(field, false);
+    if (this.syncInputs?.passwordRevealed) {
+      this.syncInputs.passwordRevealed = false;
+      this.syncInputs.password.set_masked(true);
+    }
   }
 
   chooseApiProvider(vendor, cx) {
@@ -2079,16 +2089,24 @@ export default class StatsController {
     const c = tokens(theme());
     const width = this.width || 960;
     const padding = width < 620 ? G.md : width < 900 ? G.lg : G.xl;
-    const content = [this.header(c)];
-    if (!this.showSettings) content.push(this.liveLimitsSection(c));
-    if (this.error && this.snapshot && !this.showSettings) content.push(this.errorBanner(c));
-    if (this.dashboardError && this.snapshot && !this.showSettings) content.push(this.dashboardErrorBanner(c));
-    if (this.showSettings) content.push(this.settingsView(c));
-    else if (!this.snapshot) content.push(this.initialState(c));
-    else content.push(this.dashboardView(c));
+    // The title, actions and (in Settings) the section tabs stay pinned; only
+    // the content below them scrolls, so switching views never moves the controls.
+    const top = [this.header(c)];
+    const content = [];
+    if (this.showSettings) {
+      const settingsParts = this.settingsView(c);
+      top.push(settingsParts.bar);
+      content.push(settingsParts.body);
+    } else {
+      content.push(this.liveLimitsSection(c));
+      if (this.error && this.snapshot) content.push(this.errorBanner(c));
+      if (this.dashboardError && this.snapshot) content.push(this.dashboardErrorBanner(c));
+      content.push(this.snapshot ? this.dashboardView(c) : this.initialState(c));
+    }
 
+    const column = (children) => h_flex().w_full().justify_center().px(padding)
+      .child(v_flex().w_full().max_w(1180).gap(G.lg).children(children));
     return v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text)
-      .overflow_y_scrollbar()
       .on_size_change((size, sizeCx) => {
         // Sizes arrive in window pixels; layout values (w, h, size) are scaled by
         // the person's app zoom, so convert back before deriving any layout from
@@ -2100,8 +2118,9 @@ export default class StatsController {
         this.width = width;
         if (changed) sizeCx.notify();
       })
-      .child(h_flex().w_full().justify_center().p(padding)
-        .child(v_flex().w_full().max_w(1180).gap(G.lg).children(content)));
+      .child(div().w_full().flex_none().pt(padding).pb(G.md).border_b(1).border_color(c.border).child(column(top)))
+      .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).overflow_y_scrollbar()
+        .child(div().w_full().pt(G.lg).pb(padding).child(column(content))));
   }
 
   toolbar() {
@@ -2254,7 +2273,7 @@ export default class StatsController {
         .child(this.heatmapCard(c, config, heatmap, selectedDay))
         .child(this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null))
+        .child(this.sectionHeader(s("sectionModelUsage"), c))
         .child(this.filtersBar(c, config, range, derived.facets, years))
         .when(Boolean(derived.modelSeries?.weeks?.length), (el) => el.child(this.modelChartCard(c, derived.modelSeries)))
         .child(this.leaderboardCard(c, leaders, range)));
@@ -2743,7 +2762,7 @@ export default class StatsController {
     const right = entries.slice(half);
 
     const changeLabel = (entry) => {
-      if (entry.change.kind === "none") return "—";
+      if (entry.change.kind === "none") return "";
       if (entry.change.kind === "new") return s("newBadge");
       if (entry.change.kind === "up") return `↑${entry.change.label}`;
       if (entry.change.kind === "down") return `↓${entry.change.label}`;
@@ -2789,9 +2808,9 @@ export default class StatsController {
         .child(v_flex().items_end().gap(1)
           .child(div().text_size(12).font_semibold().text_color(c.text).tooltip(primaryTooltip(entry))
             .child(primaryText(entry)))
-          .child(div().text_size(T.small).text_color(changeColor(entry.change, c))
+          .when(entry.change.kind !== "none", (el) => el.child(div().text_size(T.small).text_color(changeColor(entry.change, c))
             .tooltip(previousTooltip(entry))
-            .child(changeLabel(entry))));
+            .child(changeLabel(entry)))));
     };
 
     const empty = v_flex().w_full().items_center().gap(G.sm).p(G.lg)
@@ -2921,10 +2940,8 @@ export default class StatsController {
       c,
       section: this.settingsSection,
       onSelectSection: (key, cx) => {
-        if (key !== "api") {
-          this.setApiPopover(null, cx);
-          this.maskProviderKeys();
-        }
+        if (key !== "api") this.setApiPopover(null, cx);
+        if (key !== this.settingsSection) this.maskProviderKeys();
         this.settingsSection = key;
         if (key === "sync") this.ensureSyncConfigLoaded(cx);
         if (key === "api") this.loadProviderKeys(cx);
@@ -2984,6 +3001,12 @@ export default class StatsController {
         toggleEnabled: (cx) => this.toggleWebdavEnabled(cx),
         save: (cx) => this.saveWebdavConfig(cx),
         syncNow: (cx) => this.syncWebdavNow(cx),
+        togglePassword: (cx) => {
+          if (!this.syncInputs) return;
+          this.syncInputs.passwordRevealed = !this.syncInputs.passwordRevealed;
+          this.syncInputs.password.set_masked(!this.syncInputs.passwordRevealed);
+          cx.notify();
+        },
       },
       remoteMachinesCard,
       sourcesCard,

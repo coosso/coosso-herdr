@@ -24,7 +24,7 @@ function cardRow(r, providerId, t, lang, barW = PANEL_BAR_W, idPrefix = "ul") {
 function groupBody(g, t, lang, barW, idPrefix) {
   const body = [];
   if (g.age != null) body.push(div().text_size(11).text_color(t.dim).child(localizeLimitStatus(g.age, lang)));
-  body.push(v_flex().gap(6).opacity(g.dim ? DIMMED : 1).children(g.rows.map((r) => cardRow(r, g.providerId, t, lang, barW, idPrefix))));
+  if (g.rows.length > 0) body.push(v_flex().gap(6).opacity(g.dim ? DIMMED : 1).children(g.rows.map((r) => cardRow(r, g.providerId, t, lang, barW, idPrefix))));
   return body;
 }
 
@@ -37,16 +37,23 @@ export function rightLabel(text, t) {
     .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(text));
 }
 
-function header(g, t, lang, s, idPrefix = "ul") {
+// A fresh "updated just now / 3 min ago" says nothing the numbers don't; it
+// only shows when the reading is stale, failed or still loading. The exact
+// age stays in the name's tooltip.
+const freshStatus = (g) => !g.failed && !g.dim && typeof g.status === "string" && g.status.startsWith("updated ");
+
+function header(g, t, lang, s, idPrefix = "ul", trailing = null) {
   const id = g.providerId;
   const status = localizeLimitStatus(g.status, lang);
-  return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center()
+  const showStatus = !freshStatus(g) && (g.failed || g.active !== true);
+  return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center().tooltip(status)
     .child(providerIcon(id, g.icon, t.foreground))
     .child(div().flex_none().font_semibold().child(g.name))
     .when(g.plan != null, (e) => e.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.accent).child(g.plan)))
     .when(g.active === true, (e) => e.child(thisSession(t, s)))
     .child(div().flex_1())
-    .when(g.failed || g.active !== true, (e) => e.child(div().min_w(0).truncate().text_size(11).text_color(g.failed ? levelColor("hot", t) : t.dim).child(status)));
+    .when(showStatus, (e) => e.child(div().min_w(0).truncate().text_size(11).text_color(g.failed ? levelColor("hot", t) : t.dim).child(status)))
+    .when(Boolean(trailing), (e) => e.child(trailing));
 }
 
 export function limitsGroup(g, _arrows, panel, options = {}) {
@@ -55,10 +62,11 @@ export function limitsGroup(g, _arrows, panel, options = {}) {
   const s = tr(lang);
   const barW = options.barW ?? PANEL_BAR_W;
   const idPrefix = options.idPrefix ?? "ul";
-  return v_flex().gap(8).child(header(g, t, lang, s, idPrefix))
-    .when(g.kind === "balance" && g.balance != null, (e) => e.child(h_flex().items_center().justify_between().gap(8)
-      .child(div().text_color(t.muted).child(s(g.valueLabel ?? "accountBalance")))
-      .child(div().font_medium().text_color(t.foreground).child(g.balance))))
+  // A balance is one number: it sits on the header line instead of a row of its own.
+  const balance = g.kind === "balance" && g.balance != null
+    ? div().flex_none().font_semibold().text_color(t.foreground).tooltip(s(g.valueLabel ?? "accountBalance")).child(g.balance)
+    : null;
+  return v_flex().gap(8).child(header(g, t, lang, s, idPrefix, balance))
     .children(groupBody(g, t, lang, barW, idPrefix));
 }
 

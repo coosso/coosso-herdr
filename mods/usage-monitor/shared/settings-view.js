@@ -154,21 +154,20 @@ function formatSyncStatus(status, busy, savedNote, lang, s, c) {
 function generalTab({ c, s, prefs, limitsAct, config, refreshInput, statsAct }) {
   const dayStart = prefs.dayStartHour ?? config.dayStartHour ?? 0;
 
-  const langCard = card(c).gap(4)
-    .child(settingRow({
-      title: s("cardLanguageTitle"),
-      desc: s("cardLanguageDesc"),
-      control: segmented("ui-set-language", LANGUAGES, prefs.language ?? "en", (k, cx) => {
-        limitsAct.setLanguage(k, cx);
-      }, c),
-    }, c));
-
   const barCard = card(c).gap(4)
     .child(cardHeader(s("cardBarTitle"), s("cardBarDesc"), c))
     .child(v_flex().w_full().pt(4)
       .child(settingRow({
+        title: s("cardLanguageTitle"),
+        desc: s("cardLanguageDesc"),
+        control: segmented("ui-set-language", LANGUAGES, prefs.language ?? "en", (k, cx) => {
+          limitsAct.setLanguage(k, cx);
+        }, c),
+      }, c))
+      .child(settingRow({
         title: s("quotaDisplay"),
         desc: s("quotaDisplayDesc"),
+        divided: true,
         control: segmented("ui-set-remaining", [
           { key: "used", label: s("optUsed") },
           { key: "remaining", label: s("optRemaining") },
@@ -262,7 +261,7 @@ function generalTab({ c, s, prefs, limitsAct, config, refreshInput, statsAct }) 
           .child(mutedText(s("unitSec"), c)),
       }, c))));
 
-  return v_flex().w_full().gap(G.lg).children([langCard, barCard, statsCard]);
+  return v_flex().w_full().gap(G.lg).children([barCard, statsCard]);
 }
 
 // A Popover trigger: no on_click of its own, so the popover alone owns the press.
@@ -477,7 +476,10 @@ function syncSourcesTab({ c, lang, s, sync, syncAct, remoteMachinesCard, sources
       .child(textField(s("webdavUrl"), inputs.url, c))
       .child(h_flex().w_full().gap(G.sm)
         .child(textField(s("username"), inputs.username, c))
-        .child(textField(s("password"), inputs.password, c)))
+        .child(textField(s("password"), inputs.password, c, button("ui-set-webdav-reveal",
+          svg(modIcon(inputs.passwordRevealed ? "eye-off" : "eye")).size(16).text_color(c.mutedForeground),
+          (_e, cx) => syncAct.togglePassword(cx), c,
+          { square: true, variant: "ghost", tooltip: s(inputs.passwordRevealed ? "passwordHide" : "passwordShow") }))))
       .child(h_flex().w_full().gap(G.sm).items_end()
         .child(textField(s("machineName"), inputs.machine, c))
         .when(Boolean(sync?.config?.machineId), (el) => el.child(
@@ -540,8 +542,7 @@ export function renderUnifiedSettings(ctx) {
   else if (section === "advanced") body = advancedTab(fullCtx);
   else body = generalTab(fullCtx);
 
-  return v_flex().w_full().gap(G.lg)
-    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
+  const bar = h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
       .child(segmented("ui-settings-section", sections, section, (key, cx) => onSelectSection(key, cx), c))
       .when(configDirty || Boolean(saveError) || Boolean(saveMessage), (el) => el.child(
         h_flex().items_center().gap(G.sm)
@@ -553,7 +554,11 @@ export function renderUnifiedSettings(ctx) {
               variant: "primary",
             }),
           )),
-      )))
-    .child(body)
-    .child(div().px(2).pb(G.sm).text_size(T.small).text_color(c.dim).child(s("dataNote")));
+      ));
+  return {
+    bar,
+    body: v_flex().w_full().gap(G.lg)
+      .child(body)
+      .child(div().px(2).pb(G.sm).text_size(T.small).text_color(c.dim).child(s("dataNote"))),
+  };
 }
