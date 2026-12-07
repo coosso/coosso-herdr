@@ -29,20 +29,20 @@ function segmented(id, items, selected, onPick, t, { fill = false, compact = fal
     }));
 }
 
+// One compact tile: label and value; the breakdown lives in the tooltip so
+// four tiles fit on one line.
 function kpiTile(label, value, detail, tooltip, t) {
   return v_flex().flex_1().min_w(0).px(8).py(6).gap(2).rounded(6)
     .border_1().border_color(t.border).bg(t.surface ?? t.background)
     .tooltip(tooltip)
-    .child(div().text_size(9).font_medium().text_color(t.dim).child(label.toUpperCase()))
-    .child(div().text_size(13.5).font_semibold().text_color(t.foreground).truncate().child(value))
-    .child(div().text_size(9.5).text_color(t.dim).truncate().child(detail));
+    .child(div().text_size(9).font_medium().text_color(t.dim).truncate().child(label.toUpperCase()))
+    .child(div().text_size(13).font_semibold().text_color(t.foreground).truncate().child(value));
 }
 
 function summaryGrid(totals, lang, s, t) {
   const avgCost = totals.messages > 0 ? totals.cost / totals.messages : 0;
   const hitRate = formatHitRate(totals.input, totals.cacheRead);
-  return v_flex().gap(6)
-    .child(h_flex().gap(6)
+  return h_flex().gap(6)
       .child(kpiTile(
         s("totalTokens"),
         formatCompact(totals.total, lang),
@@ -56,13 +56,12 @@ function summaryGrid(totals, lang, s, t) {
         `${formatCompact(totals.sessions, lang)} ${s("unitSessions")}`,
         `${formatTooltipNumber(totals.messages, lang)} ${s("unitRequests")} · ${formatTooltipNumber(totals.sessions, lang)} ${s("unitSessions")}`,
         t,
-      )))
-    .child(h_flex().gap(6)
+      ))
       .child(kpiTile(
         s("totalCost"),
         formatCost(totals.cost),
-        totals.messages > 0 ? `${formatCost(avgCost)} ${s("perReq")}` : s("noRequests"),
-        `${formatCost(totals.cost)}`,
+        null,
+        totals.messages > 0 ? `${formatCost(totals.cost)}\n${formatCost(avgCost)} ${s("perReq")}` : formatCost(totals.cost),
         t,
       ))
       .child(kpiTile(
@@ -71,7 +70,7 @@ function summaryGrid(totals, lang, s, t) {
         `${s("writeShort")} ${formatCompact(totals.cacheWrite, lang)} · ${s("hitShort")} ${formatCompact(totals.cacheRead, lang)}`,
         `${hitRate}\n${s("writeShort")} ${formatTooltipNumber(totals.cacheWrite, lang)} · ${s("hitShort")} ${formatTooltipNumber(totals.cacheRead, lang)}`,
         t,
-      )));
+      ));
 }
 
 function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
@@ -163,7 +162,15 @@ export function statsPanelContent(panel) {
     ]
     : [];
 
+  // Every filter sits at the top, period first so it never moves when the
+  // machine row comes or goes; the numbers they filter follow below.
   return v_flex().gap(8)
+    .child(segmented("ul-stats-period", [
+      { key: "day", label: s("periodToday") },
+      { key: "week", label: s("periodWeek") },
+      { key: "month", label: s("periodMonth") },
+      { key: "all", label: s("periodAll") },
+    ], statsPeriod, act.setStatsPeriod, t, { fill: true, compact: true }))
     .when(hasMultipleMachines, (el) => el.child(
       segmented("ul-stats-machine", machineItems, activeMachine, act.setStatsMachine, t, { fill: true, compact: true }),
     ))
@@ -175,11 +182,5 @@ export function statsPanelContent(panel) {
     ))
     .when(Boolean(periodData && series), (el) => el
       .child(summaryGrid(periodData.totals, lang, s, t))
-      .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)))
-    .child(segmented("ul-stats-period", [
-      { key: "day", label: s("periodToday") },
-      { key: "week", label: s("periodWeek") },
-      { key: "month", label: s("periodMonth") },
-      { key: "all", label: s("periodAll") },
-    ], statsPeriod, act.setStatsPeriod, t, { fill: true }));
+      .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)));
 }

@@ -24,7 +24,7 @@ function cardRow(r, providerId, t, lang, barW = PANEL_BAR_W, idPrefix = "ul") {
 function groupBody(g, t, lang, barW, idPrefix) {
   const body = [];
   if (g.age != null) body.push(div().text_size(11).text_color(t.dim).child(localizeLimitStatus(g.age, lang)));
-  if (g.rows.length > 0) body.push(v_flex().gap(6).opacity(g.dim ? DIMMED : 1).children(g.rows.map((r) => cardRow(r, g.providerId, t, lang, barW, idPrefix))));
+  if (g.rows.length > 0) body.push(v_flex().gap(4).opacity(g.dim ? DIMMED : 1).children(g.rows.map((r) => cardRow(r, g.providerId, t, lang, barW, idPrefix))));
   return body;
 }
 
@@ -66,7 +66,7 @@ export function limitsGroup(g, _arrows, panel, options = {}) {
   const balance = g.kind === "balance" && g.balance != null
     ? div().flex_none().font_semibold().text_color(t.foreground).tooltip(s(g.valueLabel ?? "accountBalance")).child(g.balance)
     : null;
-  return v_flex().gap(8).child(header(g, t, lang, s, idPrefix, balance))
+  return v_flex().gap(6).child(header(g, t, lang, s, idPrefix, balance))
     .children(groupBody(g, t, lang, barW, idPrefix));
 }
 
