@@ -2423,10 +2423,10 @@ export default class StatsController {
     // so it reads as page navigation instead of a floating section.
     return h_flex().w_full().flex_wrap().gap(G.sm).items_center()
       .child(segmented("ins-period", [
-        { key: "day", label: s("periodToday") },
-        { key: "week", label: s("periodWeek") },
-        { key: "month", label: s("periodMonth") },
         { key: "all", label: s("periodAll") },
+        { key: "month", label: s("periodMonth") },
+        { key: "week", label: s("periodWeek") },
+        { key: "day", label: s("periodToday") },
       ], this.period, (key, changeCx) => this.setPeriod(key, changeCx), c))
       .child(this.filterMenu("provider", s("filterProvider"), this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.scheduleDashboard(pickCx, { force: true }); }))
       .child(this.filterMenu("model", s("filterModel"), this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.scheduleDashboard(pickCx, { force: true }); }))

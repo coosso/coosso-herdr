@@ -181,9 +181,9 @@ export function statsPanelContent(panel) {
       .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)))
     .when(!(periodData && series), (el) => el.child(div().flex_1()))
     .child(segmented("ul-stats-period", [
-      { key: "day", label: s("periodToday") },
-      { key: "week", label: s("periodWeek") },
-      { key: "month", label: s("periodMonth") },
       { key: "all", label: s("periodAll") },
+      { key: "month", label: s("periodMonth") },
+      { key: "week", label: s("periodWeek") },
+      { key: "day", label: s("periodToday") },
     ], statsPeriod, act.setStatsPeriod, t, { fill: true }));
 }

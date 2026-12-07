@@ -258,10 +258,10 @@ function generalTab({ c, s, prefs, limitsAct, config, refreshInput, statsAct }) 
         desc: s("popoverRangeDesc"),
         divided: true,
         control: segmented("ui-set-pop-period", [
-          { key: "day", label: s("periodToday") },
-          { key: "week", label: s("periodWeek") },
-          { key: "month", label: s("periodMonth") },
           { key: "all", label: s("periodAll") },
+          { key: "month", label: s("periodMonth") },
+          { key: "week", label: s("periodWeek") },
+          { key: "day", label: s("periodToday") },
         ], prefs.statsPeriod, (k, cx) => limitsAct.setStatsPeriod(k, cx), c),
       }, c))
       .child(settingRow({
