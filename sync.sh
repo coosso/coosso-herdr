@@ -62,7 +62,7 @@ for name in ("settings.json", "keys.json"):
     values = json.loads((profile / name).read_text())
     if name == "keys.json":
         wanted = {chord(key) for key in values["global"]}
-        for section in ("global", "terminal", "layout:oh-my-herdr"):
+        for section in ("global", "terminal", "layout:coosso-herdr"):
             bindings = current.get(section, {})
             for key in list(bindings):
                 if chord(key) in wanted:

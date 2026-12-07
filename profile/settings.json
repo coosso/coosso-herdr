@@ -10,7 +10,7 @@
   "terminal_rtl": false,
   "terminal_scroll_speed": 1.0,
   "layouts": {
-    "oh-my-herdr": {
+    "coosso-herdr": {
       "sidebar_button": "rail",
       "pane_gaps": "8",
       "space_marks": "letter"

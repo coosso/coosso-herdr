@@ -1,4 +1,4 @@
-# oh-my-herdr
+# coosso-herdr
 
 My own Herdr layout: Herdr's default window (the shipped `main` layout)
 under its own name, with a unified `usage-insights` bottom bar combining live
@@ -72,7 +72,7 @@ sidebar footer height so their top borders form one continuous line, with a
 
 ## Built from
 
-- `layouts/oh-my-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
+- `layouts/coosso-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
   with one block added at the end of the `work` column:
   `{ "id": "usage-insights", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-insights" } }`.
 - Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
@@ -110,6 +110,6 @@ sidebar footer height so their top borders form one continuous line, with a
 
 - `node --test mods/usage-insights/test/*.test.*` passes.
 - `./sync.sh` reports no errors and `herdr-app status` shows `"errors": []`.
-- `herdr-app do layout.switch '{"name":"oh-my-herdr"}'` shows the bottom
+- `herdr-app do layout.switch '{"name":"coosso-herdr"}'` shows the bottom
   `usage-insights` bar with live limits and compact token counts, and both the
   full Insights tab and Settings tab open cleanly.

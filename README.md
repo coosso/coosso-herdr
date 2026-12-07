@@ -1,4 +1,4 @@
-# oh-my-herdr
+# coosso-herdr
 
 My Herdr layout, with the Space Sidebar and Usage & Insights mods. See
 [RECIPE.md](RECIPE.md) for the layout and mod behavior.
@@ -9,10 +9,10 @@ Install and open Herdr once. This layout is verified with Herdr 0.1.20.
 With `herdr-app` and `python3` available in your terminal, run:
 
 ```sh
-git clone https://github.com/coosso/oh-my-herdr.git
-cd oh-my-herdr
+git clone https://github.com/coosso/coosso-herdr.git
+cd coosso-herdr
 ./sync.sh --profile
-herdr-app do layout.switch '{"name":"oh-my-herdr"}'
+herdr-app do layout.switch '{"name":"coosso-herdr"}'
 ```
 
 `--profile` merges the saved appearance, layout options, and Space/Tab
