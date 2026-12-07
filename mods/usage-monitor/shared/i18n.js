@@ -31,7 +31,7 @@ const DICT = {
     openSettingsBtn: "Open Settings",
 
     // Popover switcher & limits panel
-    modeLimits: "Subscriptions",
+    modeLimits: "Limits",
     modeStats: "Stats",
     thisSession: "This session",
     thisSessionInline: "this session",
@@ -121,7 +121,7 @@ const DICT = {
     currentStreak: "Current streak",
     observedSpan: "Observed span",
     allTime: "All time",
-    sectionLiveLimits: "Subscriptions",
+    sectionLiveLimits: "Limits",
     sectionTokenUsage: "Stats",
     sectionModelUsage: "Model usage",
     tokensHistory: "Tokens History",
@@ -294,7 +294,7 @@ const DICT = {
     openSettingsBtn: "打开设置",
 
     // Popover switcher & limits panel
-    modeLimits: "订阅",
+    modeLimits: "额度",
     modeStats: "统计",
     thisSession: "当前会话",
     thisSessionInline: "当前会话",
@@ -384,7 +384,7 @@ const DICT = {
     currentStreak: "当前连续",
     observedSpan: "已记录跨度",
     allTime: "全部时间",
-    sectionLiveLimits: "订阅",
+    sectionLiveLimits: "额度",
     sectionTokenUsage: "统计",
     sectionModelUsage: "模型用量",
     tokensHistory: "Token 历史",

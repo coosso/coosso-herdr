@@ -117,7 +117,7 @@ sidebar footer height so their top borders form one continuous line, with a
     card's header line. The token history card holds the selected day's
     breakdown; the model metric switch sits with the model filters. Stats and
     Model usage each have their own machine switch (All, This computer, each
-    remote). Each dashboard section (Subscriptions, Stats, Model usage) folds
+    remote). Each dashboard section (Limits, Stats, Model usage) folds
     from its header line; the choice is saved in prefs and survives restarts. Local data
     sources are one row each with their scan status dot. A click anywhere on
     the bar opens the Usage Monitor tab.
