@@ -44,7 +44,7 @@ export default class LimitsController {
       providers: providersFor(modProps), activeAccount: null, lastAgent: null,
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
-      insightsBusy: false, insightsReadAtMs: 0,
+      insightsBusy: false, insightsReadAtMs: 0, insightsMachine: "all",
       syncBusy: false, lastSyncAtMs: 0,
       lastFetchAtS: {}, fetching: {}, unwanted: {},
     });
@@ -184,6 +184,7 @@ export default class LimitsController {
       choosing: this.sessionChoosing, choices: this.sessionChoices, manual: this.sessionManual,
       insights: insightsState(), insightsLoading: this.insightsBusy,
       insightsPeriod: prefs.insightsPeriod, insightsMetric: prefs.insightsMetric,
+      insightsMachine: this.insightsMachine ?? "all",
     };
     return this.panel === PANEL.INSIGHTS ? insightsPanel(draw) : limitsPanel(panel, session, draw);
   }

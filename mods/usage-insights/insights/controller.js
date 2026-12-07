@@ -2065,11 +2065,11 @@ export default class InsightsController {
     }
     const { config, rowCount, range, lifetime, peak, streaks, heatmap, totals, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
 
+    const showMachines = this.machineList().length > 1 || this.machineFilter !== "all";
     return v_flex().w_full().gap(G.lg)
-      .when(this.machineList().length > 1 || this.machineFilter !== "all", (el) => el.child(this.machineBar(c)))
       .when(rowCount === 0, (el) => el.child(this.emptyNotice(c, config)))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionTokenUsage"), c))
+        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c) : null))
         .child(this.metricStrip(c, lifetime, peak, streaks))
         .child(this.heatmapCard(c, config, heatmap, selectedDay))
         .child(this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
@@ -2130,11 +2130,25 @@ export default class InsightsController {
     return list;
   }
 
-  machineBar(c) {
+  machineSwitcher(c) {
     const lang = this.lang();
     const s = tr(lang);
     const remotes = this.machineList().filter((machine) => machine?.name);
     const value = this.machineFilter ?? "all";
+    const items = [
+      { key: "all", label: s("periodAll") },
+      { key: THIS_COMPUTER, label: machineLabel(THIS_COMPUTER, lang) },
+      ...remotes.map((machine) => ({
+        key: machineFilterValue(machine.name),
+        label: machine.name,
+      })),
+    ];
+    if (items.length <= 5) {
+      return segmented("ins-machine-tabs", items, value, (picked, pickCx) => {
+        this.machineFilter = picked;
+        this.scheduleDashboard(pickCx, { force: true });
+      }, c);
+    }
     const id = "ins-machine-filter";
     const menu = Popover.new(id).trigger(menuTrigger("ins-machine-trigger", s("filterMachine"), machineLabel(value, lang), value !== "all", c))
       .open(this.openFilter === id)
@@ -2148,7 +2162,7 @@ export default class InsightsController {
             ...remotes.map((machine) => ({
               value: machineFilterValue(machine.name),
               label: machine.name,
-              detail: machineStatusText(machine, this.remoteView(machine.name)),
+              detail: machine.source === "webdav" ? "WebDAV" : machineStatusText(machine, this.remoteView(machine.name)),
             })),
           ],
         } : null;
@@ -2160,21 +2174,14 @@ export default class InsightsController {
         this.scheduleDashboard(pickCx, { force: true });
       }));
     }
-    return h_flex().w_full().flex_wrap().gap(G.md).items_center()
-      .child(menu)
-      .children(remotes.map((machine) => {
-        const live = this.remoteView(machine.name);
-        return h_flex().gap(G.xs).items_center().min_w(0)
-          .child(div().size(6).flex_none().rounded_full().bg(machineTone(machine, live, c)))
-          .child(div().text_size(T.small).text_color(c.text).child(machine.name))
-          .child(div().text_size(T.small).text_color(c.dim).truncate().child(machineStatusText(machine, live)));
-      }));
+    return menu;
   }
 
-  sectionHeader(title, c) {
+  sectionHeader(title, c, trailing = null) {
     return h_flex().w_full().items_center().gap(G.md).pt(G.xs)
       .child(div().text_size(T.card).font_semibold().text_color(c.text).child(title))
-      .child(div().flex_1().h(1).bg(c.border));
+      .child(div().flex_1().h(1).bg(c.border))
+      .when(Boolean(trailing), (el) => el.child(trailing));
   }
 
   filtersBar(c, config, _range, facets, years) {
@@ -2712,7 +2719,7 @@ export default class InsightsController {
     const disabled = new Set(this.remoteDisabled ?? []);
     const remoteNames = [...new Set([
       ...(machines() ?? []).map((machine) => machine?.name),
-      ...this.machineList().map((machine) => machine?.name),
+      ...this.machineList().filter((machine) => machine?.source !== "webdav").map((machine) => machine?.name),
       ...disabled,
     ].filter(Boolean))].sort();
     const remoteMachinesCard = card(c).gap(G.sm)

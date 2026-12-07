@@ -90,18 +90,40 @@ function validRecords(records, warnings) {
 export function mergeSnapshots(local, records) {
   const base = isPlainObject(local) ? local : {};
   const warnings = Array.isArray(base.warnings) ? [...base.warnings] : [];
-  const localRows = (Array.isArray(base.rows) ? base.rows : []).map((row) => ({ ...row, ...labels(row), machine: null }));
+  const syncedCounts = new Map();
+  let localCount = 0;
+  const localRows = (Array.isArray(base.rows) ? base.rows : []).map((row) => {
+    const machine = validMachineName(row?.machine) ? row.machine : null;
+    if (machine) syncedCounts.set(machine, (syncedCounts.get(machine) ?? 0) + 1);
+    else localCount += 1;
+    return { ...row, ...labels(row), machine };
+  });
   const rows = [...localRows];
   const machines = [{
     name: null,
     status: "ok",
-    rowCount: localRows.length,
+    rowCount: localCount,
     fetchedAt: base.generatedAt ?? null,
     lastCompletedScanAt: base.lastCompletedScanAt ?? null,
     error: null,
   }];
 
+  for (const name of [...syncedCounts.keys()].sort((a, b) => a.localeCompare(b))) {
+    machines.push({
+      name,
+      status: "ok",
+      source: "webdav",
+      rowCount: syncedCounts.get(name) ?? 0,
+      warningCount: 0,
+      scanFailed: false,
+      fetchedAt: base.generatedAt ?? null,
+      lastCompletedScanAt: base.lastCompletedScanAt ?? null,
+      error: null,
+    });
+  }
+
   for (const record of validRecords(records, warnings)) {
+    if (syncedCounts.has(record.machine)) continue;
     const status = machineStatus(record);
     let rowCount = 0;
     let dropped = 0;

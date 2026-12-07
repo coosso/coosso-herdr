@@ -58,9 +58,16 @@ function addTokens(into, t) {
   for (const k of Object.keys(t)) into[k] += t[k];
 }
 
+export function syncMachineOf(id) {
+  const match = /^sync:([^:]+):/.exec(String(id ?? ""));
+  return match ? match[1] : null;
+}
+
 /**
  * Rows in Insights' shape from CC Switch's per-call logs and daily rollups.
  * `known` (Insights' own rows) lends projects and active time per session.
+ * WebDAV-synced rows carry `sync:<machine>:` in request_id / provider_id and
+ * retain their remote machine name so the UI can show both combined and per-machine views.
  */
 export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
   const shiftMs = clampHour(options.dayStartHour) * 3600 * 1000;
@@ -75,12 +82,13 @@ export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
     active.set(k, a);
   }
   const rows = new Map();
-  const rowFor = (day, session, harness, provider, model) => {
-    const key = [day, session, model].join("\u0000");
+  const rowFor = (day, session, harness, provider, model, machine = null) => {
+    const key = [machine ?? "", day, session, model].join("\u0000");
     if (!rows.has(key)) {
       rows.set(key, {
         day, session, harness, provider, model,
-        project: project.get(session) ?? "unknown",
+        machine: machine ?? null,
+        project: machine ? "unknown" : (project.get(session) ?? "unknown"),
         tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 },
         messages: 0, cost: 0, activeMs: 0, longestTaskMs: 0,
       });
@@ -90,9 +98,10 @@ export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
   for (const c of calls) {
     const harness = harnessOf(c.app_type);
     const model = c.pricing_model || c.model || "unknown";
+    const machine = syncMachineOf(c.request_id);
     const session = `${harness}:${c.session_id || "ccswitch-proxy"}`;
     const ms = num(c.created_at) * 1000;
-    const row = rowFor(localDay(ms - shiftMs), session, harness, providerOf(model, c.app_type), model);
+    const row = rowFor(localDay(ms - shiftMs), session, harness, providerOf(model, c.app_type), model, machine);
     const tk = tokensOf(c);
     const cost = usd(c.total_cost_usd);
     addTokens(row.tokens, tk);
@@ -109,14 +118,17 @@ export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
   for (const r of rollups) {
     const harness = harnessOf(r.app_type);
     const model = r.pricing_model || r.model || "unknown";
-    const row = rowFor(r.date, `${harness}:ccswitch-daily-${r.date}`, harness, providerOf(model, r.app_type), model);
+    const machine = syncMachineOf(r.provider_id);
+    const session = machine ? `${harness}:ccswitch-daily-${r.date}-${machine}` : `${harness}:ccswitch-daily-${r.date}`;
+    const row = rowFor(r.date, session, harness, providerOf(model, r.app_type), model, machine);
     addTokens(row.tokens, tokensOf(r));
     row.messages += num(r.request_count);
     row.cost += usd(r.total_cost_usd);
   }
-  // A session's active time once per day, on its first row, so it isn't counted per model.
+  // A session's active time once per day, on its first local row, so it isn't counted per model.
   const lent = new Set();
   for (const row of rows.values()) {
+    if (row.machine) continue;
     const k = `${row.session}\u0000${row.day}`;
     if (lent.has(k) || !active.has(k)) continue;
     Object.assign(row, active.get(k));
@@ -125,9 +137,9 @@ export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
   return [...rows.values()].filter((r) => r.tokens.total > 0 || r.messages > 0 || r.cost > 0);
 }
 
-const CALLS = `select app_type, model, pricing_model, session_id, created_at, input_token_semantics,
+const CALLS = `select request_id, app_type, model, pricing_model, session_id, created_at, input_token_semantics,
   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd from proxy_request_logs`;
-const ROLLUPS = `select date, app_type, model, pricing_model, input_token_semantics, request_count,
+const ROLLUPS = `select date, app_type, provider_id, model, pricing_model, input_token_semantics, request_count,
   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd from usage_daily_rollups`;
 
 function queryCli(db, sql) {

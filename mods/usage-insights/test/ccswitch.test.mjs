@@ -1,10 +1,13 @@
 process.env.TZ = "UTC";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rowsFromCcSwitch, freshInput, providerOf } from "../insights/core/ccswitch.mjs";
+import { rowsFromCcSwitch, freshInput, providerOf, syncMachineOf } from "../insights/core/ccswitch.mjs";
+import { mergeSnapshots } from "../insights/merge.mjs";
 import {
+  THIS_COMPUTER,
   buildModelSeries,
   deriveDashboard,
+  derivePopoverSummary,
   formatCost,
   formatCostCompact,
   leaderboard,
@@ -42,6 +45,7 @@ test("calls group by local day, session and model; projects and active time come
   const opus = rows.find((r) => r.model === "claude-opus-5-5");
   assert.deepEqual({ ...opus, tokens: undefined, hourly: undefined }, {
     day: "2026-12-04", session: "claude:s1", harness: "claude", provider: "anthropic", model: "claude-opus-5-5",
+    machine: null,
     project: "/w/app", tokens: undefined, hourly: undefined, messages: 2, cost: 0.05, activeMs: 9000, longestTaskMs: 4000,
   });
   assert.deepEqual(opus.tokens, { input: 4, output: 300, cacheRead: 2000, cacheWrite: 100, reasoning: 0, total: 2404 });
@@ -145,4 +149,45 @@ test("model usage chart follows rolling week (7d), rolling month (30d), and all 
   assert.equal(all.modelSeries.granularity, "week");
   assert.equal(all.modelSeries.weeks.length, 26);
   assert.equal(all.modelSeries.windowTotal, 30);
+});
+
+test("WebDAV-synced rows keep per-machine identity for both combined and per-machine views", () => {
+  assert.equal(syncMachineOf("req-1"), null);
+  assert.equal(syncMachineOf("sync:mac-mini:req-1"), "mac-mini");
+  assert.equal(syncMachineOf("sync:work-pc:prov-1"), "work-pc");
+
+  const rows = rowsFromCcSwitch([
+    call({ request_id: "local-1", session_id: "s1", input_tokens: 1000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, total_cost_usd: "1.0" }),
+    call({ request_id: "sync:mac-mini:r1", session_id: "mac-mini:s1", input_tokens: 3000, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, total_cost_usd: "3.0" }),
+  ], [
+    { date: "2026-11-01", app_type: "claude", provider_id: "p1", model: "claude-opus-5-5", pricing_model: "", input_token_semantics: 0, request_count: 2, input_tokens: 500, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, total_cost_usd: "0.5" },
+    { date: "2026-11-01", app_type: "claude", provider_id: "sync:mac-mini:p1", model: "claude-opus-5-5", pricing_model: "", input_token_semantics: 0, request_count: 4, input_tokens: 1500, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, total_cost_usd: "1.5" },
+  ]);
+
+  assert.equal(rows.length, 4);
+  const merged = mergeSnapshots({ rows, config: {}, generatedAt: "2026-12-04T12:00:00Z" }, [
+    // A Herdr remote record with the same name must not double-count WebDAV rows.
+    { version: 1, machine: "mac-mini", fetchedAt: "2026-12-04T12:00:00Z", snapshot: { rows: [{ day: "2026-12-04", session: "dup", harness: "claude", provider: "anthropic", model: "claude-opus-5-5", tokens: { input: 999999 } }] } },
+  ]);
+  assert.deepEqual(merged.machines.map((m) => [m.name, m.source ?? "local"]), [
+    [null, "local"],
+    ["mac-mini", "webdav"],
+  ]);
+
+  const allDash = deriveDashboard(merged, { today: "2026-12-04", period: "all" });
+  const localDash = deriveDashboard(merged, { today: "2026-12-04", period: "all", filters: { machine: THIS_COMPUTER } });
+  const remoteDash = deriveDashboard(merged, { today: "2026-12-04", period: "all", filters: { machine: "mac-mini" } });
+  assert.equal(allDash.lifetime.total, 6000);
+  assert.equal(localDash.lifetime.total, 1500);
+  assert.equal(remoteDash.lifetime.total, 4500);
+  assert.equal(allDash.lifetime.cost, 6);
+  assert.equal(localDash.lifetime.cost, 1.5);
+  assert.equal(remoteDash.lifetime.cost, 4.5);
+
+  const pop = derivePopoverSummary(merged, { today: "2026-12-04" });
+  assert.deepEqual(pop.machines, [THIS_COMPUTER, "mac-mini"]);
+  assert.equal(pop.periods.all.totals.total, 6000);
+  assert.equal(pop.byMachine[THIS_COMPUTER].all.totals.total, 1500);
+  assert.equal(pop.byMachine["mac-mini"].all.totals.total, 4500);
+  assert.equal(pop.byMachine["mac-mini"].day.totals.total, 3000);
 });

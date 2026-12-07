@@ -1,10 +1,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
+  THIS_COMPUTER,
   formatCompact,
   formatCost,
   formatCostCompact,
   formatHitRate,
+  machineLabel,
 } from "../../insights/analytics.js";
 import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from "../../shared/chart.js";
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel } from "../../shared/i18n.js";
@@ -135,13 +137,34 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
 }
 
 export function insightsPanelContent(panel) {
-  const { t, act, prefs, insights, insightsLoading, insightsPeriod, insightsMetric } = panel;
+  const { t, act, prefs, insights, insightsLoading, insightsPeriod, insightsMetric, insightsMachine = "all" } = panel;
   const lang = prefs?.language ?? "en";
   const s = tr(lang);
-  const periodData = insights?.periods?.[insightsPeriod] ?? null;
+  const machines = Array.isArray(insights?.machines) ? insights.machines : [];
+  const hasMultipleMachines = machines.length > 1;
+  const activeMachine = hasMultipleMachines && insightsMachine !== "all" && insights?.byMachine?.[insightsMachine]
+    ? insightsMachine
+    : "all";
+  const sourcePeriods = activeMachine === "all"
+    ? insights?.periods
+    : insights?.byMachine?.[activeMachine];
+  const periodData = sourcePeriods?.[insightsPeriod] ?? null;
   const series = periodData?.series?.[insightsMetric] ?? null;
 
+  const machineItems = hasMultipleMachines
+    ? [
+      { key: "all", label: s("periodAll") },
+      ...machines.map((key) => ({
+        key,
+        label: key === THIS_COMPUTER ? machineLabel(THIS_COMPUTER, lang) : machineLabel(key, lang),
+      })),
+    ]
+    : [];
+
   return v_flex().gap(8)
+    .when(hasMultipleMachines, (el) => el.child(
+      segmented("ul-ins-machine", machineItems, activeMachine, act.setInsightsMachine, t, { fill: true, compact: true }),
+    ))
     .when(!periodData && insightsLoading, (el) => el.child(
       div().py(32).flex().justify_center().text_size(11.5).text_color(t.dim).child(s("loadingInsights")),
     ))

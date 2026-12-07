@@ -112,6 +112,10 @@ function panelActions(view) {
       if (typeof view.readInsights === "function") view.readInsights(cx, true);
       cx.notify();
     },
+    setInsightsMachine(machine, cx) {
+      view.insightsMachine = machine || "all";
+      cx.notify();
+    },
     fold(id, cx) {
       setShared(KEY_PREFS, toggleFolded(view.prefs(), id));
       cx.notify();

@@ -1460,13 +1460,7 @@ export function isPresentation(value) {
   );
 }
 
-export function derivePopoverSummary(snapshot, options = {}) {
-  const config = normalizeConfig(snapshot?.config ?? {});
-  const dayStartHour = clampDayStartHour(options.dayStartHour ?? config.dayStartHour);
-  const today = isDay(options.today) ? options.today : todayKey(new Date(), dayStartHour);
-  const rows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
-  const includeCache = config.includeCache;
-
+function derivePopoverPeriods(rows, { today, dayStartHour, includeCache }) {
   const periods = {};
   for (const period of PERIODS) {
     const range = periodRange(period, { today, weekStartsOn: 0 });
@@ -1487,6 +1481,34 @@ export function derivePopoverSummary(snapshot, options = {}) {
     }
     periods[period] = { range, totals, series };
   }
+  return periods;
+}
+
+export function derivePopoverSummary(snapshot, options = {}) {
+  const config = normalizeConfig(snapshot?.config ?? {});
+  const dayStartHour = clampDayStartHour(options.dayStartHour ?? config.dayStartHour);
+  const today = isDay(options.today) ? options.today : todayKey(new Date(), dayStartHour);
+  const rows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+  const includeCache = config.includeCache;
+
+  const periods = derivePopoverPeriods(rows, { today, dayStartHour, includeCache });
+  const remoteNames = [...new Set(rows.map((row) => row?.machine).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const machines = remoteNames.length > 0 ? [THIS_COMPUTER, ...remoteNames.map(machineFilterValue)] : [];
+  const byMachine = {};
+  if (remoteNames.length > 0) {
+    byMachine[THIS_COMPUTER] = derivePopoverPeriods(
+      filterRowsByMachine(rows, THIS_COMPUTER),
+      { today, dayStartHour, includeCache },
+    );
+    for (const name of remoteNames) {
+      const key = machineFilterValue(name);
+      byMachine[key] = derivePopoverPeriods(
+        filterRowsByMachine(rows, key),
+        { today, dayStartHour, includeCache },
+      );
+    }
+  }
 
   return {
     generatedAt: Date.now(),
@@ -1494,6 +1516,8 @@ export function derivePopoverSummary(snapshot, options = {}) {
     dayStartHour,
     today,
     periods,
+    machines,
+    byMachine,
   };
 }
 
