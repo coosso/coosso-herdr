@@ -15,13 +15,34 @@ cd coosso-herdr
 herdr-app do layout.switch '{"name":"coosso-herdr"}'
 ```
 
-`--profile` merges the saved appearance, layout options, and Space/Tab
-shortcuts into Herdr's configuration. Leave it off to install only the
+## Install on Windows
+
+Install [Herdr Desktop](https://herdr.dev/download/), Git for Windows, and
+Python 3.8 or later. Open Herdr once, then run in PowerShell:
+
+```powershell
+git clone https://github.com/coosso/coosso-herdr.git
+cd coosso-herdr
+py -3 .\sync.py --profile
+herdr-app do layout.switch --name coosso-herdr
+```
+
+Use `python .\sync.py --profile` if Python is on PATH without the `py`
+launcher. The Windows profile keeps Herdr's standard navigation:
+
+- Previous or next Tab: `Ctrl+Page Up` / `Ctrl+Page Down`
+- Previous or next Space: `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down`
+- Close Space with confirmation: `Ctrl+Shift+Backspace`
+
+## What sync copies
+
+`--profile` merges the saved appearance, layout options, and shortcuts for
+your platform into Herdr's configuration. Leave it off to install only the
 layout and mods. Local terminal sessions, account data, and usage history
 stay on each machine.
 
-Install Node.js 22.15 or later on the other Mac to use all Usage & Insights
-data sources.
+The Usage & Insights mod needs Node.js 22.15 or later for all supported data
+sources. Usage readings depend on the agents and data available on that machine.
 
 To install only the Space Sidebar mod, copy `mods/space-sidebar/` into
 `~/.config/herdr-app/mods/`. Set the Spaces block of your layout to use

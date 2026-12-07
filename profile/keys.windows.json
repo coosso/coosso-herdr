@@ -1,0 +1,5 @@
+{
+  "global": {
+    "ctrl-shift-backspace": "space.close"
+  }
+}
