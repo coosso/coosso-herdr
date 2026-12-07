@@ -2270,8 +2270,8 @@ export default class StatsController {
       .child(v_flex().w_full().gap(G.md)
         .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null))
         .child(this.metricStrip(c, lifetime, peak, streaks))
-        .child(this.heatmapCard(c, config, heatmap, selectedDay))
-        .child(this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
+        .child(this.heatmapCard(c, config, heatmap, selectedDay,
+          this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop))))
       .child(v_flex().w_full().gap(G.md)
         .child(this.sectionHeader(s("sectionModelUsage"), c))
         .child(this.filtersBar(c, config, range, derived.facets, years))
@@ -2406,7 +2406,18 @@ export default class StatsController {
         this.filters = { provider: "all", model: "all" };
         this.scheduleDashboard(clickCx, { force: true });
         clickCx.notify();
-      }, c, { variant: "ghost" })));
+      }, c, { variant: "ghost" })))
+      // The metric drives both the chart and the ranking, so it lives with the
+      // other model filters instead of inside one card.
+      .child(div().flex_1())
+      .child(segmented("ins-model-metric", [
+        { key: "tokens", label: s("metricTokens") },
+        { key: "requests", label: s("metricRequests") },
+        { key: "cost", label: s("metricCost") },
+      ], this.modelMetric, (key, changeCx) => {
+        this.modelMetric = key;
+        this.scheduleDashboard(changeCx, { force: true });
+      }, c));
   }
 
   filterMenu(field, label, value, facet, config, c, onPick) {
@@ -2533,7 +2544,7 @@ export default class StatsController {
     const width = this.width || 960;
     const singleRow = width >= 720;
     const compact = singleRow && width < 980;
-    const metricSize = compact ? 18 : T.metric;
+    const metricSize = compact ? 18 : 20;
     const colPadL = compact ? G.sm : G.lg;
     const colPadR = compact ? G.xs : G.sm;
 
@@ -2548,7 +2559,7 @@ export default class StatsController {
     const row = (items) => h_flex().w_full().items_start()
       .children(items.map((item, index) => stat(item, index > 0, index === items.length - 1)));
 
-    if (singleRow) return card(c).child(row(stats));
+    if (singleRow) return card(c, G.md).child(row(stats));
     const perRow = width >= 480 ? 4 : 2;
     const band = card(c);
     for (let start = 0; start < stats.length; start += perRow) {
@@ -2558,7 +2569,9 @@ export default class StatsController {
     return band;
   }
 
-  heatmapCard(c, config, heatmap, selectedDay) {
+  // The day breakdown sits inside the same card, right under the grid: picking
+  // a day shows its numbers where the eye already is.
+  heatmapCard(c, config, heatmap, selectedDay, detail = null) {
     const lang = this.lang();
     const s = tr(lang);
     const dark = isDarkTheme(c);
@@ -2652,7 +2665,8 @@ export default class StatsController {
       // The latest data matters most: a narrow view draws only the newest weeks
       // (fitHeatmapWeeks), so the grid always fits and is simply centered.
       .child(h_flex().w_full().overflow_hidden().justify_center().child(grid))
-      .child(legend);
+      .child(legend)
+      .when(Boolean(detail), (el) => el.child(div().w_full().h(1).bg(c.border)).child(detail));
   }
 
   tokenDetailCard(c, heatmap, selectedDay, today, selectedTotals, selectedTop, lifetime, lifetimeTop) {
@@ -2673,10 +2687,9 @@ export default class StatsController {
           : { tooltip: s("noModelUsage") })));
 
     const dayHeading = selectedDay === today ? s("periodToday") : dayLabel(selectedDay, { weekday: true, lang });
-    return card(c)
-      .child(h_flex().w_full().items_start().gap(G.lg)
-        .child(column(s("allTime"), lifetime, lifetimeTop, false))
-        .child(column(dayHeading, selectedTotals, selectedTop, true)));
+    return h_flex().w_full().items_start().gap(G.lg)
+      .child(column(s("allTime"), lifetime, lifetimeTop, false))
+      .child(column(dayHeading, selectedTotals, selectedTop, true));
   }
 
   modelChartCard(c, series) {
@@ -2724,16 +2737,7 @@ export default class StatsController {
       }));
 
     return card(c).gap(G.md)
-      .child(h_flex().w_full().flex_wrap().gap(G.sm).items_center().justify_between()
-        .child(cardHeader(s("topModels"), subtitle, c))
-        .child(segmented("ins-model-metric", [
-          { key: "tokens", label: s("metricTokens") },
-          { key: "requests", label: s("metricRequests") },
-          { key: "cost", label: s("metricCost") },
-        ], this.modelMetric, (key, changeCx) => {
-          this.modelMetric = key;
-          this.scheduleDashboard(changeCx, { force: true });
-        }, c)))
+      .child(cardHeader(s("topModels"), subtitle, c))
       .when(maxTotal === 0, (el) => el.child(div().py(G.lg).text_size(T.body).text_color(c.mutedForeground)
         .child(s("noModelUsageWindow"))))
       .when(maxTotal > 0, (el) => el.child(v_flex().w_full().gap(G.sm)
@@ -2794,7 +2798,7 @@ export default class StatsController {
 
     const row = (entry) => {
       const logo = usageLogo(entry.name, entry.provider);
-      return h_flex().w_full().items_center().gap(G.sm).py(G.sm)
+      return h_flex().w_full().items_center().gap(G.sm).py(6)
         .border_b(1).border_color(c.border)
         .child(div().w(20).text_size(T.body).text_color(c.dim).child(`${entry.rank}.`))
         .child(h_flex().size(26).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
