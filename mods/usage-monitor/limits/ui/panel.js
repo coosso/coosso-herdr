@@ -114,7 +114,6 @@ export function statsPanel(panel) {
   const s = tr(panel.prefs?.language ?? "en");
   return panelShell(panel)
     .child(statsPanelContent(panel))
-    .child(div().flex_1())
     .child(rule(t))
     .child(footer(PANEL.STATS, panel, s));
 }

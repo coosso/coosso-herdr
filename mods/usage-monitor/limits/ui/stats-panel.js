@@ -91,11 +91,13 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
   const scopeValue = formatAmount(series.windowTotal);
   const scopeLabel = series.granularity === "week" ? weeksSpanLabel(buckets.length, lang) : rangeLabel(range.period, lang);
 
-  const bar = (bucket) => v_flex().flex_1().min_w(0).h(CHART_H).justify_end()
+  // Bars are sized in percent of the plot, so the plot can take whatever
+  // height the popover has left without leaving a gap below it.
+  const bar = (bucket) => v_flex().flex_1().min_w(0).h_full().justify_end()
     .tooltip(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatAmount(bucket.total)}`)
     .when(bucket.total > 0 && maxTotal > 0, (el) => el.child(
       v_flex().w_full().flex_none()
-        .h(Math.max(2, Math.round((bucket.total / maxTotal) * CHART_H)))
+        .h(`${Math.max(1.5, (bucket.total / maxTotal) * 100)}%`)
         .children(bucket.segments.map((seg) => {
           const amount = seg.value ?? seg.tokens ?? 0;
           return div()
@@ -108,7 +110,7 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
 
   const axisLabel = (text) => div().text_size(8.5).text_color(t.dim).whitespace_nowrap().child(text);
 
-  return v_flex().gap(8).p(9).rounded(6).border_1().border_color(t.border).bg(t.surface ?? t.background)
+  return v_flex().flex_1().min_h(0).gap(8).p(9).rounded(6).border_1().border_color(t.border).bg(t.surface ?? t.background)
     .child(h_flex().items_center().justify_between().gap(6)
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().text_size(11.5).font_semibold().text_color(t.foreground).child(s("topModels")))
@@ -121,13 +123,13 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
     .when(maxTotal === 0, (el) => el.child(
       div().py(20).flex().justify_center().text_size(11).text_color(t.dim).child(s("noModelUsageRange")),
     ))
-    .when(maxTotal > 0, (el) => el.child(v_flex().gap(4)
-      .child(h_flex().gap(6).items_end()
-        .child(v_flex().w(axisW).flex_none().h(CHART_H).justify_between()
+    .when(maxTotal > 0, (el) => el.child(v_flex().flex_1().min_h(CHART_H).gap(4)
+      .child(h_flex().flex_1().min_h(0).gap(6).items_end()
+        .child(v_flex().w(axisW).flex_none().h_full().justify_between()
           .child(axisLabel(formatAxis(maxTotal)))
           .child(axisLabel(formatAxis(maxTotal / 2)))
           .child(axisLabel(metric === "cost" ? "$0" : "0")))
-        .child(h_flex().flex_1().min_w(0).gap(barGap).items_end().children(buckets.map(bar))))
+        .child(h_flex().flex_1().min_w(0).h_full().gap(barGap).items_end().children(buckets.map(bar))))
       .child(h_flex().gap(6)
         .child(div().w(axisW).flex_none())
         // Labels start at their bar and run right, so the last few would spill
@@ -162,15 +164,9 @@ export function statsPanelContent(panel) {
     ]
     : [];
 
-  // Every filter sits at the top, period first so it never moves when the
-  // machine row comes or goes; the numbers they filter follow below.
-  return v_flex().gap(8)
-    .child(segmented("ul-stats-period", [
-      { key: "day", label: s("periodToday") },
-      { key: "week", label: s("periodWeek") },
-      { key: "month", label: s("periodMonth") },
-      { key: "all", label: s("periodAll") },
-    ], statsPeriod, act.setStatsPeriod, t, { fill: true, compact: true }))
+  // The chart takes the free height, so the period switch stays right above
+  // the footer in both modes with no gap.
+  return v_flex().flex_1().min_h(0).gap(8)
     .when(hasMultipleMachines, (el) => el.child(
       segmented("ul-stats-machine", machineItems, activeMachine, act.setStatsMachine, t, { fill: true, compact: true }),
     ))
@@ -182,5 +178,12 @@ export function statsPanelContent(panel) {
     ))
     .when(Boolean(periodData && series), (el) => el
       .child(summaryGrid(periodData.totals, lang, s, t))
-      .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)));
+      .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)))
+    .when(!(periodData && series), (el) => el.child(div().flex_1()))
+    .child(segmented("ul-stats-period", [
+      { key: "day", label: s("periodToday") },
+      { key: "week", label: s("periodWeek") },
+      { key: "month", label: s("periodMonth") },
+      { key: "all", label: s("periodAll") },
+    ], statsPeriod, act.setStatsPeriod, t, { fill: true }));
 }
