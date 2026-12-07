@@ -91,12 +91,16 @@ export async function readInsightsUsage(dayStartHour = 0) {
   }
 }
 
+function ledgerDataDir() {
+  return `${appHome()}/data/insights`;
+}
+
 export async function readWebdavSyncConfig() {
   try {
     const nodeBin = await resolveNodeBinary();
     const res = await exec(
       nodeBin,
-      ["--no-warnings", helperPath("helpers/webdav-sync.mjs"), "read-config", "--home", home()],
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "read-config", "--data-dir", ledgerDataDir(), "--home", home()],
       { timeout: 10000 },
     );
     return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
@@ -110,7 +114,7 @@ export async function writeWebdavSyncConfig(cfg) {
     const nodeBin = await resolveNodeBinary();
     const res = await exec(
       nodeBin,
-      ["--no-warnings", helperPath("helpers/webdav-sync.mjs"), "write-config", "--home", home(), "--config", JSON.stringify(cfg)],
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "write-config", "--data-dir", ledgerDataDir(), "--home", home(), "--config", JSON.stringify(cfg)],
       { timeout: 10000 },
     );
     return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
@@ -122,7 +126,7 @@ export async function writeWebdavSyncConfig(cfg) {
 export async function runWebdavSync({ force = false } = {}) {
   try {
     const nodeBin = await resolveNodeBinary();
-    const args = ["--no-warnings", helperPath("helpers/webdav-sync.mjs"), "sync", "--home", home()];
+    const args = ["--no-warnings", helperPath("ledger/cli.mjs"), "sync", "--data-dir", ledgerDataDir(), "--home", home()];
     if (force) args.push("--force");
     const res = await exec(nodeBin, args, { timeout: 30000 });
     if (res.stdout.trim()) return JSON.parse(res.stdout);

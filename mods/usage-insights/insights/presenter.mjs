@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Node presentation helper for Insights.
 //
-// QuickJS receives only a compact dashboard payload. The full snapshot rows and
-// the pure analytics derivation stay in Node, where a filter change can also be
-// prepared from the existing store without scanning transcripts again.
+// QuickJS receives only a compact dashboard payload. All usage data lives in
+// Herdr's standalone SQLite ledger (`ledger.db`, beside the store file),
+// populated by incremental native log ingestors + an optional strict read-only
+// CC Switch bridge + v2 WebDAV monthly shard sync.
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
@@ -15,11 +16,17 @@ import {
   deriveDashboard,
   derivePopoverSummary,
 } from "./analytics.js";
-import { collectSnapshot, readCommittedSnapshot } from "./collector.mjs";
-import { hasCcSwitch, withCcSwitch } from "./core/ccswitch.mjs";
+import { readCommittedSnapshot } from "./collector.mjs";
+import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
 import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
+import { loadStore, saveStore } from "./core/store.mjs";
+import { withStoreLock } from "./core/util.mjs";
 import { mergeSnapshots } from "./merge.mjs";
 import { timeZoneStoreKey } from "./remote.mjs";
+import { refreshLocalLedger } from "../ledger/cli.mjs";
+import { snapshotFromLedger } from "../ledger/query.mjs";
+import { ledgerPathForStore, openLedger } from "../ledger/schema.mjs";
+import { readSyncConfig } from "../ledger/sync.mjs";
 
 function usage() {
   return [
@@ -28,6 +35,7 @@ function usage() {
     "  presenter.mjs configure --store <file> --home <dir> --config <json> [--options <json>]",
     "  presenter.mjs prepare --store <file> [--options <json>]",
     "  presenter.mjs status --store <file> [--options <json>]",
+    "  presenter.mjs popover --store <file> --home <dir> [--options <json>]",
     "  presenter.mjs bundle",
   ].join("\n");
 }
@@ -137,8 +145,6 @@ async function withMachines(snapshot, storePath) {
   const warnings = [];
   let records = [];
   let disabled = [];
-  // This local process derives the dashboard and gives QuickJS the same zone
-  // for remote collection, even on builds without Intl in QuickJS.
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   try {
     disabled = await disabledMachines(dataDir, warnings);
@@ -176,6 +182,119 @@ function derive(snapshot, options) {
   }
 }
 
+async function loadSavedConfig(storePath) {
+  try {
+    const cached = await readCommittedSnapshot(storePath);
+    if (cached?.config && typeof cached.config === "object") {
+      return migrateLoadedConfig(normalizeConfig(cached.config)).config;
+    }
+  } catch {
+    // Fall back to defaults when no store exists yet.
+  }
+  return defaultConfig();
+}
+
+async function persistConfig(storePath, rawConfig) {
+  let config;
+  try {
+    const parsed = typeof rawConfig === "string" ? JSON.parse(rawConfig) : rawConfig;
+    config = migrateLoadedConfig(normalizeConfig(parsed)).config;
+  } catch (error) {
+    const invalid = new Error(`invalid --config: ${error.message}`);
+    invalid.exitCode = 2;
+    throw invalid;
+  }
+  await withStoreLock(storePath, async () => {
+    const loaded = await loadStore(storePath);
+    loaded.store.config = config;
+    loaded.store.generation = (Number.isInteger(loaded.store.generation) ? loaded.store.generation : 0) + 1;
+    const nowIso = new Date().toISOString();
+    await saveStore(storePath, loaded.store, { status: "complete", completed: true, now: nowIso });
+  }, { timeoutMs: 8000, meta: { role: "configure" } });
+  return config;
+}
+
+function buildSourceStats(ingestResult, config) {
+  const out = {};
+  const bySource = ingestResult?.native?.bySource ?? {};
+  for (const src of config?.sources ?? []) {
+    const entry = bySource[src.id];
+    if (!entry) continue;
+    out[src.id] = {
+      status: entry.errors > 0 ? "error" : (entry.files > 0 ? "ok" : "empty"),
+      files: entry.files,
+      filesRead: entry.read,
+      unchangedFiles: entry.skipped,
+      errors: entry.errors,
+    };
+  }
+  return out;
+}
+
+async function loadLedgerSnapshot(storePath, home, {
+  config = null,
+  ingest = false,
+  dayStartHour = undefined,
+  touchTimestamps = false,
+  budgetMs = 10_000,
+} = {}) {
+  const effectiveConfig = config ?? await loadSavedConfig(storePath);
+  const dataDir = path.dirname(storePath);
+  const ledgerFile = ledgerPathForStore(storePath);
+  const syncCfg = await readSyncConfig({ dataDir, home });
+
+  const db = openLedger(ledgerFile);
+  let ingestResult = null;
+  try {
+    const hasAnyData = Boolean(
+      db.prepare("SELECT 1 FROM usage_events LIMIT 1").get()
+      || db.prepare("SELECT 1 FROM usage_rollups LIMIT 1").get(),
+    );
+    if (ingest || !hasAnyData) {
+      ingestResult = await refreshLocalLedger(db, {
+        home,
+        machineId: syncCfg.machineId,
+        displayName: syncCfg.machine,
+        sources: effectiveConfig.sources,
+        budgetMs,
+      });
+    }
+    const effectiveHour = dayStartHour ?? effectiveConfig.dayStartHour ?? 0;
+    const baseSnapshot = {
+      config: effectiveConfig,
+      warnings: [],
+      warningCount: 0,
+      stats: {
+        files: ingestResult?.native?.filesTotal ?? 0,
+        filesRead: ingestResult?.native?.filesRead ?? 0,
+        unchangedFiles: ingestResult?.native?.filesSkipped ?? 0,
+        bytesRead: 0,
+        decompressedBytes: 0,
+        errors: ingestResult?.native?.errors ?? 0,
+      },
+      sourceStats: ingestResult ? buildSourceStats(ingestResult, effectiveConfig) : undefined,
+      scan: {
+        status: "complete",
+        generation: 1,
+        processed: ingestResult?.native?.filesTotal ?? 0,
+        total: ingestResult?.native?.filesTotal ?? 0,
+        files: ingestResult?.native?.filesTotal ?? 0,
+        filesRead: ingestResult?.native?.filesRead ?? 0,
+        bytesRead: 0,
+        decompressedBytes: 0,
+        errors: ingestResult?.native?.errors ?? 0,
+        currentFile: null,
+        pendingFile: null,
+        workerPid: null,
+        error: null,
+      },
+    };
+    return snapshotFromLedger(db, baseSnapshot, { dayStartHour: effectiveHour, touchTimestamps });
+  } finally {
+    db.close();
+  }
+}
+
 export async function run(argv, environment = {}) {
   if (argv[0] === "publish-remote") {
     const [, staged, destination, kind] = argv;
@@ -207,24 +326,15 @@ export async function run(argv, environment = {}) {
 
   if (command === "popover") {
     const dayStartHour = dashboardOptions.dayStartHour;
-    const cached = await readCommittedSnapshot(storePath);
-    let snapshot;
-    if (await hasCcSwitch(home)) {
-      snapshot = await withMachines(await withCcSwitch(cached, home, { dayStartHour }), storePath);
-    } else {
-      const stamp = Date.parse(cached?.lastCompletedScanAt ?? cached?.generatedAt ?? "") || 0;
-      const fresh = Array.isArray(cached?.rows) && cached.rows.length > 0 && Date.now() - stamp < 5 * 60 * 1000;
-      const base = fresh ? cached : await collectSnapshot("snapshot", { store: storePath, home });
-      snapshot = await withMachines(base, storePath);
-    }
+    const base = await loadLedgerSnapshot(storePath, home, { ingest: true, dayStartHour });
+    const snapshot = await withMachines(base, storePath);
     const summary = derivePopoverSummary(snapshot, { dayStartHour });
     return { exitCode: 0, stdout: `${JSON.stringify(summary)}\n`, stderr: "" };
   }
 
   if (command === "prepare" || command === "status") {
-    // Never takes the writer lock: a long indexer must not block the cached UI.
-    // Every number comes from CC Switch when it is installed (core/ccswitch.mjs).
-    const snapshot = await withMachines(await withCcSwitch(await readCommittedSnapshot(storePath), home), storePath);
+    const base = await loadLedgerSnapshot(storePath, home, { ingest: false });
+    const snapshot = await withMachines(base, storePath);
     const derived = derive(snapshot, dashboardOptions);
     return {
       exitCode: 0,
@@ -233,25 +343,21 @@ export async function run(argv, environment = {}) {
     };
   }
 
-  if (command === "snapshot" && await hasCcSwitch(home)) {
-    // Fast path: read CC Switch directly without re-scanning local transcripts,
-    // borrowing projects/active time from the cached store when available.
-    const cached = await readCommittedSnapshot(storePath);
-    const fast = await withCcSwitch(cached, home, { touchTimestamps: true });
-    if (fast.dataSource === "ccswitch") {
-      const snapshot = await withMachines(fast, storePath);
-      const derived = derive(snapshot, dashboardOptions);
-      return {
-        exitCode: 0,
-        stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error))}\n`,
-        stderr: "",
-      };
-    }
+  if (command === "configure") {
+    const config = await persistConfig(storePath, options.config);
+    const base = await loadLedgerSnapshot(storePath, home, { config, ingest: true, touchTimestamps: true });
+    const snapshot = await withMachines(base, storePath);
+    const derived = derive(snapshot, dashboardOptions);
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error))}\n`,
+      stderr: "",
+    };
   }
 
-  const snapshot = await withMachines(await withCcSwitch(await collectSnapshot(command, {
-    store: storePath, home, config: options.config,
-  }), home), storePath);
+  // `snapshot`: incremental native ingest + read-only CC Switch bridge -> ledger snapshot.
+  const base = await loadLedgerSnapshot(storePath, home, { ingest: true, touchTimestamps: true });
+  const snapshot = await withMachines(base, storePath);
   const derived = derive(snapshot, dashboardOptions);
   return {
     exitCode: 0,
@@ -274,7 +380,7 @@ async function main() {
   try {
     const result = await run(process.argv.slice(2));
     if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
+    if (result.stderr) process.stdout.write(result.stderr);
     process.exitCode = result.exitCode;
   } catch (error) {
     if (error.stderr) process.stderr.write(String(error.stderr));

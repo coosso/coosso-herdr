@@ -64,7 +64,19 @@ export function parseRuntimeNode(raw) {
 }
 
 export function staticNodeCandidates(homeDir) {
-  const cleanHome = typeof homeDir === "string" ? homeDir.replace(/\/+$/, "") : "";
+  const cleanHome = typeof homeDir === "string" ? homeDir.replace(/[\\/]+$/, "") : "";
+  const isWin = /^[a-z]:[\\/]/i.test(cleanHome);
+  if (isWin) {
+    const h = cleanHome.replace(/\\/g, "/");
+    return [
+      "C:/Program Files/nodejs/node.exe",
+      "C:/Program Files (x86)/nodejs/node.exe",
+      `${h}/.volta/bin/node.exe`,
+      `${h}/scoop/shims/node.exe`,
+      `${h}/AppData/Local/Volta/bin/node.exe`,
+      `${h}/AppData/Local/Programs/nodejs/node.exe`,
+    ];
+  }
   const list = [
     "/opt/homebrew/bin/node",
     "/usr/local/bin/node",

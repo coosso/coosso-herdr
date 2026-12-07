@@ -138,6 +138,7 @@ export function parseOpenCodeUsage(record, harness) {
     kind: event ? "compaction" : "message",
     v2: record.kind === "v2",
     id: record.id,
+    timestamp: created,
     meta: {
       day: localDay(created),
       session: record.session_id,

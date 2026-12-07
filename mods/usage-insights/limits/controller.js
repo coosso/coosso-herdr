@@ -85,7 +85,7 @@ export default class LimitsController {
       this.syncBusy = false;
       if (result && !result.skipped) {
         setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
-        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0)) {
+        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0)) {
           this.readInsights(later, true);
         }
       }

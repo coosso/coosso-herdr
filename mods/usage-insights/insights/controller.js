@@ -1788,7 +1788,7 @@ export default class InsightsController {
       if (this.closed) return;
       this.syncConfig = cfg;
       this.syncInputs = {
-        url: InputState.new({ value: cfg.url || "", placeholder: "https://coosso.com/webdav/cc-switch-tokens" }),
+        url: InputState.new({ value: cfg.url || "", placeholder: "https://example.com/webdav/herdr-usage" }),
         username: InputState.new({ value: cfg.username || "", placeholder: "WebDAV username" }),
         password: InputState.new({ value: cfg.password || "", placeholder: "WebDAV password" }),
         machine: InputState.new({ value: cfg.machine || "", placeholder: "e.g. macbook-pro" }),
@@ -1798,7 +1798,7 @@ export default class InsightsController {
   }
 
   currentSyncDraft() {
-    const base = this.syncConfig ?? { enabled: false, url: "", username: "", password: "", machine: "" };
+    const base = this.syncConfig ?? { enabled: false, url: "", username: "", password: "", machine: "", machineId: null };
     if (!this.syncInputs) return base;
     return {
       enabled: base.enabled === true,
@@ -1806,6 +1806,7 @@ export default class InsightsController {
       username: String(this.syncInputs.username.value() ?? "").trim(),
       password: String(this.syncInputs.password.value() ?? ""),
       machine: String(this.syncInputs.machine.value() ?? "").trim(),
+      machineId: base.machineId || null,
     };
   }
 

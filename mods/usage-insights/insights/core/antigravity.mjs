@@ -96,7 +96,7 @@ export function antigravityProvider(model) {
   return "unknown";
 }
 
-function decodeAntigravityGeneration(bytes) {
+export function decodeAntigravityGeneration(bytes) {
   const outer = protobufFields(bytes);
   const packedSteps = blob(outer, 2);
   let step = null;
@@ -129,7 +129,7 @@ function decodeAntigravityGeneration(bytes) {
   return generations;
 }
 
-function sessionMetadata(bytes) {
+export function sessionMetadata(bytes) {
   const fields = protobufFields(bytes);
   let project = "unknown";
   const workspace = blob(fields, 1);
@@ -140,7 +140,7 @@ function sessionMetadata(bytes) {
   return { timestamp: timestamp(blob(fields, 2)), project };
 }
 
-function stepTimestamp(bytes, id) {
+export function stepTimestamp(bytes, id) {
   if (!bytes || !id) return null;
   const fields = protobufFields(bytes);
   const usage = blob(fields, 9);

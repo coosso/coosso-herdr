@@ -1,0 +1,406 @@
+process.env.TZ = "UTC";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { THIS_COMPUTER, deriveDashboard, derivePopoverSummary } from "../insights/analytics.js";
+import { mergeSnapshots } from "../insights/merge.mjs";
+import { run as runPresenter } from "../insights/presenter.mjs";
+import { bridgeCcSwitchLogs, migrateCcSwitchRollupsOnce } from "../ledger/ccswitch-bridge.mjs";
+import { refreshLocalLedger } from "../ledger/cli.mjs";
+import { ingestNativeLogs } from "../ledger/native-ingest.mjs";
+import { loadPricingIndex, providerOf } from "../ledger/pricing.mjs";
+import { rowsFromLedger, snapshotFromLedger } from "../ledger/query.mjs";
+import { createEventWriter, ensureLocalMachine, openLedger } from "../ledger/schema.mjs";
+import { readSyncConfig, runLedgerSync } from "../ledger/sync.mjs";
+import { createFolderTransport } from "../ledger/transport.mjs";
+
+function createFakeCcSwitchDb(file) {
+  const conn = new DatabaseSync(file);
+  conn.exec(`
+    CREATE TABLE model_pricing (
+      model_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+      input_cost_per_million TEXT NOT NULL, output_cost_per_million TEXT NOT NULL,
+      cache_read_cost_per_million TEXT NOT NULL DEFAULT '0',
+      cache_creation_cost_per_million TEXT NOT NULL DEFAULT '0'
+    );
+    CREATE TABLE proxy_request_logs (
+      request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
+      request_model TEXT, pricing_model TEXT,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+      total_cost_usd TEXT NOT NULL DEFAULT '0', latency_ms INTEGER NOT NULL DEFAULT 10,
+      status_code INTEGER NOT NULL DEFAULT 200, session_id TEXT,
+      created_at INTEGER NOT NULL, data_source TEXT NOT NULL DEFAULT 'proxy',
+      input_token_semantics INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE usage_daily_rollups (
+      date TEXT NOT NULL, app_type TEXT NOT NULL, provider_id TEXT NOT NULL, model TEXT NOT NULL,
+      request_model TEXT NOT NULL DEFAULT '', pricing_model TEXT NOT NULL DEFAULT '',
+      request_count INTEGER NOT NULL DEFAULT 0, success_count INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+      total_cost_usd TEXT NOT NULL DEFAULT '0', avg_latency_ms INTEGER NOT NULL DEFAULT 0,
+      input_token_semantics INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
+    );
+  `);
+  return conn;
+}
+
+describe("standalone usage ledger", () => {
+  it("ingests Claude, Codex, and Pi native logs incrementally without double counting", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-ledger-native-"));
+    try {
+      const home = path.join(dir, "home");
+      // Claude streaming lines (same message.id revised upward) + turn_duration
+      const claudeDir = path.join(home, ".claude", "projects", "proj-a");
+      mkdirSync(claudeDir, { recursive: true });
+      const claudeFile = path.join(claudeDir, "sess-c1.jsonl");
+      writeFileSync(claudeFile, [
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "sess-c1",
+          cwd: "/repo/alpha",
+          timestamp: "2026-12-05T10:00:01.000Z",
+          message: {
+            id: "msg_stream1",
+            model: "claude-opus-5-5",
+            usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 },
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "sess-c1",
+          cwd: "/repo/alpha",
+          timestamp: "2026-12-05T10:00:05.000Z",
+          message: {
+            id: "msg_stream1",
+            model: "claude-opus-5-5",
+            usage: {
+              input_tokens: 100,
+              output_tokens: 300,
+              cache_read_input_tokens: 1000,
+              cache_creation_input_tokens: 200,
+              output_tokens_details: { thinking_tokens: 120 },
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "system",
+          subtype: "turn_duration",
+          sessionId: "sess-c1",
+          durationMs: 4200,
+        }),
+      ].join("\n") + "\n");
+
+      // Codex modern file with BOTH token_usage_record and shadow event_msg.token_count
+      const codexDir = path.join(home, ".codex", "sessions", "2026", "12", "05");
+      mkdirSync(codexDir, { recursive: true });
+      writeFileSync(path.join(codexDir, "rollout-2026-12-05T11-00-00-01a24a81-e42b-7292-9677-eecebdca1360.jsonl"), [
+        JSON.stringify({
+          type: "session_meta",
+          timestamp: "2026-12-05T11:00:00.000Z",
+          payload: { id: "01a24a81-e42b-7292-9677-eecebdca1360", cwd: "/repo/beta" },
+        }),
+        JSON.stringify({
+          type: "turn_context",
+          timestamp: "2026-12-05T11:00:01.000Z",
+          payload: { model: "gpt-6.2-sol", cwd: "/repo/beta" },
+        }),
+        JSON.stringify({
+          type: "token_usage_record",
+          timestamp: "2026-12-05T11:00:05.000Z",
+          payload: {
+            thread_id: "01a24a81-e42b-7292-9677-eecebdca1360",
+            response_id: "resp_codex_1",
+            usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 250, reasoning_output_tokens: 80 },
+          },
+        }),
+        // Shadow token_count emitted right after token_usage_record must NOT double count!
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-12-05T11:00:06.000Z",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 250 },
+              last_token_usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 250 },
+            },
+          },
+        }),
+      ].join("\n") + "\n");
+
+      // Pi session with exact usage.cost.total
+      const piDir = path.join(home, ".pi", "agent", "sessions", "proj-p");
+      mkdirSync(piDir, { recursive: true });
+      writeFileSync(path.join(piDir, "sess-p1.jsonl"), [
+        JSON.stringify({ type: "session", id: "pi-s1", cwd: "/repo/gamma", timestamp: "2026-12-05T12:00:00.000Z" }),
+        JSON.stringify({
+          type: "message",
+          id: "entry-1",
+          timestamp: "2026-12-05T12:00:10.000Z",
+          message: {
+            role: "assistant",
+            model: "deepseek-flash",
+            provider: "deepseek",
+            usage: { input: 200, output: 150, cacheRead: 800, cacheWrite: 0, cost: { total: 0.0042 } },
+          },
+        }),
+      ].join("\n") + "\n");
+
+      const db = openLedger(path.join(dir, "ledger.db"));
+      const local = ensureLocalMachine(db, { displayName: "dev-mac" });
+      const r1 = await ingestNativeLogs(db, { home, machineId: local.machineId });
+      assert.equal(r1.inserted, 3);
+      assert.equal(r1.errors, 0);
+
+      // Verify Claude max-upsert kept final output=300, thinking=120, active_ms=4200, project=/repo/alpha
+      const claudeEv = db.prepare("SELECT * FROM usage_events WHERE event_id = 'claude:msg_stream1'").get();
+      assert.equal(claudeEv.input_tokens, 100);
+      assert.equal(claudeEv.output_tokens, 300);
+      assert.equal(claudeEv.cache_read_tokens, 1000);
+      assert.equal(claudeEv.cache_write_tokens, 200);
+      assert.equal(claudeEv.reasoning_tokens, 120);
+      assert.equal(claudeEv.active_ms, 4200);
+      assert.equal(claudeEv.project, "/repo/alpha");
+      assert.ok(claudeEv.cost_usd > 0);
+
+      // Verify Codex deducted cached tokens from fresh input (5000 - 4000 = 1000) and ignored shadow token_count
+      const codexEvs = db.prepare("SELECT * FROM usage_events WHERE harness = 'codex'").all();
+      assert.equal(codexEvs.length, 1);
+      assert.equal(codexEvs[0].input_tokens, 1000);
+      assert.equal(codexEvs[0].cache_read_tokens, 4000);
+      assert.equal(codexEvs[0].output_tokens, 250);
+      assert.equal(codexEvs[0].project, "/repo/beta");
+
+      // Verify Pi preserved exact cost
+      const piEv = db.prepare("SELECT * FROM usage_events WHERE harness = 'pi'").get();
+      assert.equal(piEv.cost_usd, 0.0042);
+      assert.equal(piEv.cost_source, "exact");
+
+      // Incremental append to Claude file reads only new line
+      writeFileSync(claudeFile, [
+        "",
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "sess-c1",
+          cwd: "/repo/alpha",
+          timestamp: "2026-12-05T10:05:00.000Z",
+          message: {
+            id: "msg_stream2",
+            model: "claude-opus-5-5",
+            usage: { input_tokens: 50, output_tokens: 40, cache_read_input_tokens: 500, cache_creation_input_tokens: 0 },
+          },
+        }),
+      ].join("\n") + "\n", { flag: "a" });
+      const r2 = await ingestNativeLogs(db, { home, machineId: local.machineId });
+      assert.equal(r2.filesRead, 1);
+      assert.equal(r2.filesSkipped, 2);
+      assert.equal(r2.inserted, 1);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("bridges CC Switch strictly read-only, deduplicates native overlap, respects rollup cutoffs, and skips sync:* echoes", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-ledger-bridge-"));
+    try {
+      const home = path.join(dir, "home");
+      const ccDir = path.join(home, ".cc-switch");
+      mkdirSync(ccDir, { recursive: true });
+      const ccDbPath = path.join(ccDir, "cc-switch.db");
+      const cc = createFakeCcSwitchDb(ccDbPath);
+      cc.prepare(`INSERT INTO model_pricing VALUES ('custom-pro-1', 'Custom Pro 1', '4', '20', '0.4', '5')`).run();
+      // Historical rollup through 2026-11-04
+      cc.prepare(`
+        INSERT INTO usage_daily_rollups
+          (date, app_type, provider_id, model, request_count, success_count, input_tokens, output_tokens, cache_read_tokens, total_cost_usd)
+        VALUES
+          ('2026-11-04', 'claude', '_session', 'claude-opus-5-5', 10, 10, 5000, 1000, 20000, '12.34'),
+          ('2026-11-04', 'claude', 'sync:other-pc:_session', 'claude-opus-5-5', 99, 99, 99999, 99999, 0, '999.00')
+      `).run();
+      // proxy_request_logs:
+      // 1) Overlapping Claude call (same msg_id as native) with exact cost
+      // 2) Overlapping Codex call (different request_id, same session/tokens within 2s)
+      // 3) Pruned transcript call (only in CC Switch)
+      // 4) Echoed `sync:other-pc:` row (MUST be skipped!)
+      cc.prepare(`
+        INSERT INTO proxy_request_logs
+          (request_id, provider_id, app_type, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd, session_id, created_at, data_source, input_token_semantics)
+        VALUES
+          ('session:msg_overlap', '_session', 'claude', 'claude-opus-5-5', 100, 200, 1000, 0, '0.777', 'sess-c1', ?, 'session_log', 0),
+          ('codex_session:thread-v1:codex-s1:1', '_codex_session', 'codex', 'gpt-6.2-sol', 3500, 400, 3000, 0, '0.123', 'codex-s1', ?, 'codex_session', 1),
+          ('copilot:cp-1:1', '_copilot_session', 'copilot', 'deepseek-flash', 800, 100, 0, 0, '0.02', 'cp-1', ?, 'copilot_session', 2),
+          ('sync:other-pc:req-echo', '_session', 'claude', 'claude-opus-5-5', 99999, 99999, 0, 0, '500', 'other:s1', ?, 'session_log', 0)
+      `).run(
+        Math.floor(Date.UTC(2026, 11, 5, 10, 0, 0) / 1000),
+        Math.floor(Date.UTC(2026, 11, 5, 11, 0, 2) / 1000),
+        Math.floor(Date.UTC(2026, 11, 5, 12, 0, 0) / 1000),
+        Math.floor(Date.UTC(2026, 11, 5, 13, 0, 0) / 1000),
+      );
+      cc.close();
+      const ccStatBefore = statSync(ccDbPath);
+
+      // Native files: one Claude file with BOTH a pre-cutoff day (2026-11-04, must skip!) and post-cutoff overlapping call
+      const claudeDir = path.join(home, ".claude", "projects", "p");
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(path.join(claudeDir, "sess-c1.jsonl"), [
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "sess-c1",
+          cwd: "/repo/old",
+          timestamp: "2026-11-04T15:00:00.000Z",
+          message: { id: "msg_before_cutoff", model: "claude-opus-5-5", usage: { input_tokens: 999, output_tokens: 999 } },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "sess-c1",
+          cwd: "/repo/live",
+          timestamp: "2026-12-05T10:00:00.400Z",
+          message: { id: "msg_overlap", model: "claude-opus-5-5", usage: { input_tokens: 100, output_tokens: 200, cache_read_input_tokens: 1000 } },
+        }),
+      ].join("\n") + "\n");
+
+      const codexDir = path.join(home, ".codex", "sessions", "2026", "12", "05");
+      mkdirSync(codexDir, { recursive: true });
+      writeFileSync(path.join(codexDir, "rollout-codex-s1.jsonl"), [
+        JSON.stringify({ type: "session_meta", timestamp: "2026-12-05T11:00:00.000Z", payload: { id: "codex-s1", cwd: "/repo/codex" } }),
+        JSON.stringify({ type: "turn_context", timestamp: "2026-12-05T11:00:00.000Z", payload: { model: "gpt-6.2-sol" } }),
+        JSON.stringify({
+          type: "token_usage_record",
+          timestamp: "2026-12-05T11:00:00.500Z",
+          payload: { thread_id: "codex-s1", response_id: "resp_native_c1", usage: { input_tokens: 3500, cached_input_tokens: 3000, output_tokens: 400 } },
+        }),
+      ].join("\n") + "\n");
+
+      const db = openLedger(path.join(dir, "ledger.db"));
+      const res = await refreshLocalLedger(db, { home, displayName: "test-mac" });
+
+      assert.equal(res.rollups.rollupsImported, 1); // sync:* rollup skipped
+      assert.equal(res.native.inserted, 2);         // pre-cutoff 2026-11-04 Claude event skipped!
+      assert.equal(res.bridge.inserted, 1);         // ONLY copilot inserted; claude & codex merged, sync:* skipped!
+      assert.equal(res.bridge.merged, 2);
+
+      // Verify cc-switch.db was NEVER written to
+      const ccStatAfter = statSync(ccDbPath);
+      assert.equal(ccStatAfter.size, ccStatBefore.size);
+      assert.equal(ccStatAfter.mtimeMs, ccStatBefore.mtimeMs);
+
+      // Verify native Claude event kept project='/repo/live' AND adopted CC Switch's exact cost 0.777
+      const claudeRow = db.prepare("SELECT project, cost_usd, cost_source, source FROM usage_events WHERE event_id = 'claude:msg_overlap'").get();
+      assert.deepEqual({ ...claudeRow }, { project: "/repo/live", cost_usd: 0.777, cost_source: "ccswitch", source: "native" });
+
+      // Verify native Codex event adopted CC Switch's cost 0.123 with ZERO duplicate row
+      const codexRows = db.prepare("SELECT event_id, project, input_tokens, cost_usd, source FROM usage_events WHERE harness = 'codex'").all();
+      assert.equal(codexRows.length, 1);
+      assert.equal(codexRows[0].event_id, "codex:resp:resp_native_c1");
+      assert.equal(codexRows[0].project, "/repo/codex");
+      assert.equal(codexRows[0].input_tokens, 500);
+      assert.equal(codexRows[0].cost_usd, 0.123);
+
+      // Verify pricing synced from CC Switch works for custom models
+      const pricing = loadPricingIndex(db);
+      assert.equal(pricing.calculateCost("custom-pro-1-high", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }), 4);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates legacy ~/.cc-switch/usage-sync.json read-only into Herdr dataDir and projects combined + per-machine views", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-ledger-views-"));
+    try {
+      const home = path.join(dir, "home");
+      const dataDir = path.join(dir, "herdr-data");
+      mkdirSync(path.join(home, ".cc-switch"), { recursive: true });
+      writeFileSync(path.join(home, ".cc-switch", "usage-sync.json"), JSON.stringify({
+        enabled: true,
+        url: "https://example.com/webdav/tokens/",
+        username: "u1",
+        password: "secret",
+        machine: "Mac-Pro",
+      }));
+
+      const migratedCfg = await readSyncConfig({ dataDir, home });
+      assert.equal(migratedCfg.enabled, true);
+      assert.equal(migratedCfg.url, "https://example.com/webdav/tokens");
+      assert.equal(migratedCfg.machine, "Mac-Pro");
+
+      // Sync two machines and verify presenter + analytics projection (with dayStartHour = 4)
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dbA = openLedger(path.join(dataDir, "ledger.db"));
+      const mA = ensureLocalMachine(dbA, { machineId: "m_a1", displayName: "Mac-Pro" });
+      // 2026-12-05 02:30 UTC -> with dayStartHour=4, belongs to 2026-12-04!
+      const wA = createEventWriter(dbA);
+      wA.upsert({
+        eventId: "claude:late-night",
+        machineId: mA.machineId,
+        tsMs: Date.UTC(2026, 11, 5, 2, 30, 0),
+        harness: "claude",
+        provider: "anthropic",
+        model: "claude-opus-5-5",
+        sessionId: "s-late",
+        inputTokens: 1000,
+        outputTokens: 500,
+        costUsd: 1.5,
+        source: "native",
+      });
+      await runLedgerSync(dbA, transport, { machineId: mA.machineId, displayName: "Mac-Pro" });
+
+      const dbB = openLedger(path.join(dir, "win.db"));
+      const mB = ensureLocalMachine(dbB, { machineId: "m_b2", displayName: "Win-Rig" });
+      createEventWriter(dbB).upsert({
+        eventId: "codex:afternoon",
+        machineId: mB.machineId,
+        tsMs: Date.UTC(2026, 11, 5, 14, 0, 0),
+        harness: "codex",
+        provider: "openai",
+        model: "gpt-6.2-sol",
+        sessionId: "s-win",
+        inputTokens: 2000,
+        outputTokens: 1000,
+        costUsd: 2.5,
+        source: "native",
+      });
+      await runLedgerSync(dbB, transport, { machineId: mB.machineId, displayName: "Win-Rig" });
+      dbB.close();
+
+      await runLedgerSync(dbA, transport, { machineId: mA.machineId, displayName: "Mac-Pro" });
+
+      const rowsH0 = rowsFromLedger(dbA, { dayStartHour: 0 });
+      assert.equal(rowsH0.find((r) => r.session === "claude:s-late").day, "2026-12-05");
+      const rowsH4 = rowsFromLedger(dbA, { dayStartHour: 4 });
+      assert.equal(rowsH4.find((r) => r.session === "claude:s-late").day, "2026-12-04");
+
+      const snap = mergeSnapshots(snapshotFromLedger(dbA, { config: {} }, { dayStartHour: 0 }), []);
+      const dashAll = deriveDashboard(snap, { today: "2026-12-05", period: "all" });
+      const dashLocal = deriveDashboard(snap, { today: "2026-12-05", period: "all", filters: { machine: THIS_COMPUTER } });
+      const dashWin = deriveDashboard(snap, { today: "2026-12-05", period: "all", filters: { machine: "Win-Rig" } });
+      assert.equal(dashAll.lifetime.total, 4500);
+      assert.equal(dashLocal.lifetime.total, 1500);
+      assert.equal(dashWin.lifetime.total, 3000);
+      assert.equal(dashAll.lifetime.cost, 4.0);
+
+      const pop = derivePopoverSummary(snap, { today: "2026-12-05" });
+      assert.deepEqual(pop.machines, [THIS_COMPUTER, "Win-Rig"]);
+      assert.equal(pop.byMachine[THIS_COMPUTER].all.totals.total, 1500);
+      assert.equal(pop.byMachine["Win-Rig"].all.totals.total, 3000);
+      dbA.close();
+
+      // End-to-end presenter.mjs commands without CC Switch present!
+      const storePath = path.join(dataDir, "insights.json");
+      const prep = await runPresenter(["prepare", "--store", storePath, "--home", home]);
+      assert.equal(prep.exitCode, 0);
+      const parsed = JSON.parse(prep.stdout);
+      assert.equal(parsed.dashboard.lifetime.total, 4500);
+      assert.equal(providerOf("qwen3-coder", "pi"), "qwen");
+      assert.equal(providerOf("kimi-k2", "pi"), "moonshot");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

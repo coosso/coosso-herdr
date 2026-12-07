@@ -5,6 +5,7 @@ import { div, svg } from "gpui-kit";
 import { Editor, Input, h_flex, v_flex } from "gpui-base";
 import {
   G,
+  H,
   R,
   T,
   button,
@@ -131,15 +132,22 @@ function formatSyncStatus(status, busy, savedNote, lang, s, c) {
   if (!status.ok) return { text: status.error || s("syncFailed"), color: c.destructive };
   const machines = Array.isArray(status.machines) ? status.machines.length : 1;
   const time = status.at ? new Date(status.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const pushed = status.pushedShards > 0 ? status.pushedShards : 0;
+  const pulled = status.pulledShards > 0 ? status.pulledShards : 0;
   if (lang === "zh") {
-    const added = status.insertedCalls > 0 ? ` · 新增 ${status.insertedCalls} 条记录` : "";
-    return { text: `${s("syncedAt")}${time ? ` ${time}` : ""} · 共 ${machines} 台设备${added}`, color: c.done };
+    const parts = [`${s("syncedAt")}${time ? ` ${time}` : ""}`, `共 ${machines} 台设备`];
+    if (pushed > 0) parts.push(`上传 ${pushed} 分片`);
+    if (pulled > 0) parts.push(`拉取 ${pulled} 分片`);
+    if (status.insertedCalls > 0) parts.push(`新增 ${status.insertedCalls} 条`);
+    if (pushed === 0 && pulled === 0 && !status.insertedCalls) parts.push("已是最新");
+    return { text: parts.join(" · "), color: c.done };
   }
-  const added = status.insertedCalls > 0 ? ` · +${status.insertedCalls} new calls` : "";
-  return {
-    text: `${s("syncedAt")}${time ? ` at ${time}` : ""} · ${machines} machine${machines === 1 ? "" : "s"}${added}`,
-    color: c.done,
-  };
+  const parts = [`${s("syncedAt")}${time ? ` at ${time}` : ""}`, `${machines} machine${machines === 1 ? "" : "s"}`];
+  if (pushed > 0) parts.push(`↑${pushed} shard${pushed === 1 ? "" : "s"}`);
+  if (pulled > 0) parts.push(`↓${pulled} shard${pulled === 1 ? "" : "s"}`);
+  if (status.insertedCalls > 0) parts.push(`+${status.insertedCalls} events`);
+  if (pushed === 0 && pulled === 0 && !status.insertedCalls) parts.push("up to date");
+  return { text: parts.join(" · "), color: c.done };
 }
 
 function generalTab({ c, s, prefs, limitsAct, config, refreshInput, insightsAct }) {
@@ -317,7 +325,15 @@ function syncSourcesTab({ c, lang, s, sync, syncAct, remoteMachinesCard, sources
       .child(h_flex().w_full().gap(G.sm)
         .child(textField(s("username"), inputs.username, c))
         .child(textField(s("password"), inputs.password, c)))
-      .child(textField(s("machineName"), inputs.machine, c))
+      .child(h_flex().w_full().gap(G.sm).items_end()
+        .child(textField(s("machineName"), inputs.machine, c))
+        .when(Boolean(sync?.config?.machineId), (el) => el.child(
+          v_flex().flex_none().gap(4)
+            .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(s("deviceId")))
+            .child(div().h(H.control).px(10).flex().items_center().rounded(R.control)
+              .bg(c.secondary).border_1().border_color(c.border)
+              .text_size(T.small).text_color(c.dim).child(sync.config.machineId)),
+        )))
       .child(h_flex().w_full().pt(4).flex_wrap().items_center().justify_between().gap(G.md)
         .child(div().flex_1().min_w(180).text_size(T.small).text_color(statusLine.color).truncate().child(statusLine.text))
         .child(h_flex().flex_none().gap(G.xs).items_center()

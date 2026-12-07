@@ -2,7 +2,10 @@
 
 My own Herdr layout: Herdr's default window (the shipped `main` layout)
 under its own name, with a unified `usage-insights` bottom bar combining live
-provider rate limits and CC Switch token/request/cost insights.
+provider rate limits and a standalone SQLite token/request/cost ledger with
+immutable monthly shard WebDAV sync.
+
+![coosso-herdr](preview.png)
 
 ## What you see
 
@@ -62,9 +65,14 @@ sidebar footer height so their top borders form one continuous line, with a
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
     Week start, shared `Today starts at` hour, Cache toggle, Popover defaults,
     Refresh interval, Providers & Quotas (with `Always show` pins and window
-    chips), Current Session metrics, **Token History Sync (WebDAV)** (merges
-    remote machines into `~/.cc-switch/cc-switch.db` every 5 minutes), Herdr
-    Remote Machines, Local Sources, and Configuration JSON.
+    chips), Current Session metrics, **Token Ledger Sync (WebDAV v2)** (syncs
+    Herdr's standalone `ledger.db` across machines every 5 minutes via immutable
+    monthly shards under `v2/machines/<machine_id>/`, with monotonic anti-wipe
+    protection and read-only legacy v1 peer support), Herdr Remote Machines,
+    Local Sources, and Configuration JSON.
+- **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Ctrl+Shift+,` on
+  Windows (`mod.open:mod-manager`) to enable/disable installed mods, browse
+  herdr.dev/mods, and manage updates.
 - **Vendor-anchored colors & calendar X-axis**: both the full tab and popover
   share `shared/chart.js` (vendor color families for Anthropic, OpenAI, Google,
   DeepSeek, Zhipu, Qwen, Moonshot, MiniMax, xAI, Meta, Mistral with per-model
@@ -76,21 +84,32 @@ sidebar footer height so their top borders form one continuous line, with a
   with one block added at the end of the `work` column:
   `{ "id": "usage-insights", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-insights" } }`.
 - Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
+- `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
+  at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
+  repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`
+  (macOS) / `Ctrl+Shift+,` (Windows) in `profile/keys*.json`.
 - `mods/space-sidebar/`: fork of Herdr's [`defaults/mods/sheet-side`](https://github.com/herdrdev/herdr-app/tree/4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e/defaults/mods/sheet-side)
   at v0.1.20 (`4db83ff`, Apache-2.0), used for the Spaces block.
 - `mods/usage-insights/`: unified self-contained mod combining two MIT-licensed
   upstream forks (both copyright notices kept in `mods/usage-insights/LICENSE`):
   - Insights from [GaganSD/coding-agent-toolkit](https://github.com/GaganSD/coding-agent-toolkit/tree/8940c3b7aca799ad1d0f3c0f371892d9364422ed/herdr-insights)
-    at `8940c3b` (`insights/` subsystem: CC Switch `node:sqlite` reader in
-    `insights/core/ccswitch.mjs`, unified `insights/analytics.js` powering both
-    the full dashboard and `insights/presenter.mjs popover`, `Today` 24-hour
-    bucketing with configurable `dayStartHour`, `Tokens` / `Requests` / `Cost`
-    switching, rolling 7d/30d periods, and tuned heatmap palettes).
+    at `8940c3b` (`insights/` subsystem: unified `insights/analytics.js`
+    powering both the full dashboard and `insights/presenter.mjs popover`,
+    `Today` 24-hour bucketing with configurable `dayStartHour`, `Tokens` /
+    `Requests` / `Cost` switching, rolling 7d/30d periods, and tuned heatmap
+    palettes).
+  - Standalone Ledger & Sync v2 (`ledger/` subsystem: Herdr-owned `node:sqlite`
+    `ledger.db` in `ledger/schema.mjs`, built-in + read-only CC Switch synced
+    rate card in `ledger/pricing.mjs`, incremental native log ingestors for
+    Claude Code, Codex, Antigravity, Pi, and OpenCode in
+    `ledger/native-ingest.mjs`, strict read-only CC Switch historical rollup
+    migration + proxy backfill in `ledger/ccswitch-bridge.mjs`, pluggable
+    transports in `ledger/transport.mjs`, and immutable monthly shard sync v2
+    with monotonic anti-wipe guard in `ledger/sync.mjs`).
   - Usage Limits from [nozikov/herdr-usage-limits](https://github.com/nozikov/herdr-usage-limits/tree/326dceb5f45c98e1215f990d90d9a16ef16832bd/mods/usage-limits)
     at `326dceb` (`limits/` subsystem: active-tab + pinned-provider focus bar,
     `HoverCard` with `Limits | Insights` switcher, `showRemaining` used/left
-    mode, full-page Settings tab, and `helpers/webdav-sync.mjs` multi-machine
-    token history merge).
+    mode, and full-page Settings tab).
   - Shared layer (`shared/mod.js`, `shared/chart.js`) and top-level `main.js`
     mode router (`bar` | `settings` | `insights`) eliminate duplicate analytics,
     SQLite readers, Node runtime detectors, and chart color/axis logic.
@@ -108,7 +127,7 @@ sidebar footer height so their top borders form one continuous line, with a
 
 ## Done when
 
-- `node --test mods/usage-insights/test/*.test.*` passes.
+- `node --test mods/mod-manager/test/*.test.js mods/usage-insights/test/*.test.*` passes.
 - `./sync.sh` reports no errors and `herdr-app status` shows `"errors": []`.
 - `herdr-app do layout.switch '{"name":"coosso-herdr"}'` shows the bottom
   `usage-insights` bar with live limits and compact token counts, and both the
