@@ -1112,6 +1112,8 @@ function resolvedDashboardOptions(options = {}, fallbackToday = todayKey()) {
     modelMetric: MODEL_METRICS.includes(options.modelMetric) ? options.modelMetric : "tokens",
     leaderboardGroup: options.leaderboardGroup === "provider" ? "provider" : "model",
     selectedDay: isDay(options.selectedDay) ? options.selectedDay : today,
+    // Model usage has its own machine filter; left out, it follows filters.machine.
+    modelMachine: typeof options.modelMachine === "string" && options.modelMachine ? options.modelMachine : null,
     today,
   };
 }
@@ -1128,13 +1130,15 @@ export function deriveDashboard(snapshot, options = {}) {
   });
   // Unlike the facet filters, the machine filter selects which usage exists at
   // all, so lifetime totals, streaks, and the heatmap follow it too.
-  const rows = filterRowsByMachine(Array.isArray(snapshot?.rows) ? snapshot.rows : [], settings.filters.machine);
+  const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+  const rows = filterRowsByMachine(allRows, settings.filters.machine);
   const { filters, period, year, heatmapMode, modelMetric, leaderboardGroup, today } = settings;
+  const modelRows = settings.modelMachine === null ? rows : filterRowsByMachine(allRows, settings.modelMachine);
   const years = availableYears(rows, today);
   const includeCache = config.includeCache;
   // Token usage (metrics, heatmap, day detail) always covers everything;
   // period and facet filters scope only the model usage sections.
-  const dimensionRows = filterRows(rows, filters);
+  const dimensionRows = filterRows(modelRows, filters);
   const range = periodRange(period, { today, weekStartsOn: config.weekStartsOn, year });
   const periodRows = filterRowsByRange(dimensionRows, range);
   const previousRows = range.previous ? filterRowsByRange(dimensionRows, range.previous) : null;
@@ -1177,7 +1181,7 @@ export function deriveDashboard(snapshot, options = {}) {
     ? leaderboard(rows, null, { groupBy: "model", includeCache, limit: 1 }).entries[0] ?? null
     : null;
 
-  const facetStatsByField = facetStatsAll(rows, filters, includeCache);
+  const facetStatsByField = facetStatsAll(modelRows, filters, includeCache);
   const facets = {};
   for (const field of ["source", "provider", "model", "project"]) {
     const stats = facetStatsByField[field];

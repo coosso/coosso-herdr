@@ -183,6 +183,13 @@ test("WebDAV-synced rows keep per-machine identity for both combined and per-mac
   assert.equal(allDash.lifetime.cost, 6);
   assert.equal(localDash.lifetime.cost, 1.5);
   assert.equal(remoteDash.lifetime.cost, 4.5);
+  // Model usage keeps its own machine filter: stats on this computer, models from every machine.
+  const splitDash = deriveDashboard(merged, { today: "2026-12-04", period: "all", filters: { machine: THIS_COMPUTER }, modelMachine: "all" });
+  assert.equal(splitDash.lifetime.total, 1500);
+  assert.equal(splitDash.totals.total, 6000);
+  const remoteModels = deriveDashboard(merged, { today: "2026-12-04", period: "all", modelMachine: "mac-mini" });
+  assert.equal(remoteModels.lifetime.total, 6000);
+  assert.equal(remoteModels.totals.total, 4500);
 
   const pop = derivePopoverSummary(merged, { today: "2026-12-04" });
   assert.deepEqual(pop.machines, [THIS_COMPUTER, "mac-mini"]);

@@ -115,7 +115,10 @@ sidebar footer height so their top borders form one continuous line, with a
     Stats, with Stats filters (period, machine) at its top and one row of KPI
     tiles. Limit cards hide a fresh "updated" status and show balances on the
     card's header line. The token history card holds the selected day's
-    breakdown; the model metric switch sits with the model filters. Local data
+    breakdown; the model metric switch sits with the model filters. Stats and
+    Model usage each have their own machine switch (All, This computer, each
+    remote). Each dashboard section (Subscriptions, Stats, Model usage) folds
+    from its header line; the choice is saved in prefs and survives restarts. Local data
     sources are one row each with their scan status dot. A click anywhere on
     the bar opens the Usage Monitor tab.
     **Accounts** follow the signed-in agent and show its quota windows.

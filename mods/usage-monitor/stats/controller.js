@@ -64,7 +64,7 @@ import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from 
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel, windowTotalLabel } from "../shared/i18n.js";
 import { renderUnifiedSettings } from "../shared/settings-view.js";
 import { providersFor } from "../limits/providers/index.js";
-import { effectivePrefs } from "../limits/lib/prefs.js";
+import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
 import { cardModel } from "../limits/lib/view.js";
 import { isApiQuota, quotaSections } from "../limits/lib/quota-groups.js";
 import { KEY_API_ACCOUNTS, apiVendorOf, removeApiAccount, saveApiAccount, setDefaultApiAccount, withApiAccounts } from "../limits/lib/api-accounts.js";
@@ -260,6 +260,9 @@ function machineTone(machine, live, c) {
   if (!machine?.fetchedAt) return c.destructive;
   return live.error ?? machine?.error ? c.dim : c.done;
 }
+
+// A section header is as tall as the machine switch it may carry (control + its frame).
+const SECTION_HEADER_H = H.control + 8;
 
 function menuTrigger(id, label, valueLabel, active, c) {
   return Button.new(id).h(H.control).px(10).gap(6).items_center().rounded(R.control)
@@ -548,6 +551,8 @@ export default class StatsController {
     this.width = 960;
     this.filters = { provider: "all", model: "all" };
     this.machineFilter = "all";
+    // Model usage keeps its own machine choice, separate from the stats above it.
+    this.modelMachineFilter = "all";
     this.remote = new Map();
     this.remoteRevision = 0;
     this.remoteDisabled = [];
@@ -1090,6 +1095,7 @@ export default class StatsController {
       year: this.year,
       heatmapMode: this.heatmapMode,
       modelMetric: this.modelMetric,
+      modelMachine: this.modelMachineFilter ?? "all",
       selectedDay: this.selectedDay,
       today: todayKey(),
     };
@@ -2266,19 +2272,21 @@ export default class StatsController {
     }
     const { config, rowCount, range, lifetime, peak, streaks, heatmap, totals, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
 
-    const showMachines = this.machineList().length > 1 || this.machineFilter !== "all";
+    const showMachines = this.machineList().length > 1 || this.machineFilter !== "all" || this.modelMachineFilter !== "all";
     return v_flex().w_full().gap(G.lg)
       .when(rowCount === 0, (el) => el.child(this.emptyNotice(c, config)))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null))
-        .child(this.metricStrip(c, lifetime, peak, streaks))
-        .child(this.heatmapCard(c, config, heatmap, selectedDay,
-          this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop))))
+        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null, "section:stats"))
+        .when(!this.sectionFolded("section:stats"), (el) => el
+          .child(this.metricStrip(c, lifetime, peak, streaks))
+          .child(this.heatmapCard(c, config, heatmap, selectedDay,
+            this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))))
       .child(v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionModelUsage"), c))
-        .child(this.filtersBar(c, config, range, derived.facets, years))
-        .when(Boolean(derived.modelSeries?.weeks?.length), (el) => el.child(this.modelChartCard(c, derived.modelSeries)))
-        .child(this.leaderboardCard(c, leaders, range)));
+        .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null, "section:models"))
+        .when(!this.sectionFolded("section:models"), (el) => el
+          .child(this.filtersBar(c, config, range, derived.facets, years))
+          .when(Boolean(derived.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, derived.modelSeries)))
+          .child(this.leaderboardCard(c, leaders, range))));
   }
 
   liveLimitsSection(c) {
@@ -2288,9 +2296,11 @@ export default class StatsController {
     const s = tr(lang);
     const model = cardModel(limitStates(), nowS(), this.providers, prefs, null);
 
+    const foldId = "section:subscriptions";
+    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionLiveLimits"), c, null, foldId);
     if (model.groups.length === 0) {
       return v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionLiveLimits"), c))
+        .child(this.sectionHeader(s("sectionLiveLimits"), c, null, foldId))
         .child(h_flex().w_full().items_center().justify_between().gap(G.md)
           .px(G.lg).py(G.md).rounded(R.card).bg(c.card).border_1().border_color(c.border)
           .child(mutedText(s("noLimitsEnabled"), c))
@@ -2303,7 +2313,7 @@ export default class StatsController {
     const panelCtx = { t, prefs };
 
     return v_flex().w_full().gap(G.md)
-      .child(this.sectionHeader(s("sectionLiveLimits"), c))
+      .child(this.sectionHeader(s("sectionLiveLimits"), c, null, foldId))
       .children(quotaSections(model.groups).map(({ label, cards }) => {
         const count = cards.length;
         const gap = count >= 4 ? G.sm : G.md;
@@ -2337,7 +2347,8 @@ export default class StatsController {
     const lang = this.lang();
     const s = tr(lang);
     const remotes = this.machineList().filter((machine) => machine?.name);
-    const value = this.machineFilter ?? "all";
+    const key = slot === "models" ? "modelMachineFilter" : "machineFilter";
+    const value = this[key] ?? "all";
     const items = [
       { key: "all", label: s("periodAll") },
       { key: THIS_COMPUTER, label: machineLabel(THIS_COMPUTER, lang) },
@@ -2348,7 +2359,7 @@ export default class StatsController {
     ];
     if (items.length <= 5) {
       return segmented(`ins-machine-tabs-${slot}`, items, value, (picked, pickCx) => {
-        this.machineFilter = picked;
+        this[key] = picked;
         this.scheduleDashboard(pickCx, { force: true });
         pickCx.notify();
       }, c);
@@ -2374,7 +2385,7 @@ export default class StatsController {
       });
     if (this.openFilter === id && this.openOptions) {
       menu.content(this.filterMenuContent(`machine-${slot}`, value, this.openOptions, c, (picked, pickCx) => {
-        this.machineFilter = picked;
+        this[key] = picked;
         this.scheduleDashboard(pickCx, { force: true });
         pickCx.notify();
       }));
@@ -2382,10 +2393,25 @@ export default class StatsController {
     return menu;
   }
 
-  sectionHeader(title, c, trailing = null) {
-    return h_flex().w_full().items_center().gap(G.md).pt(G.xs)
-      .child(div().text_size(T.card).font_semibold().text_color(c.text).child(title))
-      .child(div().flex_1().h(1).bg(c.border))
+  sectionFolded(foldId) {
+    return Boolean(foldId) && isFolded(effectivePrefs(savedPrefs(), props()), foldId);
+  }
+
+  // With `foldId`, the title and its rule are one toggle that folds the whole
+  // section; the choice is kept in prefs, so it survives reopening.
+  sectionHeader(title, c, trailing = null, foldId = null) {
+    const folded = this.sectionFolded(foldId);
+    const label = h_flex().flex_1().min_w(0).items_center().gap(G.md)
+      .child(h_flex().flex_none().items_center().gap(6)
+        .when(Boolean(foldId), (el) => el.child(svg(`mods/${MOD}/icons/chevron-${folded ? "right" : "down"}.svg`).size(13).flex_none().text_color(c.dim)))
+        .child(div().text_size(T.card).font_semibold().text_color(c.text).child(title)))
+      .child(div().flex_1().h(1).bg(c.border));
+    // One fixed height whether or not a switch sits on the right, and the switch
+    // stays while folded: folding changes only what is below, never this line.
+    return h_flex().w_full().h(SECTION_HEADER_H).flex_none().items_center().gap(G.md).mt(G.xs)
+      .child(foldId
+        ? label.id(`ins-section-${foldId}`).cursor_pointer().on_click((_event, clickCx) => this.limitsAct.fold(foldId, clickCx))
+        : label)
       .when(Boolean(trailing), (el) => el.child(trailing));
   }
 
