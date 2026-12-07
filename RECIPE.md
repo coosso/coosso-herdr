@@ -112,8 +112,12 @@ sidebar footer height so their top borders form one continuous line, with a
     Settings view. The dashboard and popover group readings by quota source.
     The Usage Monitor tab pins its title, actions and settings tabs while the
     content scrolls; the hover popover keeps one height across Limits and
-    Stats. Limit cards hide a fresh "updated" status and show balances on the
-    card's header line.
+    Stats, with Stats filters (period, machine) at its top and one row of KPI
+    tiles. Limit cards hide a fresh "updated" status and show balances on the
+    card's header line. The token history card holds the selected day's
+    breakdown; the model metric switch sits with the model filters. Local data
+    sources are one row each with their scan status dot. A click anywhere on
+    the bar opens the Usage Monitor tab.
     **Accounts** follow the signed-in agent and show its quota windows.
     Settings → **API Key** lists one fixed-height row per key; **+ Add API
     Key** and each row's **Edit** open anchored popovers, so the page never
