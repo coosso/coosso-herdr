@@ -4,6 +4,7 @@
     "cmd-shift-left": "tab.prev",
     "cmd-shift-right": "tab.next",
     "cmd-shift-up": "space.prev",
-    "cmd-shift-down": "space.next"
+    "cmd-shift-down": "space.next",
+    "cmd-shift-,": "mod.open:mod-manager"
   }
 }

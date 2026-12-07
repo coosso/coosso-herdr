@@ -1,5 +1,8 @@
 {
   "global": {
-    "ctrl-shift-backspace": "space.close"
+    "ctrl-shift-backspace": "space.close",
+    "ctrl-shift-,": "mod.open:mod-manager",
+    "ctrl-shift-<": "mod.open:mod-manager",
+    "ctrl-<": "mod.open:mod-manager"
   }
 }
