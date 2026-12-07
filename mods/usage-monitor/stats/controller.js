@@ -2847,7 +2847,6 @@ export default class StatsController {
     const snapshotWarnings = Array.isArray(snapshot.warnings) ? snapshot.warnings : [];
     const localCount = Math.max(0, snapshotWarnings.length - (snapshot.remoteWarnings?.length ?? 0));
     const warnings = [...snapshotWarnings.slice(0, localCount), ...(this.remoteWarnings ?? [])].map(warningText).filter(Boolean);
-    const sources = config.sources ?? [];
     const genTime = formatTimestamp(snapshot.generatedAt, { lang }) || "—";
     const scanTime = formatTimestamp(snapshot.lastScanAt, { lang }) || "—";
     const statusSubtitle = lang === "zh"
@@ -2869,31 +2868,14 @@ export default class StatsController {
         .child(statCell(s("readLabel"), statCount(stats?.filesRead), c, { tooltip: stats?.filesRead === undefined ? s("noScanStats") : `${formatInt(stats.filesRead)} ${s("readLabel")}` }))
         .child(statCell(s("unchangedLabel"), statCount(stats?.unchangedFiles), c, { tooltip: stats?.unchangedFiles === undefined ? s("noScanStats") : `${formatInt(stats.unchangedFiles)} ${s("unchangedLabel")}` }))
         .child(statCell(s("bytesLabel"), statBytes(stats?.bytesRead), c, { tooltip: stats?.bytesRead === undefined ? s("noScanStats") : `${formatInt(stats.bytesRead)} B` })))
-      .child(v_flex().w_full().gap(G.xs)
-        .children(sources.map((source, index) => {
-          const entry = sourceStatEntry(snapshot, source);
-          const status = entry?.status || (source?.enabled === false ? "disabled" : "enabled");
-          const statsText = sourceStatsText(entry);
-          return h_flex().w_full().gap(G.sm).items_center().py(2)
-            .opacity(source?.enabled === false ? 0.55 : 1)
-            .child(div().size(6).flex_none().rounded_full().bg(sourceStatusColor(status, c)))
-            .child(v_flex().flex_1().min_w(0).gap(1)
-              .child(div().text_size(T.body).text_color(c.text).child(source?.label || source?.adapter || `Source ${index + 1}`))
-              .child(div().text_size(T.label).text_color(c.dim).truncate()
-                .child([(Array.isArray(source?.roots) ? source.roots.join(" · ") : ""), statsText].filter(Boolean).join(" · ") || s("noRoots"))))
-            .child(v_flex().items_end().gap(1)
-              .child(div().text_size(9).text_color(sourceStatusColor(status, c)).child(sourceStatusLabel(status)))
-              .child(div().text_size(9).text_color(c.dim).child(source?.adapter || "")));
-        })))
-      .when(sources.length === 0, (el) => el.child(mutedText(s("noSources"), c)))
-      .child(v_flex().w_full().gap(G.xs)
+      // Per-source status lives on each source's row above; warnings show only when there are some.
+      .when(warnings.length > 0, (el) => el.child(v_flex().w_full().gap(G.xs)
         .child(metaLabel(s("warningsLabel"), c))
-        .when(warnings.length === 0, (el) => el.child(mutedText(s("noWarnings"), c)))
         .children(warnings.slice(0, 6).map((warning) => h_flex().w_full().gap(G.sm).items_start()
           .child(div().text_size(10).text_color(c.destructive).child("!"))
           .child(div().flex_1().min_w(0).text_size(T.small).text_color(c.mutedForeground).child(warning))))
         .when(warnings.length > 6, (el) => el.child(mutedText(
-          lang === "zh" ? `另有 ${warnings.length - 6} 条警告` : `+${warnings.length - 6} more warnings`, c))));
+          lang === "zh" ? `另有 ${warnings.length - 6} 条警告` : `+${warnings.length - 6} more warnings`, c)))));
   }
 
   settingsView(c) {
@@ -2902,24 +2884,35 @@ export default class StatsController {
     const textInput = (state) => controlInput(Input.new(state).w_full(), c);
 
     const s = tr(prefs.language);
-    const sourceCards = (config.sources ?? []).map((source, index) => {
+    // One line per source: switch, name, then its folders, in a single list.
+    const sourceRows = (config.sources ?? []).map((source, index) => {
       const key = sourceKey(source, index);
       const state = this.sourceInputs.get(key);
-      return inset(c).gap(G.sm)
-        .child(h_flex().w_full().flex_wrap().gap(G.sm).items_center()
-          .child(toggleSwitch(`ins-source-${index}`, source?.enabled !== false, (checked) => this.updateDraft((draft) => {
-            const target = (draft.sources ?? []).find((item, itemIndex) => sourceKey(item, itemIndex) === key);
-            if (target) target.enabled = checked;
-          }), c, { label: `${source?.label || source?.adapter || `Source ${index + 1}`} enabled` }))
-          .child(fieldLabel(source?.label || source?.adapter || `Source ${index + 1}`, c)))
-        .when(state, (el) => el.child(textInput(state)))
-        .when(!state, (el) => el.child(mutedText(rootsText(source) || s("noRoots"), c)));
+      const name = source?.label || source?.adapter || `Source ${index + 1}`;
+      return h_flex().w_full().items_center().gap(G.md).px(12).py(8)
+        .when(index > 0, (el) => el.border_t(1).border_color(c.border))
+        .child(toggleSwitch(`ins-source-${index}`, source?.enabled !== false, (checked) => this.updateDraft((draft) => {
+          const target = (draft.sources ?? []).find((item, itemIndex) => sourceKey(item, itemIndex) === key);
+          if (target) target.enabled = checked;
+        }), c, { label: `${name} enabled` }))
+        .child(h_flex().w(132).flex_none().min_w(0).items_center().gap(G.sm)
+          .when(Boolean(this.snapshot), (el) => {
+            const entry = sourceStatEntry(this.snapshot, source);
+            const status = entry?.status || (source?.enabled === false ? "disabled" : "enabled");
+            const detail = [sourceStatusLabel(status), sourceStatsText(entry)].filter(Boolean).join(" · ");
+            return el.child(div().size(6).flex_none().rounded_full().bg(sourceStatusColor(status, c)).tooltip(detail));
+          })
+          .child(div().min_w(0).truncate().child(fieldLabel(name, c))))
+        .child(div().flex_1().min_w(0)
+          .when(Boolean(state), (el) => el.child(textInput(state)))
+          .when(!state, (el) => el.child(mutedText(rootsText(source) || s("noRoots"), c).truncate())));
     });
 
     const sourcesCard = card(c).gap(G.sm)
       .child(cardHeader(s("cardSourcesTitle"), s("cardSourcesDesc"), c))
-      .when(sourceCards.length === 0, (el) => el.child(mutedText(s("noSources"), c)))
-      .children(sourceCards);
+      .when(sourceRows.length === 0, (el) => el.child(mutedText(s("noSources"), c)))
+      .when(sourceRows.length > 0, (el) => el.child(v_flex().w_full().rounded(R.control).bg(c.muted)
+        .border_1().border_color(c.border).children(sourceRows)));
 
     const scanCard = this.snapshot ? this.statusCard(c, this.snapshot, config) : null;
 
