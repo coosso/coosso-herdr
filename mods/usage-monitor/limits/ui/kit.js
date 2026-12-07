@@ -12,9 +12,12 @@ export const ICON_SIZE = 13;
 export const modIcon = (name) => `mods/${MOD}/icons/${name}.svg`;
 
 const ONE_COLOR_GLYPHS = new Set(PROVIDERS.filter((p) => p.oneColorGlyph).map((p) => p.id));
+const ONE_COLOR_ICONS = new Set(PROVIDERS.filter((p) => p.oneColorGlyph && p.icon).map((p) => p.icon));
 
 export function providerIcon(id, path, color) {
-  return ONE_COLOR_GLYPHS.has(id) ? svg(path).size(ICON_SIZE).text_color(color) : image(path).size(ICON_SIZE);
+  return ONE_COLOR_GLYPHS.has(id) || ONE_COLOR_ICONS.has(path)
+    ? svg(path).size(ICON_SIZE).text_color(color)
+    : image(path).size(ICON_SIZE);
 }
 
 export function levelColor(level, t) {

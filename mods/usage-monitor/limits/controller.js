@@ -1,4 +1,4 @@
-import { agents, checking, focused, theme, props, shared, setShared } from "herdr";
+import { agents, checking, focused, theme, props, settings, shared, setShared } from "herdr";
 import { activeAccountId, claudeConfigDirs, marksActiveAccount, providersFor } from "./providers/index.js";
 import {
   KEY_PROVIDER_KEYS,
@@ -50,6 +50,7 @@ export default class LimitsController {
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
       syncBusy: false, lastSyncAtMs: 0,
       lastFetchAtS: {}, fetching: {}, unwanted: {},
+      panelMinH: 0,
     });
     this.act = viewActions(this);
     this.sessionWas = sessionWanted(this.prefs());
@@ -206,6 +207,17 @@ export default class LimitsController {
       stats: statsState(), statsLoading: this.statsBusy,
       statsPeriod: prefs.statsPeriod, statsMetric: prefs.statsMetric,
       statsMachine: this.statsMachine ?? "all",
+      // The tallest the popover has been: both modes keep that height, so
+      // switching Limits ↔ Stats never moves its top edge or the footer.
+      minH: this.panelMinH,
+      onPanelSize: (size, cx) => {
+        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+        const h = Math.ceil(size.height / zoom);
+        if (h > this.panelMinH + 1) {
+          this.panelMinH = h;
+          cx.notify();
+        }
+      },
     };
     return this.panel === PANEL.STATS ? statsPanel(draw) : limitsPanel(panel, session, draw);
   }

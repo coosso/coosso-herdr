@@ -131,9 +131,11 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
         .child(h_flex().flex_1().min_w(0).gap(barGap).items_end().children(buckets.map(bar))))
       .child(h_flex().gap(6)
         .child(div().w(axisW).flex_none())
-        .child(h_flex().flex_1().min_w(0).gap(barGap)
+        // Labels start at their bar and run right, so the last few would spill
+        // past the chart: leave those out and clip the row.
+        .child(h_flex().flex_1().min_w(0).gap(barGap).overflow_hidden()
           .children(buckets.map((_b, i) => div().flex_1().min_w(0).text_size(8.5).text_color(t.dim).whitespace_nowrap()
-            .child(chartXLabel(buckets, i, series.granularity, lang))))))));
+            .child(i > buckets.length - 4 ? "" : chartXLabel(buckets, i, series.granularity, lang))))))));
 }
 
 export function statsPanelContent(panel) {
