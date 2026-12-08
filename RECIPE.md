@@ -127,7 +127,12 @@ sidebar footer height so their top borders form one continuous line, with a
     **Always show** and **Panel** switches. Any key can be pinned to the bar
     like an account; a vendor's default key is on it unless switched off.
     **+ Add API Key** and each key's **Edit** open anchored popovers, so the
-    page never shifts. Credentials apply across tabs. A vendor can have multiple named keys. Its default key is
+    page never shifts. Hovering a row shows a grip in its left slot (the slot is
+    always there, so nothing moves); dragging it lifts the row and the others
+    slide past as it crosses their middles. The two lists drag the same way by
+    a grip in the card's gutter beside their label. The saved order sets the
+    order of the bar, the popover and the Limits dashboard too; new accounts
+    and keys go at the end of their list. Credentials apply across tabs. A vendor can have multiple named keys. Its default key is
     eligible for the bottom bar, and other keys can show their own readings in
     the Limits dashboard and popover. Existing single-key configurations carry
     over. **Pay as you go** includes DeepSeek and OpenRouter.

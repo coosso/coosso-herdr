@@ -18,7 +18,7 @@ import {
   toggleSwitch,
 } from "../stats/ui.js";
 import { modIcon, providerIcon } from "../limits/ui/kit.js";
-import { apiOnBar, inPanel, isOnBar } from "../limits/lib/prefs.js";
+import { apiOnBar, byOrder, inPanel, isOnBar, sectionOrder } from "../limits/lib/prefs.js";
 import { settingsRows } from "../limits/lib/settings.js";
 import { API_QUOTA_GROUPS, isApiQuota } from "../limits/lib/quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "../limits/lib/api-accounts.js";
@@ -105,21 +105,62 @@ function labeledToggle(id, label, checked, onChange, c, a11y) {
 // actions, then the same two switches in the same place on every row.
 // Toggling only recolours; no row changes height.
 function subscriptionRow({ id, icon, title, subtitle = null, tags = [], middle = null, actions = null,
-  onBar, onToggleBar, panel, onTogglePanel, dim = false, divided = false, a11yName }, s, c) {
+  onBar, onToggleBar, panel, onTogglePanel, dim = false, divided = false, a11yName, sort }, s, c) {
   const color = dim ? c.dim : c.text;
-  return h_flex().id(`ui-sub-${id}`).w_full().min_h(44).items_center().gap(G.md).px(12).py(6)
-    .when(divided, (el) => el.border_t(1).border_color(c.border))
-    .child(h_flex().w(260).flex_none().min_w(0).items_center().gap(10)
+  return sort.item(h_flex().id(`ui-sub-${id}`).w_full().min_h(44).items_center().gap(G.md).pl(4).pr(12).py(6)
+    .when(divided, (el) => el.border_t(1).border_color(c.border)), id)
+    .child(h_flex().flex_none().items_center().gap(6)
+      .child(sort.grip(id, a11yName))
+      .child(h_flex().w(260).flex_none().min_w(0).items_center().gap(10)
       .child(h_flex().size(26).flex_none().rounded(R.control).bg(c.card).border_1().border_color(c.border)
         .items_center().justify_center().child(icon(color)))
       .child(div().flex_none().text_size(12.5).font_semibold().text_color(color).child(title))
       .when(Boolean(subtitle), (el) => el.child(div().min_w(0).truncate().text_size(12.5).text_color(c.mutedForeground).child(subtitle)))
-      .children(tags.filter(Boolean).map((tag) => div().flex_none().child(tag))))
+      .children(tags.filter(Boolean).map((tag) => div().flex_none().child(tag)))))
     .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6).when(Boolean(middle), (el) => el.child(middle)))
     .when(Boolean(actions), (el) => el.child(h_flex().flex_none().items_center().gap(G.xs).child(actions)))
     .child(h_flex().flex_none().items_center().gap(14)
       .child(labeledToggle(`ui-sub-bar-${id}`, s("alwaysShow"), onBar, onToggleBar, c, `${s("alwaysShow")} ${a11yName}`))
       .child(labeledToggle(`ui-sub-panel-${id}`, s("panelLabel"), panel, onTogglePanel, c, `${s("panelLabel")} ${a11yName}`)));
+}
+
+const CLEAR = "#00000000";
+
+// What the person sees of a list's order: the saved order, or the live one
+// while one of its items is being dragged.
+function displayOrder(items, list, ctx, idOf = (item) => item.id) {
+  const live = ctx.subDrag?.list === list ? ctx.subDrag.ids : null;
+  return byOrder(byOrder(items, ctx.prefs.order, idOf), live, idOf);
+}
+
+// Drag-to-reorder for one list: "agents", "api" or "sections". Every item
+// keeps a handle slot, so showing the handle on hover moves nothing; the
+// dragged item lifts (tint + shadow) and the others slide as it passes them.
+function sortable(ctx, list, ids) {
+  const { c, s, reorder, subHover, subDrag } = ctx;
+  const dragging = subDrag?.list === list ? subDrag : null;
+  const lifted = (id) => dragging?.id === id;
+  return {
+    lifted,
+    grip: (id, name, hoverKey = `${list}:${id}`) => {
+      const shown = lifted(id) || (!subDrag && subHover === hoverKey);
+      return h_flex().id(`ui-grip-${list}-${id}`).w(14).h(24).flex_none().items_center().justify_center()
+        .rounded(4).cursor_grab()
+        .accessibility_label(`${s("dragToReorder")} ${name}`)
+        .hover((el) => el.bg(c.subtle))
+        .on_mouse_down("left", (_event, cx) => {
+          cx.stop_propagation();
+          reorder.start(list, id, ids, cx);
+        })
+        .child(svg(modIcon("grip")).size(12).text_color(lifted(id) ? c.text : shown ? c.mutedForeground : CLEAR));
+    },
+    // A row shows its handle when hovered; a block shows its own only on its
+    // label line (hoverKey null here), not whenever a row inside is hovered.
+    item: (el, id, hoverKey = `${list}:${id}`) => el
+      .when(Boolean(hoverKey), (e) => e.on_hover((on, cx) => reorder.hover(hoverKey, on, cx)))
+      .when(Boolean(dragging), (e) => e.on_window_mouse_move((event) => reorder.track(id, event.bounds)))
+      .when(lifted(id), (e) => e.bg(c.selected).rounded(R.control).shadow_md()),
+  };
 }
 
 function subscriptionList(rows, c) {
@@ -128,7 +169,9 @@ function subscriptionList(rows, c) {
 
 function accountRows(ctx) {
   const { c, lang, s, prefs, providerStates, providers, limitsAct } = ctx;
-  return settingsRows(prefs, providerStates, providers.filter((p) => !isApiQuota(p))).map((row, index) => {
+  const ordered = displayOrder(providers.filter((p) => !isApiQuota(p)), "agents", ctx);
+  const sort = sortable(ctx, "agents", ordered.map((p) => p.id));
+  return settingsRows(prefs, providerStates, ordered).map((row, index) => {
     const p = row.provider;
     const active = row.alwaysShow || row.on || row.inPanel;
     return subscriptionRow({
@@ -144,6 +187,7 @@ function accountRows(ctx) {
       dim: row.dim,
       divided: index > 0,
       a11yName: p.name,
+      sort,
     }, s, c);
   });
 }
@@ -383,8 +427,9 @@ function apiRows(ctx) {
   const configured = (p) => apiConfigured(p, providerKeys, providerStates);
   const defaults = defaultApiAccounts(providers, configured);
   const visible = providers.filter((p) => isApiQuota(p) && (p.id !== apiVendorOf(p) || configured(p)));
-  const ordered = API_QUOTA_GROUPS.flatMap(({ id }) => apiCatalog.filter((vendor) => vendor.quotaGroup === id)
-    .flatMap((vendor) => visible.filter((p) => apiVendorOf(p) === vendor.id).map((p) => [p, vendor])));
+  const ordered = displayOrder(API_QUOTA_GROUPS.flatMap(({ id }) => apiCatalog.filter((vendor) => vendor.quotaGroup === id)
+    .flatMap((vendor) => visible.filter((p) => apiVendorOf(p) === vendor.id).map((p) => [p, vendor]))), "api", ctx, ([p]) => p.id);
+  const sort = sortable(ctx, "api", ordered.map(([p]) => p.id));
   const tag = (text) => div().px(6).py(1).rounded_full().bg(c.card).border_1().border_color(c.border)
     .text_size(T.small).text_color(c.mutedForeground).child(text);
   return ordered.map(([p, vendor], index) => {
@@ -416,6 +461,7 @@ function apiRows(ctx) {
       onTogglePanel: () => limitsAct.togglePanel(p.id),
       divided: index > 0,
       a11yName: `${vendor.name} ${name}`,
+      sort,
     }, s, c);
   });
 }
@@ -428,20 +474,34 @@ function subscriptionsTab(ctx) {
     : apiVendorPicker(ctx));
   const accounts = accountRows(ctx);
   const keys = apiRows(ctx);
-  const subhead = (label, trailing = null) => h_flex().w_full().h(H.control).items_center().justify_between().gap(G.sm)
-    .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(label))
-    .when(Boolean(trailing), (el) => el.child(trailing));
+  // The two blocks reorder like rows do. Each block reaches into the card's
+  // padding (mx -14, px 14) so its handle sits in the gutter, the label stays
+  // aligned with the card title, and a lifted block's tint takes in the handle.
+  const sectionIds = ctx.subDrag?.list === "sections" ? ctx.subDrag.ids : sectionOrder(prefs);
+  const sections = sortable(ctx, "sections", sectionIds);
+  const block = (id, label, trailing, body) => sections.item(v_flex().id(`ui-sub-block-${id}`).w_full().gap(G.xs)
+    .mx(-14).px(14).my(-6).py(6), id, null)
+    .child(h_flex().id(`ui-sub-head-${id}`).w_full().h(H.control).items_center().justify_between().gap(G.sm)
+      .on_hover((on, cx) => ctx.reorder.hover(`sections:${id}`, on, cx))
+      .child(h_flex().ml(-14).items_center().gap(0)
+        .child(sections.grip(id, label))
+        .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(label)))
+      .when(Boolean(trailing), (el) => el.child(trailing)))
+    .child(body);
+  const blocks = {
+    agents: block("agents", s("quotaAgentSubscriptions"), null, subscriptionList(accounts, c)),
+    api: block("api", s("quotaApi"), apiPopover("add", popTrigger("ui-add-api-key", `+ ${s("addApiKey")}`, c), addContent, ctx),
+      keys.length === 0
+        ? div().w_full().px(12).py(10).rounded(R.control).border_1().border_color(c.border).child(mutedText(s("quotaApiEmpty"), c))
+        : subscriptionList(keys, c)),
+  };
 
-  const subscriptionsCard = card(c).gap(G.md)
+  const subscriptionsCard = card(c).id("ui-subs-card").gap(G.md)
+    .when(Boolean(ctx.subDrag), (el) => el.cursor_grabbing()
+      .on_window_mouse_move((event, cx) => ctx.reorder.move(event, cx))
+      .on_window_mouse_up("left", (_event, cx) => ctx.reorder.end(cx)))
     .child(cardHeader(s("secSubscriptions"), s("cardSubscriptionsDesc"), c))
-    .child(v_flex().w_full().gap(G.xs)
-      .child(subhead(s("quotaAgentSubscriptions")))
-      .child(subscriptionList(accounts, c)))
-    .child(v_flex().w_full().gap(G.xs)
-      .child(subhead(s("quotaApi"), apiPopover("add", popTrigger("ui-add-api-key", `+ ${s("addApiKey")}`, c), addContent, ctx)))
-      .when(keys.length === 0, (el) => el.child(div().px(12).py(10).rounded(R.control).border_1().border_color(c.border)
-        .child(mutedText(s("quotaApiEmpty"), c))))
-      .when(keys.length > 0, (el) => el.child(subscriptionList(keys, c))));
+    .children(sectionIds.map((id) => blocks[id]));
 
   const showSessionPanel = inPanel(prefs, "session");
   const sessionItems = [

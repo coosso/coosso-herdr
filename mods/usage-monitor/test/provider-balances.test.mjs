@@ -182,3 +182,22 @@ test("Agent subscriptions, API subscriptions and model balances keep distinct di
   assert.deepEqual(focusModels({ app: "pi" }, providers, states, 5, { prefs }).map((m) => m.providerId), [subscription.id, "deepseek"]);
   assert.deepEqual(quotaSections(cardModel({}, 5, providers, prefs).groups).map((sec) => sec.label), ["quotaAgentSubscriptions"]);
 });
+
+test("the order set in Settings drives the popover, the dashboard and the bar alike", () => {
+  const claude = PROVIDERS.find((p) => p.id === "claude");
+  const subscription = { id: "example-plan", name: "Example Plan", quotaGroup: QUOTA_GROUP.API_PLAN };
+  const model = deepseek.parse(JSON.stringify({ keySource: "saved", balances: ["3.00 USD"] }), 5);
+  const plan = {
+    status: "ok", observedAt: 5, keySource: "saved",
+    windows: [{ id: "five", short: "5h", long: "Five hours", percent: 30, durationSec: 18000 }],
+  };
+  const providers = [claude, subscription, deepseek];
+  const states = { deepseek: { report: model }, [subscription.id]: { report: plan } };
+  const prefs = effectivePrefs({ order: [subscription.id, "deepseek"], sectionOrder: ["api", "agents"] });
+  const sections = quotaSections(cardModel(states, 5, providers, prefs).groups, prefs);
+  assert.deepEqual(sections.map(({ label, cards }) => [label, cards.map((card) => card.providerId)]), [
+    ["quotaApi", [subscription.id, "deepseek"]],
+    ["quotaAgentSubscriptions", ["claude"]],
+  ]);
+  assert.deepEqual(focusModels({ app: "claude-code" }, providers, states, 5, { prefs }).map((m) => m.providerId), [subscription.id, "deepseek", "claude"]);
+});

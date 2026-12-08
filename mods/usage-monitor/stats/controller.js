@@ -576,6 +576,10 @@ export default class StatsController {
     this.providerCatalog = providersFor(p);
     this.apiPopover = null;
     this.apiDraft = null;
+    // Settings → Subscriptions reordering: the row/block under the pointer,
+    // and the drag in progress ({ list, id, ids, start, bounds }).
+    this.subHover = null;
+    this.subDrag = null;
     this.providerKeys = new Map(this.providers.filter(isApiQuota).map((p) => [p.id, this.apiKeyField(p.accountName)]));
     this.limitsAct = limitViewActions({
       prefs: () => effectivePrefs(savedPrefs(), props()),
@@ -1920,6 +1924,54 @@ export default class StatsController {
 
   // "add", an account id, or null. Closing a popover drops whatever it was editing;
   // a save in flight keeps it open.
+  setSubHover(key, on, cx) {
+    const next = on ? key : (this.subHover === key ? null : this.subHover);
+    if (next === this.subHover) return;
+    this.subHover = next;
+    cx.notify();
+  }
+
+  startSubDrag(list, id, ids, cx) {
+    this.setApiPopover(null, cx);
+    this.subDrag = { list, id, ids: [...ids], start: [...ids], bounds: {} };
+    cx.notify();
+  }
+
+  trackSubDrag(id, bounds) {
+    if (this.subDrag && bounds) this.subDrag.bounds[id] = bounds;
+  }
+
+  // Live reorder: the dragged item takes the slot after every other item
+  // whose middle is above the pointer. Rows swap only as the pointer crosses
+  // a neighbour's middle, so different heights never make them flicker.
+  moveSubDrag(event, cx) {
+    const drag = this.subDrag;
+    if (!drag) return;
+    if (event.pressed_button !== "left") {
+      this.subDrag = null;
+      cx.notify();
+      return;
+    }
+    const others = drag.ids.filter((id) => id !== drag.id);
+    if (others.some((id) => !drag.bounds[id])) return;
+    const y = event.position.y;
+    const at = others.filter((id) => drag.bounds[id].y + drag.bounds[id].height / 2 < y).length;
+    const next = [...others.slice(0, at), drag.id, ...others.slice(at)];
+    if (next.join("\n") === drag.ids.join("\n")) return;
+    drag.ids = next;
+    cx.notify();
+  }
+
+  endSubDrag(cx) {
+    const drag = this.subDrag;
+    this.subDrag = null;
+    if (drag && drag.ids.join("\n") !== drag.start.join("\n")) {
+      if (drag.list === "sections") this.limitsAct.setSectionOrder(drag.ids);
+      else this.limitsAct.setOrder(drag.ids);
+    }
+    cx.notify();
+  }
+
   setApiPopover(next, cx) {
     const current = this.apiPopover;
     if (current === next) return;
@@ -2314,7 +2366,7 @@ export default class StatsController {
 
     return v_flex().w_full().gap(G.md)
       .child(this.sectionHeader(s("sectionLiveLimits"), c, null, foldId))
-      .children(quotaSections(model.groups).map(({ label, cards }) => {
+      .children(quotaSections(model.groups, prefs).map(({ label, cards }) => {
         const count = cards.length;
         const gap = count >= 4 ? G.sm : G.md;
         const padX = count >= 4 ? 12 : 14;
@@ -2978,6 +3030,15 @@ export default class StatsController {
       apiDraft: this.apiDraft,
       apiPopover: this.apiPopover,
       setApiPopover: (next, cx) => this.setApiPopover(next, cx),
+      subHover: this.subHover,
+      subDrag: this.subDrag,
+      reorder: {
+        hover: (key, on, cx) => this.setSubHover(key, on, cx),
+        start: (list, id, ids, cx) => this.startSubDrag(list, id, ids, cx),
+        track: (id, bounds) => this.trackSubDrag(id, bounds),
+        move: (event, cx) => this.moveSubDrag(event, cx),
+        end: (cx) => this.endSubDrag(cx),
+      },
       providerStates: limitStates(),
       providerKeys: this.providerKeys,
       chooseApiProvider: (id, cx) => this.chooseApiProvider(id, cx),

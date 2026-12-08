@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectivePrefs, inPanel, isAlwaysShown, isFolded, isOnBar, isShown, isWindowShown, setBarAlign, spendOnBar, toggleAlwaysShow, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowRemaining, toggleSpendOnBar, toggleWindow } from "../limits/lib/prefs.js";
+import { byOrder, effectivePrefs, inPanel, setOrder, setSectionOrder, isAlwaysShown, isFolded, isOnBar, isShown, isWindowShown, setBarAlign, spendOnBar, toggleAlwaysShow, toggleFolded, toggleOnBar, togglePanel, toggleProvider, toggleShowRemaining, toggleSpendOnBar, toggleWindow } from "../limits/lib/prefs.js";
 
 test("layout presets apply until saved prefs exist", () => {
   const props = { hidden: ["codex"], hiddenWindows: ["claude:session"] };
-  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
-  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
-  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
-  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
+  assert.deepEqual(effectivePrefs(null, props), { hidden: ["codex"], hiddenWindows: ["claude:session"], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], order: [], sectionOrder: ["agents", "api"], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
+  assert.deepEqual(effectivePrefs({ hidden: [], hiddenWindows: [] }, props), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], order: [], sectionOrder: ["agents", "api"], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
+  assert.deepEqual(effectivePrefs(null, {}), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], order: [], sectionOrder: ["agents", "api"], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
+  assert.deepEqual(effectivePrefs(undefined, undefined), { hidden: [], hiddenWindows: [], shownWindows: [], alwaysShow: [], showRemaining: false, barAlign: "left", sessionOnBar: [], panelHidden: [], folded: [], order: [], sectionOrder: ["agents", "api"], spendOnBar: {}, statsPeriod: "day", statsMetric: "tokens", dayStartHour: 0, language: "en" });
 });
 
 test("anything not listed is shown, including new windows", () => {
@@ -145,4 +145,18 @@ test("barAlign defaults to left, switches between left/center/right, and ignores
   assert.equal(setBarAlign(centered, "bogus").barAlign, "center");
   assert.equal(effectivePrefs({ barAlign: "right" }, null).barAlign, "right");
   assert.equal(effectivePrefs({ barAlign: "invalid" }, null).barAlign, "left");
+});
+
+test("subscriptions keep the order set in Settings; new ones land at the end", () => {
+  const items = ["claude", "codex", "pi", "agy"].map((id) => ({ id }));
+  assert.deepEqual(byOrder(items, ["pi", "claude"]).map((x) => x.id), ["pi", "claude", "codex", "agy"]);
+  assert.deepEqual(byOrder(items, null).map((x) => x.id), ["claude", "codex", "pi", "agy"]);
+  const p = setOrder(effectivePrefs({ order: ["deepseek", "claude", "codex"] }), ["codex", "claude"]);
+  assert.deepEqual(p.order, ["codex", "claude", "deepseek"]);
+});
+
+test("the two subscription blocks can swap and stay a full, valid pair", () => {
+  assert.deepEqual(effectivePrefs({ sectionOrder: ["api"] }).sectionOrder, ["api", "agents"]);
+  assert.deepEqual(effectivePrefs({ sectionOrder: ["x", "api", "api"] }).sectionOrder, ["api", "agents"]);
+  assert.deepEqual(setSectionOrder(effectivePrefs(), ["api", "agents"]).sectionOrder, ["api", "agents"]);
 });

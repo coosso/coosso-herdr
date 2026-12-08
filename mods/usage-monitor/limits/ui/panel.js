@@ -97,7 +97,7 @@ export function limitsPanel(model, session, panel) {
   if (model.groups.length === 0 && !session && !(sessionInPanel && (panel.choices || panel.manual))) {
     body.child(emptyLimitsBlock(panel, s));
   } else {
-    quotaSections(model.groups).forEach(({ label, cards }, index) => {
+    quotaSections(model.groups, panel.prefs).forEach(({ label, cards }, index) => {
       if (index > 0) body.child(rule(t));
       body.child(div().text_size(11).font_medium().text_color(t.muted).child(s(label)));
       cards.forEach((g, i) => {

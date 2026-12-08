@@ -2,7 +2,7 @@
 // weekly windows, one row per group of limits (Antigravity has two). Kept
 // free of `herdr` imports so it can be tested.
 import { timeLeft, level, pace, tokens } from "./format.js";
-import { apiOnBar, isAlwaysShown, isShown, isWindowShown } from "./prefs.js";
+import { apiOnBar, byOrder, isAlwaysShown, isShown, isWindowShown, sectionOrder } from "./prefs.js";
 import { isApiQuota } from "./quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "./api-accounts.js";
 
@@ -199,5 +199,6 @@ export function focusModels(activeAgent, providers, states, now, { remaining = f
       if (m) list.push(m);
     }
   }
-  return [...list, ...api];
+  const ordered = { agents: byOrder(list, prefs?.order, (m) => m.providerId), api: byOrder(api, prefs?.order, (m) => m.providerId) };
+  return sectionOrder(prefs).flatMap((id) => ordered[id]);
 }

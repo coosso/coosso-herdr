@@ -7,6 +7,12 @@ const STATS_METRICS = ["tokens", "requests", "cost"];
 const DEFAULT_STATS_METRIC = "tokens";
 const LANGUAGES = ["en", "zh"];
 const DEFAULT_LANGUAGE = "en";
+// The two blocks of subscriptions, in their default order.
+export const SUB_SECTIONS = ["agents", "api"];
+const sectionOrderOf = (list) => {
+  const known = (Array.isArray(list) ? list : []).filter((id, i, all) => SUB_SECTIONS.includes(id) && all.indexOf(id) === i);
+  return [...known, ...SUB_SECTIONS.filter((id) => !known.includes(id))];
+};
 const clampHour = (v) => {
   const n = Math.floor(Number(v));
   return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
@@ -22,6 +28,8 @@ const normalize = (p) => ({
   sessionOnBar: listOf(p, "sessionOnBar"),
   panelHidden: listOf(p, "panelHidden"),
   folded: listOf(p, "folded"),
+  order: listOf(p, "order"),
+  sectionOrder: sectionOrderOf(p?.sectionOrder),
   spendOnBar: { ...(p?.spendOnBar ?? {}) },
   statsPeriod: STATS_PERIODS.includes(p?.statsPeriod ?? p?.insightsPeriod) ? (p?.statsPeriod ?? p?.insightsPeriod) : DEFAULT_STATS_PERIOD,
   statsMetric: STATS_METRICS.includes(p?.statsMetric ?? p?.insightsMetric) ? (p?.statsMetric ?? p?.insightsMetric) : DEFAULT_STATS_METRIC,
@@ -131,3 +139,25 @@ export function toggleSpendOnBar(prefs, providerId, current) {
   const n = normalize(prefs);
   return { ...n, spendOnBar: { ...n.spendOnBar, [providerId]: !current } };
 }
+
+// Items the person has placed come first, in their order; the rest keep
+// their natural order after them, so a new account lands at the end.
+export function byOrder(items, order, idOf = (item) => item.id) {
+  const rank = new Map((order ?? []).map((id, i) => [id, i]));
+  return items.map((item, i) => [item, i])
+    .sort(([a, ia], [b, ib]) => (rank.get(idOf(a)) ?? Infinity) - (rank.get(idOf(b)) ?? Infinity) || ia - ib)
+    .map(([item]) => item);
+}
+
+// One block's new order: its ids first, everything else placed before keeps
+// its place after them (only order within a block matters).
+export function setOrder(prefs, ids) {
+  const n = normalize(prefs);
+  return { ...n, order: [...ids, ...n.order.filter((id) => !ids.includes(id))] };
+}
+
+export function setSectionOrder(prefs, sections) {
+  return { ...normalize(prefs), sectionOrder: sectionOrderOf(sections) };
+}
+
+export const sectionOrder = (prefs) => sectionOrderOf(prefs?.sectionOrder);
