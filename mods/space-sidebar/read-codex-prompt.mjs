@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readdirSync, readlinkSync, readSync } f
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { promptTitle } from "./prompt-title.mjs";
+import { promptReading } from "./prompt-title.mjs";
 
 const run = promisify(execFile);
 const THREAD_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
@@ -67,9 +67,9 @@ function rolloutPrompt(path) {
     if (!line.includes('"user_message"')) continue;
     const value = json(line);
     if (value?.type !== "event_msg" || value.payload?.type !== "user_message") continue;
-    const title = promptTitle(value.payload.message);
     const at = Date.parse(value.timestamp);
-    if (title && Number.isFinite(at)) return { title, at };
+    const reading = Number.isFinite(at) ? promptReading(value.payload.message, at) : null;
+    if (reading) return reading;
   }
   return null;
 }
@@ -86,9 +86,10 @@ export function readLatestPrompts(threads) {
       if (!remaining) break;
       const value = json(line);
       if (!value || entries.get(value.session_id) !== null) continue;
-      const title = promptTitle(value.text);
-      if (!title || !Number.isFinite(value.ts)) continue;
-      entries.set(value.session_id, { title, at: value.ts * 1000 });
+      if (!Number.isFinite(value.ts)) continue;
+      const reading = promptReading(value.text, value.ts * 1000);
+      if (!reading) continue;
+      entries.set(value.session_id, reading);
       remaining -= 1;
     }
   }

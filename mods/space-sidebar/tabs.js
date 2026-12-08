@@ -4,7 +4,7 @@ import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { appHome, exec, home, spaces, panes, terminals, checking, readTextFile, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
 import { readdir } from "fs/promises";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { CODEX_PROMPTS, displayedTabTitle, latestTabTitles } from "./prompt-title.mjs";
+import { CODEX_PROMPTS, displayedTabTitle, latestTabPrompts } from "./prompt-title.mjs";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -75,9 +75,9 @@ export default class Tabs {
 
   refreshCodexPrompts(cx) {
     if (this.readingCodexPrompts || window()?.platform === "windows") return;
-    const automatic = new Set(spaces().filter(space => space.machine === null)
-      .flatMap(space => space.tabs.filter(tab => !tab.named).map(tab => tab.id)));
-    const addresses = panes().filter(pane => pane.app === "codex" && pane.terminal && automatic.has(pane.tab)).map(pane => pane.terminal);
+    const localTabs = new Set(spaces().filter(space => space.machine === null)
+      .flatMap(space => space.tabs.map(tab => tab.id)));
+    const addresses = panes().filter(pane => pane.app === "codex" && pane.terminal && localTabs.has(pane.tab)).map(pane => pane.terminal);
     if (!addresses.length) {
       if (shared(CODEX_PROMPTS) !== null) setShared(CODEX_PROMPTS, null);
       return;
@@ -209,7 +209,7 @@ export default class Tabs {
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
-    const promptTitles = latestTabTitles(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
+    const prompts = latestTabPrompts(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -258,7 +258,7 @@ export default class Tabs {
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
-      const name = label(c, lead, promptTitles.get(c.id));
+      const name = label(c, lead, prompts.get(c.id)?.title);
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;

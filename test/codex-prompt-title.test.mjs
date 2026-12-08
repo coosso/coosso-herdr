@@ -18,13 +18,14 @@ test("a Codex tab uses only the latest prompt from the thread its process has op
   assert.equal(thread.id, first);
 
   const history = join(root, "history.jsonl");
+  const latest = `${"后来发送的消息".repeat(8)}\n  末尾还要显示`;
   writeFileSync(history, [
     { session_id: first, ts: 5, text: "第一条" },
-    { session_id: first, ts: 7, text: "后来发送的消息" },
+    { session_id: first, ts: 7, text: latest },
     { session_id: second, ts: 9, text: "其他 Tab" },
   ].map((entry) => JSON.stringify(entry)).join("\n") + '\n{"session_id":');
   assert.deepEqual(readLatestPrompts([{ address: "t1", ...thread }]), {
-    t1: { title: "后来发送的消息", at: 7000 },
+    t1: { title: `${[...latest].slice(0, 48).join("")}…`, preview: `${"后来发送的消息".repeat(8)} 末尾还要显示`, at: 7000 },
   });
 
   rmSync(history);

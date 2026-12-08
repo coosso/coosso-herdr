@@ -1,25 +1,28 @@
 export const LABEL = "coosso.latest-prompt";
 export const CODEX_PROMPTS = "space-sidebar.codex-prompts";
 
-export function promptTitle(prompt) {
-  if (typeof prompt !== "string") return "";
+export function promptReading(prompt, at) {
+  if (typeof prompt !== "string") return null;
   const text = prompt.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/g, " ").trim();
+  if (!text) return null;
   let title = "";
+  let preview = "";
   let length = 0;
   for (const { segment } of new Intl.Segmenter().segment(text)) {
-    if (length === 48) return `${title.trimEnd()}…`;
-    title += segment;
+    if (length === 1024) break;
+    if (length < 48) title += segment;
+    preview += segment;
     length += 1;
   }
-  return title;
+  return { title: length > 48 ? `${title.trimEnd()}…` : title, preview, at };
 }
 
-export function titleFromHook(input, app) {
+export function promptFromHook(input, app) {
   if (app === "antigravity") {
     if (input?.hookEventName !== "PreInvocation" || (input.rootConversationId && input.rootConversationId !== input.conversationId)) return "";
-    return promptTitle(input.lastUserInput);
+    return input.lastUserInput;
   }
-  return input?.hook_event_name === "UserPromptSubmit" ? promptTitle(input.prompt) : "";
+  return input?.hook_event_name === "UserPromptSubmit" ? input.prompt : "";
 }
 
 export function readPromptLabel(terminal, app) {
@@ -34,14 +37,18 @@ export function readPromptLabel(terminal, app) {
   }
 }
 
-export function latestTabTitles(panes, terminals, codexPrompts = {}) {
+export function promptForPane(pane, terminal, codexPrompts) {
+  return pane.app === "codex" ? codexPrompts[pane.terminal] : readPromptLabel(terminal, pane.app);
+}
+
+export function latestTabPrompts(panes, terminals, codexPrompts = {}) {
   const terminalsByAddress = new Map(terminals.map((terminal) => [terminal.address, terminal]));
   const newest = new Map();
   for (const pane of panes) {
-    const label = pane.app === "codex" ? codexPrompts[pane.terminal] : readPromptLabel(terminalsByAddress.get(pane.terminal), pane.app);
+    const label = promptForPane(pane, terminalsByAddress.get(pane.terminal), codexPrompts);
     if (label && label.at > (newest.get(pane.tab)?.at ?? -Infinity)) newest.set(pane.tab, label);
   }
-  return new Map([...newest].map(([tab, label]) => [tab, label.title]));
+  return newest;
 }
 
 export function displayedTabTitle(tab, prompt) {

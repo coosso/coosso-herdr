@@ -1,7 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { CODEX_PROMPTS, displayedTabTitle, latestTabTitles } from "./prompt-title.mjs";
+import { CODEX_PROMPTS, displayedTabTitle, latestTabPrompts } from "./prompt-title.mjs";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -13,7 +13,7 @@ const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(
 
 function labelsFor(list) {
   const allPanes = panes();
-  const promptTitles = latestTabTitles(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
+  const prompts = latestTabPrompts(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
   const leads = new Map();
   for (const pane of allPanes) {
     if (!pane.terminal) continue;
@@ -33,7 +33,7 @@ function labelsFor(list) {
     const live = clean(lead?.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const title = displayedTabTitle(tab, promptTitles.get(a.tab));
+    const title = displayedTabTitle(tab, prompts.get(a.tab)?.title);
     const label = title ?? (tab ? (telling ? live : tab.name) : a.title || a.program?.name || "");
     const detail = title === null && /^\d+$/.test(label) ? null : label;
     const key = JSON.stringify([a.space_name, detail]);

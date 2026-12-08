@@ -71,12 +71,32 @@ describe("unified popover summary & shared chart helpers", () => {
     assert.equal(summary.periods.all.series.tokens.weeks.length, 26);
   });
 
-  it("assigns vendor-anchored colors with distinct shades per same-vendor model", () => {
-    const colors = modelColorMap(["claude-opus-5-5", "gpt-6.2-sol", "claude-sonnet-5-5", "Other"]);
+  it("assigns vendor-anchored colors stepped tightly by model strength", () => {
+    const colors = modelColorMap([
+      "claude-opus-5-5",
+      "gpt-6.1-sol",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+      "claude-sonnet-5-5",
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "gemini-4-neon",
+      "Other",
+    ]);
     assert.equal(colors.get("claude-opus-5-5"), "#df7a57");
-    assert.equal(colors.get("claude-sonnet-5-5"), "#e89b72");
+    assert.notEqual(colors.get("claude-sonnet-5-5"), "#df7a57");
     assert.equal(colors.get("gpt-6.2-sol"), "#b6bfe8");
-    assert.equal(colors.get("Other"), "#64748b");
+    assert.notEqual(colors.get("gpt-6.1-sol"), colors.get("gpt-6.2-sol"));
+    assert.notEqual(colors.get("gpt-6.1-terra"), colors.get("gpt-6.1-sol"));
+    assert.equal(colors.get("deepseek-v4-pro"), "#5b8cf5");
+    assert.notEqual(colors.get("deepseek-v4-pro"), colors.get("deepseek-flash"));
+    assert.equal(colors.get("gemini-4-neon"), "#38be84");
+    assert.equal(colors.get("Other"), "#505b6d");
+    // Order-independent: swapping input order keeps every model's color stable.
+    const reversed = modelColorMap(["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.1-sol"]);
+    assert.equal(reversed.get("gpt-6.2-sol"), colors.get("gpt-6.2-sol"));
+    assert.equal(reversed.get("gpt-6.1-sol"), colors.get("gpt-6.1-sol"));
+    assert.equal(reversed.get("gpt-6.1-terra"), colors.get("gpt-6.1-terra"));
   });
 
   it("renders Sunday-aligned calendar X-axis labels and hour strings", () => {

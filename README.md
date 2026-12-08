@@ -51,6 +51,7 @@ For Claude Code, Antigravity CLI, and Pi, run
 `node ~/.config/herdr-app/mods/space-sidebar/install-prompt-titles.mjs` after syncing
 to register local event handlers.
 Unnamed tabs and their Agents rows show up to 48 characters of the latest submitted message.
+The active tab shows a one-line preview in its existing bottom terminal padding.
 Double-click a tab to set a fixed name, or clear that name to use automatic titles again.
 
 To install only the Space Sidebar mod, copy `mods/space-sidebar/` into

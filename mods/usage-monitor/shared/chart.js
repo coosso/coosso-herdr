@@ -2,33 +2,163 @@
 // vendor-anchored model colors, Sunday-aligned X-axis labels, and hour formatting.
 import { clampDayStartHour, dayLabel, parseDay } from "../stats/analytics.js";
 
+// Vendor-anchored categorical palettes balanced in OKLCH (L ≈ 0.65–0.77, C ≤ 0.165)
+// for high contrast on dark canvases without neon bloom, aligned with 2025–2026 brand identities:
+// each vendor's `base` is its confirmed mainstream model color; sibling models step tightly
+// darker or lighter along the exact same OKLCH hue according to model strength.
 export const VENDOR_CHART_PALETTES = [
-  { id: "anthropic", re: /claude|opus|sonnet|haiku|fable/i, colors: ["#df7a57", "#e89b72", "#c45d3b", "#f0b896"] },
-  { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, colors: ["#b6bfe8", "#cfd5f2", "#8f9cd6", "#dde2f7"] },
-  { id: "google", re: /gemini|gemma/i, colors: ["#4f8ef7", "#79abfa", "#3472dc", "#a2c5fc"] },
-  { id: "deepseek", re: /deepseek/i, colors: ["#707df6", "#959ff9", "#5360da", "#b6bdfc"] },
-  { id: "zhipu", re: /glm|zhipu|chatglm/i, colors: ["#32b5c4", "#5dcad6", "#2392a0", "#8adce6"] },
-  { id: "qwen", re: /qwen|qwq/i, colors: ["#9a70e8", "#b594f0", "#7c52cc", "#ceb6f6"] },
-  { id: "moonshot", re: /kimi|moonshot/i, colors: ["#df6b94", "#ea8eb0", "#c24e78", "#f3b0c9"] },
-  { id: "minimax", re: /minimax|abab/i, colors: ["#e0a43b", "#ebbc66", "#c48823", "#f3d191"] },
-  { id: "xai", re: /grok/i, colors: ["#94a3b8", "#b0bdce", "#74849b", "#cbd5e1"] },
-  { id: "meta", re: /llama/i, colors: ["#3b9be8", "#6bb5f0", "#267ec4", "#96ccf6"] },
-  { id: "mistral", re: /mistral|mixtral|codestral|pixtral/i, colors: ["#e88b3a", "#f0a764", "#cc7022", "#f6c18f"] },
+  { id: "anthropic", re: /claude|opus|sonnet|haiku|fable/i, base: "#df7a57", strongerLighter: false },
+  { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, base: "#b6bfe8", strongerLighter: true },
+  { id: "google", re: /gemini|gemma/i, base: "#38be84", strongerLighter: false },
+  { id: "deepseek", re: /deepseek/i, base: "#5b8cf5", strongerLighter: false },
+  { id: "zhipu", re: /glm|zhipu|chatglm/i, base: "#30b8c5", strongerLighter: false },
+  { id: "qwen", re: /qwen|qwq/i, base: "#9d7ae8", strongerLighter: false },
+  { id: "moonshot", re: /kimi|moonshot/i, base: "#e06c99", strongerLighter: false },
+  { id: "minimax", re: /minimax|abab/i, base: "#de646d", strongerLighter: false },
+  { id: "xai", re: /grok/i, base: "#a8a196", strongerLighter: true },
+  { id: "meta", re: /llama/i, base: "#45a5e8", strongerLighter: false },
+  { id: "mistral", re: /mistral|mixtral|codestral|pixtral/i, base: "#e5a63c", strongerLighter: false },
 ];
 export const FALLBACK_CHART_COLORS = ["#63a4d8", "#75b78a", "#c99b52", "#b47ec9", "#d47676", "#5eb5b0"];
-export const OTHER_CHART_COLOR = "#64748b";
+export const OTHER_CHART_COLOR = "#505b6d";
 
-/** Signature color, label, and shipped icon metadata for each coding agent. */
+const OKLCH_STEP_L = 0.034;
+
+function hexToRgb(hex) {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex(r, g, b) {
+  const clamp = (x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+function srgbToLinear(c) {
+  const v = c / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(c) {
+  const v = Math.max(0, Math.min(1, c));
+  return (v <= 0.0031308 ? 12.92 * v : 1.055 * (v ** (1 / 2.4)) - 0.055) * 255;
+}
+
+function hexToOklch(hex) {
+  const [r, g, b] = hexToRgb(hex).map(srgbToLinear);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return { L, C: Math.hypot(A, B), H: Math.atan2(B, A) };
+}
+
+function oklchToHex({ L, C, H }) {
+  const A = C * Math.cos(H);
+  const B = C * Math.sin(H);
+  const l_ = L + 0.3963377774 * A + 0.2158037573 * B;
+  const m_ = L - 0.1055613458 * A - 0.0638541728 * B;
+  const s_ = L - 0.0894841775 * A - 1.2914855480 * B;
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+  return rgbToHex(linearToSrgb(r), linearToSrgb(g), linearToSrgb(b));
+}
+
+/** Shifts a vendor base color along the exact same OKLCH hue in subtle, observable steps. */
+export function shadeVendorColor(baseHex, step, { strongerLighter = false } = {}) {
+  if (!step) return baseHex;
+  const { L, C, H } = hexToOklch(baseHex);
+  const dL = (strongerLighter ? step : -step) * OKLCH_STEP_L;
+  const nextL = Math.max(0.50, Math.min(0.92, L + dL));
+  const nextC = C * Math.max(0.75, 1 - Math.abs(step) * 0.03);
+  return oklchToHex({ L: nextL, C: Math.max(0, nextC), H });
+}
+
+function parseModelVersion(name) {
+  const s = String(name ?? "").toLowerCase();
+  const matches = [...s.matchAll(/(?:^|[-_/.vmg])(\d{1,2})(?:[.-](\d{1,2}))?(?=$|[-_/:a-z])/g)];
+  for (const m of matches) {
+    const major = Number(m[1]);
+    if (major > 20) continue; // ignore parameter sizes (e.g. 70b) or dates (0731)
+    const minor = m[2] !== undefined ? Number(m[2]) : 0;
+    if (minor > 20) continue;
+    return major + minor / 100;
+  }
+  return 0;
+}
+
+/**
+ * Estimates relative model strength within a vendor so mainstream models anchor at tier 0
+ * (the confirmed vendor color), stronger models step upward (+), and lighter/faster models step downward (-).
+ */
+export function modelStrengthProfile(vendorId, name) {
+  const s = String(name ?? "").toLowerCase();
+  let tier = 0;
+
+  if (vendorId === "anthropic") {
+    if (/\bfable\b/.test(s)) tier = 1;
+    else if (/\bopus\b/.test(s)) tier = 0;
+    else if (/\bsonnet\b/.test(s)) tier = -1;
+    else if (/\bhaiku\b/.test(s)) tier = -2;
+  } else if (vendorId === "openai") {
+    if (/\b(?:astra|pro|max)\b/.test(s)) tier = 1;
+    else if (/\bsol\b/.test(s)) tier = 0;
+    else if (/\bterra\b|codex-mini/.test(s)) tier = -1;
+    else if (/\b(?:luna|mini|nano|flash|lite|review)\b/.test(s)) tier = -2;
+  } else if (vendorId === "google") {
+    if (/\bultra\b|pro-max/.test(s)) tier = 1;
+    else if (/\b(?:neon|pro)\b/.test(s)) tier = 0;
+    else if (/flash-lite|\b(?:lite|nano)\b/.test(s)) tier = -2;
+    else if (/\b(?:hydrogen|flash)\b/.test(s)) tier = -1;
+  } else if (vendorId === "deepseek") {
+    if (/\b(?:pro|r1|reasoner|speciale)\b/.test(s)) tier = 1;
+    else if (/\b(?:lite|distill)\b/.test(s)) tier = -2;
+    else if (/\bflash\b/.test(s)) tier = -1;
+  } else {
+    if (/\b(?:ultra|max|pro|large|heavy|reasoner|405b)\b/.test(s)) tier = 1;
+    else if (/\b(?:mini|nano|lite|tiny|8b)\b/.test(s)) tier = -2;
+    else if (/\b(?:flash|turbo|air|fast|small)\b/.test(s)) tier = -1;
+  }
+
+  let effort = 0;
+  if (/\bxhigh\b|\bthinking\b/.test(s)) effort = 0.35;
+  else if (/\bhigh\b/.test(s)) effort = 0.2;
+  else if (/\bmedium\b/.test(s)) effort = -0.1;
+  else if (/\blow\b|:free\b|-free\b/.test(s)) effort = -0.3;
+
+  const idealSlot = Math.max(-2, Math.min(2, tier + (effort >= 0.2 ? 1 : effort <= -0.2 ? -1 : 0)));
+  return { tier, version: parseModelVersion(s), effort, idealSlot };
+}
+
+function compareStrengthDesc(a, b) {
+  return (b.profile.tier - a.profile.tier)
+    || (b.profile.version - a.profile.version)
+    || (b.profile.effort - a.profile.effort)
+    || a.name.localeCompare(b.name);
+}
+
+/**
+ * Signature color, label, and shipped icon metadata for each coding agent.
+ * First-party agents match their parent vendor's model color (Anthropic, OpenAI,
+ * Google, DeepSeek); independent agents use their own OKLCH-balanced brand accents.
+ */
 export const AGENT_META = {
   claude: { label: "Claude Code", color: "#df7a57", icon: "icons/claude.svg", mono: false },
   codex: { label: "Codex", color: "#b6bfe8", icon: "icons/codex.svg", mono: false },
-  antigravity: { label: "Antigravity", color: "#4f8ef7", icon: "icons/antigravity.svg", mono: false },
-  pi: { label: "Pi", color: "#9a70e8", icon: "icons/pi.svg", mono: true },
-  opencode: { label: "OpenCode", color: "#32b5c4", icon: "icons/opencode.svg", mono: true },
-  copilot: { label: "Copilot", color: "#e0a43b", icon: "icons/copilot.svg", mono: true },
-  dsh: { label: "DSH", color: "#df6b94", icon: "icons/dsh-tui.svg", mono: true },
-  cursor: { label: "Cursor", color: "#63a4d8", icon: "icons/cursor.svg", mono: true },
-  gemini: { label: "Gemini CLI", color: "#79abfa", icon: "icons/gemini.svg", mono: true },
+  antigravity: { label: "Antigravity", color: "#38be84", icon: "icons/antigravity.svg", mono: false },
+  pi: { label: "Pi", color: "#c07be3", icon: "icons/pi.svg", mono: true },
+  dsh: { label: "DSH", color: "#5b8cf5", icon: "icons/dsh-tui.svg", mono: true },
+  opencode: { label: "OpenCode", color: "#30b8c5", icon: "icons/opencode.svg", mono: true },
+  copilot: { label: "Copilot", color: "#8a72ec", icon: "icons/copilot.svg", mono: true },
+  cursor: { label: "Cursor", color: "#e59b3c", icon: "icons/cursor.svg", mono: true },
+  gemini: { label: "Gemini CLI", color: "#4cc88f", icon: "icons/gemini.svg", mono: true },
+  workbuddy: { label: "WorkBuddy", color: "#42a0e8", icon: "icons/agent.svg", mono: true },
 };
 
 /** Balanced categorical palette for projects across dark and light themes. */
@@ -109,21 +239,42 @@ export function projectColorMap(keys) {
 
 export function modelColorMap(models) {
   const map = new Map();
-  const counts = new Map();
+  const byVendor = new Map();
   let fallbackIndex = 0;
+
   for (const name of models ?? []) {
+    if (map.has(name)) continue;
     if (name === "Other") {
       map.set(name, OTHER_CHART_COLOR);
       continue;
     }
     const vendor = VENDOR_CHART_PALETTES.find((v) => v.re.test(name));
-    if (vendor) {
-      const slot = counts.get(vendor.id) ?? 0;
-      counts.set(vendor.id, slot + 1);
-      map.set(name, vendor.colors[slot % vendor.colors.length]);
-    } else {
+    if (!vendor) {
       map.set(name, FALLBACK_CHART_COLORS[fallbackIndex % FALLBACK_CHART_COLORS.length]);
       fallbackIndex += 1;
+      continue;
+    }
+    let group = byVendor.get(vendor.id);
+    if (!group) {
+      group = { vendor, items: [] };
+      byVendor.set(vendor.id, group);
+    }
+    if (!group.items.some((item) => item.name === name)) {
+      group.items.push({ name, profile: modelStrengthProfile(vendor.id, name) });
+    }
+  }
+
+  for (const { vendor, items } of byVendor.values()) {
+    items.sort(compareStrengthDesc);
+    // Anchor on the strongest mainstream model (idealSlot === 0), or the strongest
+    // present model otherwise, then step contiguously with no gaps so same-vendor
+    // models read as one cohesive color with a subtle observable edge when adjacent.
+    const foundZero = items.findIndex((item) => item.profile.idealSlot === 0);
+    const anchorIdx = foundZero >= 0 ? foundZero : 0;
+    for (let i = 0; i < items.length; i += 1) {
+      map.set(items[i].name, shadeVendorColor(vendor.base, anchorIdx - i, {
+        strongerLighter: vendor.strongerLighter,
+      }));
     }
   }
   return map;

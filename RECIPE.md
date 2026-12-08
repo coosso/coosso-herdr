@@ -121,13 +121,15 @@ sidebar footer height so their top borders form one continuous line, with a
 - `layouts/coosso-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
   with one block added at the end of the `work` column:
   `{ "id": "usage-monitor", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-monitor" } }`.
-- Herdr's shipped mods: `sheet-side`, `files`, `changes`.
+- Herdr's shipped mods: `sheet-side`, `sheet-pane`, `files`, `changes`.
 - The Space Sidebar's tab strip is forked from Herdr Desktop `sheet-tabs`
   at `4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e` (v0.1.20). Unnamed tabs
   and their Agents rows use the latest submitted prompt title from their
   terminals, when available. Codex titles are read from the local session and do not
-  require changing Codex settings. Other supported agents publish only the
-  short display text as a Herdr core terminal label.
+  require changing Codex settings. Other supported agents publish display
+  text as a Herdr core terminal label. The active tab shows the newest
+  message from its panes in the existing bottom terminal padding, in a single
+  line clipped to the available width.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`
