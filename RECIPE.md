@@ -99,6 +99,12 @@ sidebar footer height so their top borders form one continuous line, with a
       tooltip), KPI band (Tokens, Cost, Turns, Active time, Cache hit),
       Agent-stacked project mini-trend, clickable Agent & Model breakdowns, and
       Agent-filterable recent sessions.
+  - **Self-contained interactive HTML export**: the `Export` button writes a
+    single offline `.html` snapshot (`usage-monitor-<timestamp>.html`) bundling
+    the static ledger data, frozen Limits cards, inline SVG brand/agent icons,
+    and the same analytics/chart/i18n modules—supporting all interactive filters,
+    time ranges, metrics, heatmap modes/day selection, pagination, drill-downs,
+    cache toggle, language switch, and dark/light theme in any browser.
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
     `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
@@ -131,6 +137,13 @@ sidebar footer height so their top borders form one continuous line, with a
   text as a Herdr core terminal label. The pane header, forked from
   `sheet-pane` at the same release, shows the message preview beside the
   agent and caps the width of the path and branch on the right.
+- The independent Session Fork mod provides a Tab context menu for Space
+  Sidebar and a command palette action for the selected Tab in any layout.
+  It uses the focused or first agent pane and selects the native fork
+  immediately to the right in the same Space. Its separate Pi extension
+  publishes the saved session reference. Codex and Antigravity use local
+  process lookups on macOS and Linux. Space Sidebar uses the standard Herdr
+  Tab menu when Session Fork is disabled.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`

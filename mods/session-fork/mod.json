@@ -1,0 +1,8 @@
+{
+  "title": "Session Fork",
+  "place": "none",
+  "overlay": { "width": 268 },
+  "palette": [
+    { "title": "Fork conversation", "command": "mod.open", "args": { "name": "session-fork" }, "words": "branch duplicate agent session" }
+  ]
+}

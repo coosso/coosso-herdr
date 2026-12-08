@@ -55,6 +55,20 @@ The pane header shows a one-line preview beside the agent on the left. The
 path and branch sit on the right, share a width limit, and appear in full on hover.
 Double-click a tab to set a fixed name, or clear that name to use automatic titles again.
 
+### Session Fork
+
+Right-click a Tab and choose **Fork conversation** to inherit the agent's saved
+conversation in an independent Tab immediately to the right. In other layouts,
+use **Fork conversation** from Herdr's command palette to fork the selected
+Tab. When a Tab has multiple agents, Herdr uses its focused agent or the first
+agent pane. The Space Sidebar uses Herdr's standard Tab menu when Session Fork
+is disabled.
+
+Session Fork supports local Claude Code and Pi sessions, and local Codex and
+Antigravity CLI sessions on macOS and Linux. For Pi, run
+`node ~/.config/herdr-app/mods/session-fork/install-pi-extension.mjs` after
+syncing. Run `/reload` in Pi sessions that are already open.
+
 To install only the Space Sidebar mod, copy `mods/space-sidebar/` into
 `~/.config/herdr-app/mods/`. Set the Spaces block of your layout to use
 `"mod": "space-sidebar"` with `"props": { "part": "spaces" }`.

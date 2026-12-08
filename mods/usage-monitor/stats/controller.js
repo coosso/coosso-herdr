@@ -8,7 +8,6 @@ import {
   PALETTES,
   THIS_COMPUTER,
   clampRefreshSeconds,
-  dashboardMarkdown,
   dayKey,
   dayLabel,
   formatBytes,
@@ -890,14 +889,10 @@ export default class StatsController {
     return this.loading || this.saving;
   }
 
-  dashboardCurrent() {
-    return Boolean(this.dashboard)
-      && this.dashboardKey === presentationKey(this.snapshot, this.dashboardOptions());
-  }
-
   exportReady() {
-    return !this.closed && this.dashboardCurrent() && !this.exporting && !this.busy()
-      && !this.dashboardPending && !this.dashboardQueued;
+    // Stay enabled whenever a dashboard is loaded so switching tabs, filters,
+    // or selections never flickers the Export button into a brief disabled state.
+    return !this.closed && Boolean(this.dashboard) && Boolean(this.nodeBinary) && !this.exporting && !this.saving;
   }
 
   resolveRuntime(cx) {
@@ -1508,21 +1503,132 @@ export default class StatsController {
     });
   }
 
-  exportMarkdown(cx) {
+  exportLimitsSnapshot(prefs) {
+    const model = cardModel(limitStates(), nowS(), this.providers, prefs, null);
+    if (!model.groups.length) return null;
+    const monoIds = new Set(this.providers.filter((p) => p.oneColorGlyph).map((p) => p.id));
+    const monoIcons = new Set(this.providers.filter((p) => p.oneColorGlyph && p.icon).map((p) => p.icon));
+    return {
+      sections: quotaSections(model.groups, prefs).map(({ label, cards }) => ({
+        label,
+        cards: cards.map((g) => ({
+          providerId: g.providerId,
+          name: g.name,
+          icon: g.icon,
+          mono: monoIds.has(g.providerId) || monoIcons.has(g.icon),
+          plan: g.plan ?? null,
+          active: Boolean(g.active),
+          kind: g.kind,
+          balance: g.balance ?? null,
+          valueLabel: g.valueLabel ?? null,
+          status: g.status ?? "",
+          failed: Boolean(g.failed),
+          dim: Boolean(g.dim),
+          age: g.age ?? null,
+          today: g.today ?? null,
+          week: g.week ?? null,
+          rows: (g.rows ?? []).map((r) => ({
+            id: r.id,
+            long: r.long,
+            fill: r.fill,
+            tick: r.tick ?? null,
+            level: r.level,
+            percent: r.percent,
+            left: r.left,
+            detail: r.detail ?? "",
+            hint: r.hint ?? null,
+          })),
+        })),
+      })),
+    };
+  }
+
+  exportHtml(cx) {
     if (!this.exportReady()) return;
     const now = new Date();
-    const markdown = dashboardMarkdown(this.dashboard, { now });
+    const prefs = effectivePrefs(savedPrefs(), props());
+    const lang = prefs.language ?? "en";
+    const s = tr(lang);
+    const t = theme();
+    const c = tokens(t);
+    const dark = isDarkTheme(c);
+    const foldIds = ["section:subscriptions", "section:stats", "section:models", "section:agents", "section:projects"];
+    const folded = foldIds.filter((id) => this.sectionFolded(id));
+    const presenter = this.presenterPath();
+    const store = this.storePath();
+    const nodeBinary = this.nodeBinary;
+    const userHome = home();
+    const herdrHome = appHome();
     this.exporting = true;
     cx.notify();
     this.exportTask = cx.spawn(async (exportCx) => {
       let failure = null;
       let savedPath = null;
       try {
-        const folder = await pickFolder({ prompt: "Export" });
-        if (!folder) return;
+        const folder = await pickFolder({ prompt: s("exportBtn") });
+        if (!folder || this.closed) return;
         const base = String(folder).replace(/[\\/]+$/, "");
-        savedPath = `${base}/usage-monitor-${exportStamp(now)}.md`;
-        await writeTextFile(savedPath, markdown, null);
+        savedPath = `${base}/usage-monitor-${exportStamp(now)}.html`;
+        const exportOptions = {
+          exportedAt: now.toISOString(),
+          limits: this.exportLimitsSnapshot(prefs),
+          initial: {
+            lang,
+            dark,
+            includeCache: this.dashboard?.includeCache ?? (this.snapshot?.config?.includeCache !== false),
+            folded,
+            today: this.dashboard?.today ?? todayKey(),
+            selectedDay: this.selectedDay,
+            period: this.period,
+            heatmapMode: this.heatmapMode,
+            modelMetric: this.modelMetric,
+            filters: { ...this.filters },
+            machineFilter: this.machineFilter ?? "all",
+            modelMachineFilter: this.modelMachineFilter ?? "all",
+            agentMachineFilter: this.agentMachineFilter ?? "all",
+            agentPeriod: this.agentPeriod,
+            agentMetric: this.agentMetric,
+            agentProjectFilter: this.agentProjectFilter,
+            agent: this.agent ?? this.dashboard?.agents?.selected ?? null,
+            projectMachineFilter: this.projectMachineFilter ?? "all",
+            projectPeriod: this.projectPeriod,
+            projectMetric: this.projectMetric,
+            projectAgentFilter: this.projectAgentFilter,
+            project: this.project ?? this.dashboard?.projects?.selected ?? null,
+            theme: {
+              canvas: c.canvas,
+              card: c.card,
+              secondary: c.secondary,
+              muted: c.muted,
+              subtle: c.subtle,
+              selected: c.selected,
+              popover: c.popover,
+              border: c.border,
+              text: c.text,
+              mutedForeground: c.mutedForeground,
+              dim: c.dim,
+              accent: c.accent,
+              done: c.done,
+              warn: t.ansi3 ?? c.accent,
+              destructive: c.destructive,
+            },
+          },
+        };
+        const result = await exec(nodeBinary, [
+          presenter,
+          "export-html",
+          "--store",
+          store,
+          "--home",
+          userHome,
+          "--app-home",
+          herdrHome,
+          "--out",
+          savedPath,
+          "--options",
+          JSON.stringify(exportOptions),
+        ]);
+        if (result.code !== 0) throw new Error(resultError(result));
       } catch (error) {
         failure = error;
       } finally {
@@ -1530,9 +1636,17 @@ export default class StatsController {
           this.exporting = false;
           this.exportTask = null;
           if (failure) {
-            notify({ title: "Could not export Usage Monitor stats", body: sanitizeError(failure), level: "error" });
+            notify({
+              title: lang === "zh" ? "导出 Usage Monitor HTML 失败" : "Could not export Usage Monitor HTML",
+              body: sanitizeError(failure),
+              level: "error",
+            });
           } else if (savedPath) {
-            notify({ title: "Usage Monitor stats exported", body: savedPath, level: "success" });
+            notify({
+              title: lang === "zh" ? "Usage Monitor HTML 已导出" : "Usage Monitor HTML exported",
+              body: savedPath,
+              level: "success",
+            });
           }
           exportCx.notify();
         }
@@ -2311,7 +2425,7 @@ export default class StatsController {
         .when(!this.showSettings, (el) => el.child(button(
           "stats-export",
           this.exporting ? s("exporting") : s("exportBtn"),
-          (_event, clickCx) => this.exportMarkdown(clickCx),
+          (_event, clickCx) => this.exportHtml(clickCx),
           c,
           { disabled: !this.exportReady(), variant: "outline" },
         )))

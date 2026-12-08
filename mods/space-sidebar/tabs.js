@@ -273,7 +273,17 @@ export default class Tabs {
           if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (e, cx) => {
+          cx.stop_propagation();
+          const at = { x: e.position.x, y: e.position.y };
+          const target = { id: c.id, space: space.id };
+          cx.spawn(async () => {
+            const fork = await readTextFile(appHome() + "/mods/session-fork/mod.json").catch(() => null);
+            openOverlay(fork
+              ? { mod: "session-fork", kind: "popup", width: 268, at, props: { target } }
+              : { mod: "menu", kind: "popup", width: 200, at, props: { tab: "tab", target } });
+          });
+        })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))

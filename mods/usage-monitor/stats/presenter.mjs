@@ -6,7 +6,7 @@
 // populated by incremental native log ingestors + an optional strict read-only
 // CC Switch bridge + v2 WebDAV monthly shard sync.
 import { realpathSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import {
   leaderboard,
 } from "./analytics.js";
 import { readCommittedSnapshot } from "./collector.mjs";
+import { buildDashboardHtml } from "./export-html.mjs";
 import { deriveProjects, isRollupSession, projectList } from "./projects.js";
 import { agentList, deriveAgents } from "./agents.js";
 import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
@@ -40,6 +41,7 @@ function usage() {
     "  presenter.mjs prepare --store <file> [--options <json>]",
     "  presenter.mjs status --store <file> [--options <json>]",
     "  presenter.mjs popover --store <file> --home <dir> [--options <json>]",
+    "  presenter.mjs export-html --store <file> --home <dir> --out <file> [--app-home <dir>] [--options <json>]",
     "  presenter.mjs bundle",
   ].join("\n");
 }
@@ -53,7 +55,7 @@ function parseArgs(argv) {
       options.help = true;
       continue;
     }
-    const match = /^--(store|home|config|options)(?:=(.*))?$/.exec(arg);
+    const match = /^--(store|home|config|options|out|app-home)(?:=(.*))?$/.exec(arg);
     if (!match) throw new Error(`unknown argument ${arg}`);
     const key = match[1];
     let value = match[2];
@@ -389,7 +391,7 @@ export async function run(argv, environment = {}) {
     const bundle = await buildRemoteBundle(path.dirname(fileURLToPath(import.meta.url)));
     return { exitCode: 0, stdout: `${JSON.stringify(bundle)}\n`, stderr: "" };
   }
-  if (!["snapshot", "configure", "prepare", "status", "popover"].includes(command)) {
+  if (!["snapshot", "configure", "prepare", "status", "popover", "export-html"].includes(command)) {
     return { exitCode: 2, stdout: "", stderr: `unknown command ${command}\n${usage()}\n` };
   }
   if (!options.store) {
@@ -398,10 +400,35 @@ export async function run(argv, environment = {}) {
   if (command === "configure" && options.config === undefined) {
     return { exitCode: 2, stdout: "", stderr: "--config is required\n" };
   }
+  if (command === "export-html" && !options.out) {
+    return { exitCode: 2, stdout: "", stderr: "--out is required\n" };
+  }
 
   const storePath = path.resolve(options.store);
   const home = path.resolve(options.home ?? environment.home ?? os.homedir());
   const dashboardOptions = parseOptions(options.options);
+
+  if (command === "export-html") {
+    const base = await loadLedgerSnapshot(storePath, home, { ingest: false });
+    const snapshot = await withMachines(base, storePath);
+    const outPath = path.resolve(options.out);
+    const appHome = options["app-home"]
+      ? path.resolve(options["app-home"])
+      : path.resolve(path.dirname(storePath), "../..");
+    const modDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const html = await buildDashboardHtml({
+      snapshot,
+      limits: dashboardOptions.limits ?? null,
+      initial: dashboardOptions.initial ?? {},
+      exportedAt: dashboardOptions.exportedAt ?? new Date().toISOString(),
+    }, { modDir, appHome });
+    await writeFile(outPath, html, "utf8");
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify({ ok: true, path: outPath, bytes: Buffer.byteLength(html, "utf8") })}\n`,
+      stderr: "",
+    };
+  }
 
   if (command === "popover") {
     const dayStartHour = dashboardOptions.dayStartHour;

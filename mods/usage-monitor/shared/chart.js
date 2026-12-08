@@ -145,13 +145,14 @@ function compareStrengthDesc(a, b) {
 
 /**
  * Signature color, label, and shipped icon metadata for each coding agent.
- * First-party agents match their parent vendor's model color (Anthropic, OpenAI,
- * Google, DeepSeek); independent agents use their own OKLCH-balanced brand accents.
+ * Agent colors are kept separate from model vendor colors where appropriate
+ * (e.g. Antigravity keeps its blue accent `#4f8ef7`, while Google/Gemini models
+ * use green `#38be84`).
  */
 export const AGENT_META = {
   claude: { label: "Claude Code", color: "#df7a57", icon: "icons/claude.svg", mono: false },
   codex: { label: "Codex", color: "#aab0d2", icon: "icons/codex.svg", mono: false },
-  antigravity: { label: "Antigravity", color: "#38be84", icon: "icons/antigravity.svg", mono: false },
+  antigravity: { label: "Antigravity", color: "#4f8ef7", icon: "icons/antigravity.svg", mono: false },
   pi: { label: "Pi", color: "#c07be3", icon: "icons/pi.svg", mono: true },
   dsh: { label: "DSH", color: "#5b8cf5", icon: "icons/dsh-tui.svg", mono: true },
   opencode: { label: "OpenCode", color: "#30b8c5", icon: "icons/opencode.svg", mono: true },
