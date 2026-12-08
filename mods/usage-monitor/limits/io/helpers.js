@@ -4,7 +4,7 @@ import { runSh } from "./sh.js";
 import { KEY_BINDINGS, codexBinding, sessionReadResult } from "../lib/session-binding.js";
 import { isApiQuota } from "../lib/quota-groups.js";
 import { apiVendorOf } from "../lib/api-accounts.js";
-import { detectNodeBinary, parseRuntimeNode } from "../../stats/runtime.mjs";
+import { detectNodeBinary, isSupportedNodeVersion, parseRuntimeNode } from "../../stats/runtime.mjs";
 import { MOD } from "../../shared/mod.js";
 
 const SPEND_HELPER_DEADLINE_MS = 15 * 1000;
@@ -65,10 +65,12 @@ export async function readTerminalSession(terminal, { claudeDirs = [], numbers =
     const pid = info.foreground?.pid;
     if (!app || !pid || (!numbers && app !== CLAUDE_MODE)) return NO_SESSION;
     const binding = bindingFor(app, terminal, pid);
-    const args = [helperPath("helpers/session.sh"), app, String(pid)];
-    if (binding) args.push(binding.id, binding.identity);
-    if (app === CLAUDE_MODE) args.push(...claudeDirs);
-    const result = await runSh(args, { timeout: SESSION_HELPER_DEADLINE_MS });
+    const options = { timeout: SESSION_HELPER_DEADLINE_MS };
+    const result = app === "codex"
+      ? await exec(await resolveNodeBinary(), [
+        "--no-warnings", helperPath("helpers/codex-session.mjs"), String(pid), binding?.id ?? "", binding?.identity ?? "",
+      ], options)
+      : await runSh([helperPath("helpers/session.sh"), app, String(pid), ...claudeDirs], options);
     return sessionReadResult(result, app, binding, pid, folderName(info.cwd));
   } catch {
     return NO_SESSION;
@@ -96,6 +98,19 @@ async function resolveNodeBinary() {
     exec,
   });
   return cachedNodeBinary;
+}
+
+export async function runGithubUpdater(timeout) {
+  let node;
+  try {
+    node = await resolveNodeBinary();
+    const version = await exec(node, ["--version"], { timeout: 3000 });
+    if (version.code !== 0 || !isSupportedNodeVersion(version.stdout)) return { status: "missing-node" };
+  } catch {
+    return { status: "missing-node" };
+  }
+  const result = await exec(node, [helperPath("helpers/github-update.mjs"), "update", appHome()], { timeout });
+  return result.code === 0 ? JSON.parse(result.stdout) : { status: "failed" };
 }
 
 function ledgerDataDir() {

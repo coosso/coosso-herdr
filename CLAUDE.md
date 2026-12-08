@@ -23,9 +23,9 @@ RECIPE.md                 the brief another agent can rebuild this from (officia
 layouts/coosso-herdr.json  the layout; started as a copy of Herdr's shipped main.json
 mods/<name>/              mods I forked or wrote; each folder is the mod itself,
                           as it sits in ~/.config/herdr-app/mods/<name>/
-sync.sh                   macOS entry point for sync.py
-sync.py                   Python installer used by sync.sh
-sync.ps1                  PowerShell installer for Windows
+sync.mjs                  Node.js installer for layouts, mods, and the optional profile
+sync.sh                   macOS entry point for sync.mjs
+sync.ps1                  Windows entry point for sync.mjs
 ```
 
 `mods/<name>/` folders may become separate repos later; keep each one

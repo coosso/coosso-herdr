@@ -1,4 +1,5 @@
-import { appHome, checking, exec, readTextFile, setShared, shared } from "herdr";
+import { appHome, checking, readTextFile, setShared, shared } from "herdr";
+import { runGithubUpdater } from "../limits/io/helpers.js";
 import { MOD } from "./mod.js";
 
 const AUTO = "usage-monitor.githubUpdate.auto";
@@ -37,21 +38,6 @@ export function loadGithubUpdateStatus(cx) {
   });
 }
 
-async function updateFromGithub() {
-  const directory = appHome();
-  const args = ["-B", `${directory}/mods/${MOD}/helpers/github_update.py`, "--home", directory];
-  for (const [python, prefix] of [["python3", []], ["py", ["-3"]], ["python", []]]) {
-    let version;
-    try { version = await exec(python, [...prefix, "--version"], { timeout: 3000 }); }
-    catch { continue; }
-    const minor = /Python 3\.(\d+)/.exec(`${version.stdout}${version.stderr}`);
-    if (version.code !== 0 || !minor || Number(minor[1]) < 8) continue;
-    const result = await exec(python, [...prefix, ...args], { timeout: UPDATE_TIMEOUT_MS - 10000 });
-    return result.code === 0 ? JSON.parse(result.stdout) : { status: "failed" };
-  }
-  return { status: "missing-python" };
-}
-
 export function checkGithubUpdate(cx, manual = true) {
   const { auto, busy, result } = githubUpdateState();
   if (checking()) return;
@@ -63,7 +49,9 @@ export function checkGithubUpdate(cx, manual = true) {
     let reply;
     try {
       const last = manual ? null : await diskStatus();
-      reply = last?.checkedAt && started - last.checkedAt < CHECK_EVERY_MS ? last : await updateFromGithub();
+      reply = last?.checkedAt && started - last.checkedAt < CHECK_EVERY_MS
+        ? last
+        : await runGithubUpdater(UPDATE_TIMEOUT_MS - 10000);
     } catch {
       reply = { status: "failed" };
     }

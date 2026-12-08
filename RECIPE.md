@@ -153,15 +153,15 @@ sidebar footer height so their top borders form one continuous line, with a
 Usage Monitor has a GitHub update control under **Settings → Sync & Sources**.
 It updates the installed `usage-monitor` mod from this repository’s `main`
 branch. Automatic checks run every 15 minutes while the mod is running when
-enabled. Git and Python 3.8 or later must be on Herdr’s PATH. The updater
-validates the candidate with `herdr-app check`, retains the previous mod copy,
+enabled. The updater uses Usage Monitor’s Node.js 22.15+ runtime and Git on
+Herdr’s PATH. It validates the candidate with `herdr-app check`, retains the previous mod copy,
 and protects locally edited or diverged installations. The repository sync
 script records the installed version. Usage data and API keys stay in Herdr’s
 data directory.
 
 - Herdr reads layouts and mods from its configuration directory. Run
-  `./sync.sh` on macOS or `.\sync.ps1` on Windows after a change. The scripts
-  copy files because Herdr doesn't load a mod's own SVGs through a symlink.
+  `node sync.mjs` after a change. The `./sync.sh` and `.\sync.ps1` wrappers
+  call the same installer, which copies mod files and checks them with Herdr.
 - Herdr's `main` changes with Herdr releases; this copy doesn't follow it.
 - Mods synced from here must not stay linked in Mod Manager: its updater and
   the repository sync script would overwrite each other.
@@ -170,7 +170,7 @@ data directory.
 
 ## Done when
 
-- `node --test mods/mod-manager/test/*.test.js mods/usage-monitor/test/*.test.*` passes.
+- `node --test test/*.test.mjs mods/mod-manager/test/*.test.js mods/usage-monitor/test/*.test.*` passes.
 - The platform's sync script reports no errors and `herdr-app status` shows `"errors": []`.
 - `herdr-app do layout.switch '{"name":"coosso-herdr"}'` shows the bottom
   `usage-monitor` bar with live Limits and compact Stats, and both the full

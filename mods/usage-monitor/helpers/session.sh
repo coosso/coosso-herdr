@@ -116,7 +116,7 @@ opencode() {
 
 case "$app" in
   claude) shift 2; claude "$@" ;;
-  codex) exec python3 -I "$here/codex-session.py" "$pid" "${3:-}" "${4:-}" ;;
+  codex) exec node --no-warnings "$here/codex-session.mjs" "$pid" "${3:-}" "${4:-}" ;;
   opencode) opencode ;;
   pi) pi ;;
   *) exit "$NO_READING" ;;

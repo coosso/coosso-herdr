@@ -537,7 +537,7 @@ function githubUpdateCard(c, lang, s, { auto, busy, result }, act) {
     diverged: "githubUpdateDiverged",
     "local-changes": "githubUpdateLocalChanges",
     "missing-git": "githubUpdateMissingGit",
-    "missing-python": "githubUpdateMissingPython",
+    "missing-node": "githubUpdateMissingNode",
     "validation-failed": "githubUpdateValidationFailed",
     "unknown-install": "githubUpdateUnknownInstall",
     incompatible: "githubUpdateIncompatible",
