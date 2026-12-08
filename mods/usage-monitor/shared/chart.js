@@ -8,7 +8,7 @@ import { clampDayStartHour, dayLabel, parseDay } from "../stats/analytics.js";
 // darker or lighter along the exact same OKLCH hue according to model strength.
 export const VENDOR_CHART_PALETTES = [
   { id: "anthropic", re: /claude|opus|sonnet|haiku|fable/i, base: "#df7a57", strongerLighter: false },
-  { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, base: "#b6bfe8", strongerLighter: true },
+  { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, base: "#aab0d2", strongerLighter: true },
   { id: "google", re: /gemini|gemma/i, base: "#38be84", strongerLighter: false },
   { id: "deepseek", re: /deepseek/i, base: "#5b8cf5", strongerLighter: false },
   { id: "zhipu", re: /glm|zhipu|chatglm/i, base: "#30b8c5", strongerLighter: false },
@@ -22,7 +22,7 @@ export const VENDOR_CHART_PALETTES = [
 export const FALLBACK_CHART_COLORS = ["#63a4d8", "#75b78a", "#c99b52", "#b47ec9", "#d47676", "#5eb5b0"];
 export const OTHER_CHART_COLOR = "#505b6d";
 
-const OKLCH_STEP_L = 0.034;
+const OKLCH_STEP_L = 0.036;
 
 function hexToRgb(hex) {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -150,7 +150,7 @@ function compareStrengthDesc(a, b) {
  */
 export const AGENT_META = {
   claude: { label: "Claude Code", color: "#df7a57", icon: "icons/claude.svg", mono: false },
-  codex: { label: "Codex", color: "#b6bfe8", icon: "icons/codex.svg", mono: false },
+  codex: { label: "Codex", color: "#aab0d2", icon: "icons/codex.svg", mono: false },
   antigravity: { label: "Antigravity", color: "#38be84", icon: "icons/antigravity.svg", mono: false },
   pi: { label: "Pi", color: "#c07be3", icon: "icons/pi.svg", mono: true },
   dsh: { label: "DSH", color: "#5b8cf5", icon: "icons/dsh-tui.svg", mono: true },

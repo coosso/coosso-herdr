@@ -38,20 +38,14 @@ test("the same title choice preserves manual names and short numeric prompts", (
   assert.equal(displayedTabTitle({ named: false, name: "1" }, undefined), null);
 });
 
-test("the message preview stays inside the bottom padding without adding a row", () => {
+test("the message preview returns to the top pane header", () => {
   const layout = JSON.parse(readFileSync(new URL("../layouts/coosso-herdr.json", import.meta.url), "utf8"));
   const block = (node, id) => node.id === id ? node : node.children?.map(child => block(child, id)).find(Boolean);
   for (const id of ["agents", "tabs"]) {
     assert.deepEqual(block(layout, id)?.content, { mod: "space-sidebar", props: { part: id } });
   }
-  const body = block(layout, "tab-body");
-  assert.equal(body?.type, "stack");
-  assert.deepEqual(body?.children?.map(child => child.id), ["main"]);
-  assert.deepEqual(body?.header, {
-    position: "bottom", height: 0,
-    content: { mod: "space-sidebar", props: { part: "prompt-footer" } },
-  });
+  assert.deepEqual(block(layout, "sheet")?.children?.map(child => child.id), ["main", "panel"]);
   const header = block(layout, "main")?.content?.pane?.header;
   assert.equal(header?.position ?? "top", "top");
-  assert.deepEqual(header?.content, { mod: "sheet-pane" });
+  assert.deepEqual(header?.content, { mod: "space-sidebar", props: { part: "pane" } });
 });

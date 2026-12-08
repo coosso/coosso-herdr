@@ -85,7 +85,7 @@ describe("unified popover summary & shared chart helpers", () => {
     ]);
     assert.equal(colors.get("claude-opus-5-5"), "#df7a57");
     assert.notEqual(colors.get("claude-sonnet-5-5"), "#df7a57");
-    assert.equal(colors.get("gpt-6.2-sol"), "#b6bfe8");
+    assert.equal(colors.get("gpt-6.2-sol"), "#aab0d2");
     assert.notEqual(colors.get("gpt-6.1-sol"), colors.get("gpt-6.2-sol"));
     assert.notEqual(colors.get("gpt-6.1-terra"), colors.get("gpt-6.1-sol"));
     assert.equal(colors.get("deepseek-v4-pro"), "#5b8cf5");

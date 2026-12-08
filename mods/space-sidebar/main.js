@@ -1,11 +1,11 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, panes, props, run, settings, shared, spaces, terminals, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import Tabs from "./tabs.js";
-import { CODEX_PROMPTS, latestTabPrompts } from "./prompt-title.mjs";
+import Pane from "./pane.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 export default class SpaceSidebar extends View {
@@ -16,6 +16,11 @@ export default class SpaceSidebar extends View {
     if (this.part === "tabs") {
       this.tabs = new Tabs();
       this.tabs.init(cx);
+      return;
+    }
+    if (this.part === "pane") {
+      this.pane = new Pane();
+      this.pane.init();
       return;
     }
     const persist = !checking();
@@ -152,28 +157,10 @@ export default class SpaceSidebar extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  promptFooter(t) {
-    const tab = spaces().find(space => space.active)?.tabs.find(tab => tab.active)?.id;
-    const shown = panes().filter(pane => pane.tab === tab);
-    const zoomed = shown.find(pane => pane.zoomed);
-    const hasTerminalPadding = zoomed ? Boolean(zoomed.terminal) : shown.every(pane => pane.terminal);
-    const padding = settings().terminal_padding?.[1] ?? 18;
-    if (!hasTerminalPadding || padding < 16) return div();
-    const prompt = latestTabPrompts(shown, terminals(), shared(CODEX_PROMPTS) ?? {}).get(tab);
-    if (!prompt) return div();
-    const lineHeight = Math.min(16, padding - 2);
-    // The zero-height stack header anchors the preview inside the terminal padding.
-    return div().relative().w_full().h(0).child(h_flex().id("tab-prompt-preview")
-      .absolute().bottom(2).left(14).right(14).h(lineHeight).gap(8).items_center().overflow_hidden()
-      .child(div().w(1).h(12).flex_none().bg(t.dim).opacity(0.4))
-      .child(div().min_w(0).flex_1().whitespace_nowrap().overflow_hidden()
-        .text_size(12.5).line_height(`${lineHeight}px`).text_color(t.muted).child(prompt.preview || prompt.title)));
-  }
-
   render(cx) {
     if (this.tabs) return this.tabs.render(cx);
+    if (this.pane) return this.pane.render();
     const t = theme();
-    if (this.part === "prompt-footer") return this.promptFooter(t);
     if (this.menu) return this.menu.render(t);
     const root = layout();
     const node = findNode(root, SIDEBAR.id);

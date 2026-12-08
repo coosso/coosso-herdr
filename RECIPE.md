@@ -55,7 +55,7 @@ sidebar footer height so their top borders form one continuous line, with a
   houses both views — clicking `Settings` or `← Back` (or the gear / open-tab
   buttons from the bottom bar) flips in place without spawning a second tab:
   - **Single-page foldable Dashboard sections** (`Limits` · `Overview` · `Models`
-    · `Projects` · `Agents`): each analytical angle is its own independently
+    · `Agents` · `Projects`): each analytical angle is its own independently
     foldable section (persisted in prefs) with its own right-aligned machine
     switcher when multiple machines are present, keeping every angle cleanly
     separated on one scrollable page:
@@ -63,7 +63,7 @@ sidebar footer height so their top borders form one continuous line, with a
     - **Overview** (`section:stats`): Lifetime KPIs, Tokens History heatmap
       (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, selected-day
       breakdown), and a 3-column aligned summary band (`Model Distribution` ·
-      `Active Projects` · `Agent Distribution`) with jump-arrow links (`Explore →`)
+      `Agent Distribution` · `Active Projects`) with jump-arrow links (`Explore →`)
       and clickable rows that auto-unfold and scroll straight to the matching
       section below.
     - **Models** (`section:models`): `All` / `Last 30 days` /
@@ -71,33 +71,34 @@ sidebar footer height so their top borders form one continuous line, with a
       `Tokens` / `Requests` / `Cost` metric switcher, `Top models` stacked
       chart, and uniform-height paginated 2-column Model Leaderboard (10
       models/page) with period-over-period change indicators.
+    - **Agents** (`section:agents`): `All` / `Last 30 days` / `Last 7 days` /
+      `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
+      `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
+      session events and historical daily rollups, annotated cleanly via inline
+      badge); **Agent Usage Trend** stacked chart with signature agent colors,
+      share comparison ribbon & read-only legend annotations; bottom-aligned
+      Master–Detail workspace with uniform-height pagination (6 agents/page
+      matched to the right detail panel, with zero-shift row selection and
+      inline `Composition & Mix` / `Trend & Sessions` switching, 5 items/page
+      per breakdown, and 5 sessions/page), efficiency KPIs (`Tokens / turn`,
+      Cache hit rate, Cost/req), 4-segment **Token Composition** bar (`Input` /
+      `Output` / `Cache write` / `Cache read` + reasoning), Model-stacked
+      mini-trend, clickable Top Projects & Models breakdowns, and recent
+      sessions.
     - **Projects** (`section:projects`): `All` / `Last 30 days` / `Last 7 days`
       / `Today` period switch, Agent filter dropdown, and `Tokens` / `Cost` /
       `Turns` / `Active` metric switcher; adaptive **Project Activity Trend**
       stacked chart with interactive proportional share ribbon; bottom-aligned
       Master–Detail workspace with uniform-height pagination (6 projects/page
-      on the left matched to the right detail panel, with inline `Breakdown &
-      Trend` / `Sessions` switching, 4 items/page per breakdown, and 8
-      sessions/page so switching items, pages, or sub-views never shifts layout
-      height), canonical project grouping (collapsing git
-      worktrees, `.venv`, `src`, `packages`, `mods`, and home/scratch
-      directories across OSes with inline merged-path badge & tooltip), KPI
-      band (Tokens, Cost, Turns, Active time, Cache hit), Agent-stacked project
-      mini-trend, clickable Agent & Model breakdowns, and Agent-filterable
-      recent sessions.
-    - **Agents** (`section:agents`): `All` / `Last 30 days` / `Last 7 days` /
-      `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
-      `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
-      session events and historical daily rollups, annotated cleanly via inline
-      badge); **Agent Usage Trend** stacked chart with signature agent colors &
-      share comparison ribbon; bottom-aligned Master–Detail workspace with
-      uniform-height pagination (6 agents/page matched to the right detail
-      panel, with inline `Composition & Mix` / `Trend & Sessions` switching, 5
-      items/page per breakdown, and 5 sessions/page), efficiency KPIs (`Tokens
-      / turn`, Cache hit rate, Cost/req), 4-segment **Token Composition** bar
-      (`Input` / `Output` / `Cache write` / `Cache read` + reasoning),
-      Model-stacked mini-trend, clickable Top Projects & Models breakdowns, and
-      recent sessions.
+      on the left matched to the right detail panel, with zero-shift row
+      selection and inline `Breakdown & Trend` / `Sessions` switching, 4
+      items/page per breakdown, and 8 sessions/page so switching items, pages,
+      or sub-views never shifts layout height), canonical project grouping
+      (collapsing git worktrees, `.venv`, `src`, `packages`, `mods`, and
+      home/scratch directories across OSes with inline merged-path badge &
+      tooltip), KPI band (Tokens, Cost, Turns, Active time, Cache hit),
+      Agent-stacked project mini-trend, clickable Agent & Model breakdowns, and
+      Agent-filterable recent sessions.
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
     `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
@@ -121,15 +122,15 @@ sidebar footer height so their top borders form one continuous line, with a
 - `layouts/coosso-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
   with one block added at the end of the `work` column:
   `{ "id": "usage-monitor", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-monitor" } }`.
-- Herdr's shipped mods: `sheet-side`, `sheet-pane`, `files`, `changes`.
+- Herdr's shipped mods: `sheet-side`, `files`, `changes`.
 - The Space Sidebar's tab strip is forked from Herdr Desktop `sheet-tabs`
   at `4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e` (v0.1.20). Unnamed tabs
   and their Agents rows use the latest submitted prompt title from their
   terminals, when available. Codex titles are read from the local session and do not
   require changing Codex settings. Other supported agents publish display
-  text as a Herdr core terminal label. The active tab shows the newest
-  message from its panes in the existing bottom terminal padding, in a single
-  line clipped to the available width.
+  text as a Herdr core terminal label. The pane header, forked from
+  `sheet-pane` at the same release, shows the message preview beside the
+  agent and caps the width of the path and branch on the right.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`

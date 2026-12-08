@@ -83,14 +83,14 @@ function projectRow(project, {
   ].filter(Boolean).join("\n");
 
   return h_flex().id(`ins-project-${project.key}`).w_full().h(PROJECT_ROW_H).flex_none()
-    .items_stretch().gap(8).pl(selected ? 6 : 9).pr(10).py(6)
+    .items_stretch().gap(7).pl(5).pr(10).py(6)
     .rounded(R.control).cursor_pointer().border_1()
     .border_color(selected ? c.border : c.card)
     .when(selected, (el) => el.bg(c.selected))
-    .when(!selected, (el) => el.hover((st) => st.bg(c.subtle)))
+    .when(!selected, (el) => el.hover((st) => st.bg(c.subtle).border_color(c.subtle)))
     .tooltip(pathTip)
     .on_click((_e, cx) => onSelect(project.key, cx))
-    .when(selected, (el) => el.child(div().w(3).flex_none().rounded_full().bg(color)))
+    .child(div().w(3).my(2).flex_none().rounded_full().when(selected, (el) => el.bg(color)))
     .child(v_flex().flex_1().min_w(0).justify_between()
       .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
         .child(h_flex().flex_1().min_w(0).items_center().gap(6)
@@ -98,23 +98,24 @@ function projectRow(project, {
           .child(div().min_w(0).truncate().text_size(12).font_medium().text_color(c.text).child(label)))
         .child(div().flex_none().text_size(12).font_semibold().text_color(c.text)
           .child(formatMetricValue(val, metric, lang))))
-      .child(h_flex().w_full().h(3).rounded_full().bg(c.muted).overflow_hidden()
+      .child(h_flex().w_full().h(3).rounded_full().bg(selected ? c.card : c.muted).overflow_hidden()
         .when(val > 0, (el) => el.child(div().h_full().flex_grow(val).rounded_full().bg(color)))
         .when(rest > 0, (el) => el.child(div().h_full().flex_grow(rest))))
       .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
         .child(h_flex().flex_1().min_w(0).items_center().gap(5)
           .children(shownAgents.map((id) => agentIcon(id, 11, c)))
           .when(extraAgents > 0, (el) => el.child(div().text_size(9).text_color(c.dim).child(`+${extraAgents}`)))
-          .child(div().min_w(0).truncate().text_size(T.label).text_color(c.dim)
+          .child(div().min_w(0).truncate().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
             .child(`${formatInt(project.sessions)} ${s("unitSessions")} · ${since(project.lastMs, lang)}`)))
-        .child(div().flex_none().text_size(T.label).text_color(c.dim)
+        .child(div().flex_none().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
           .child(`${secondaryValue(project, metric, lang)} · ${sharePct(project.share)}`))));
 }
 
 function directoryCard(projects, colorMap, ctx) {
-  const { c, lang, metric, select, projectsPage, setProjectsPage } = ctx;
+  const { c, lang, metric, select, selectedKey, projectsPage, setProjectsPage } = ctx;
   const s = tr(lang);
   const allList = projects.list ?? [];
+  const activeKey = selectedKey && allList.some((p) => p.key === selectedKey) ? selectedKey : projects.selected;
   const paged = paginate(allList, projectsPage, PROJECTS_PAGE_SIZE);
   const maxVal = allList[0]?.value ?? 0;
   const summary = projects.summary ?? {};
@@ -125,7 +126,7 @@ function directoryCard(projects, colorMap, ctx) {
 
   return card(c, G.md, G.xs).flex_1().justify_between()
     .child(v_flex().w_full().gap(G.xs)
-      .child(h_flex().w_full().items_center().justify_between().gap(G.sm).px(4).pb(G.xs)
+      .child(h_flex().w_full().items_center().justify_between().gap(G.sm).px(5).pb(G.xs)
         .child(cardHeader(
           s("projDirectoryTitle"),
           s("projAttributedNote").replace("{n}", formatInt(projects.count)),
@@ -134,7 +135,7 @@ function directoryCard(projects, colorMap, ctx) {
         .child(mutedText(formatMetricWithUnit(summary.attributedTotal ?? 0, metric, lang, { turnsLabel: true }), c)))
       .child(v_flex().w_full().h(listH).flex_none().gap(PROJECT_ROW_GAP)
         .children(paged.items.map((project) => projectRow(project, {
-          selected: project.key === projects.selected,
+          selected: project.key === activeKey,
           color: colorMap.get(project.key) ?? c.dim,
           metric,
           maxVal,
@@ -427,6 +428,7 @@ export function projectsBody(projects, ctx) {
     metric === "tokens" ? (projects.includeCache ? s("cacheIncluded") : s("cacheExcluded")) : null,
   ].filter(Boolean).join(" · ");
 
+  const activeKey = ctx.selectedKey && byKey.has(ctx.selectedKey) ? ctx.selectedKey : projects.selected;
   const trend = stackedTrendCard({
     id: "ins-projects-trend",
     title: s("projTrendTitle"),
@@ -440,7 +442,7 @@ export function projectsBody(projects, ctx) {
     lang,
     c,
     height: 112,
-    selectedKey: projects.selected,
+    selectedKey: activeKey,
     onSelect: ctx.select,
     showShareRibbon: true,
     turnsLabel: true,

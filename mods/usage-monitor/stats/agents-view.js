@@ -86,35 +86,37 @@ function agentRow(agent, {
   ].filter(Boolean).join("\n");
 
   return h_flex().id(`ins-agent-${agent.id}`).w_full().h(AGENT_ROW_H).flex_none()
-    .items_stretch().gap(8).pl(selected ? 6 : 9).pr(10).py(7)
+    .items_stretch().gap(7).pl(5).pr(10).py(7)
     .rounded(R.control).cursor_pointer().border_1()
     .border_color(selected ? c.border : c.card)
     .when(selected, (el) => el.bg(c.selected))
-    .when(!selected, (el) => el.hover((st) => st.bg(c.subtle)))
+    .when(!selected, (el) => el.hover((st) => st.bg(c.subtle).border_color(c.subtle)))
     .tooltip(tip)
     .on_click((_e, cx) => onSelect(agent.id, cx))
-    .when(selected, (el) => el.child(div().w(3).flex_none().rounded_full().bg(color)))
+    .child(div().w(3).my(2).flex_none().rounded_full().when(selected, (el) => el.bg(color)))
     .child(v_flex().flex_1().min_w(0).justify_between()
       .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
         .child(h_flex().flex_1().min_w(0).items_center().gap(8)
-          .child(h_flex().size(22).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
+          .child(h_flex().size(22).flex_none().rounded(R.control)
+            .bg(selected ? c.card : c.secondary).border_1().border_color(c.border)
             .items_center().justify_center()
             .child(agentIcon(agent.id, 13, c, { tinted: true })))
           .child(div().min_w(0).truncate().text_size(12.5).font_semibold().text_color(c.text).child(name)))
         .child(h_flex().flex_none().items_baseline().gap(5)
           .child(div().text_size(12.5).font_semibold().text_color(c.text).child(formatMetricValue(val, metric, lang)))
-          .child(div().text_size(T.label).text_color(c.dim).child(sharePct(agent.share)))))
-      .child(h_flex().w_full().h(4).rounded_full().bg(c.muted).overflow_hidden()
+          .child(div().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim).child(sharePct(agent.share)))))
+      .child(h_flex().w_full().h(4).rounded_full().bg(selected ? c.card : c.muted).overflow_hidden()
         .when(val > 0, (el) => el.child(div().h_full().flex_grow(val).rounded_full().bg(color)))
         .when(rest > 0, (el) => el.child(div().h_full().flex_grow(rest))))
-      .child(div().w_full().truncate().text_size(T.label).text_color(c.dim)
+      .child(div().w_full().truncate().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
         .child(secondaryAgentLine(agent, metric, lang))));
 }
 
 function agentDirectoryCard(agents, colorMap, ctx) {
-  const { c, lang, metric, select, agentsPage, setAgentsPage } = ctx;
+  const { c, lang, metric, select, selectedId, agentsPage, setAgentsPage } = ctx;
   const s = tr(lang);
   const list = agents.list ?? [];
+  const activeId = selectedId && list.some((a) => a.id === selectedId) ? selectedId : agents.selected;
   const paged = paginate(list, agentsPage, AGENTS_PAGE_SIZE);
   const maxVal = list[0]?.value ?? 0;
   const summary = agents.summary ?? {};
@@ -125,7 +127,7 @@ function agentDirectoryCard(agents, colorMap, ctx) {
 
   return card(c, G.md, G.xs).flex_1().justify_between()
     .child(v_flex().w_full().gap(G.xs)
-      .child(h_flex().w_full().items_center().justify_between().gap(G.sm).px(4).pb(G.xs)
+      .child(h_flex().w_full().items_center().justify_between().gap(G.sm).px(5).pb(G.xs)
         .child(cardHeader(
           s("agentDirectoryTitle"),
           s("agentCountSummary").replace("{n}", formatInt(list.length)),
@@ -134,7 +136,7 @@ function agentDirectoryCard(agents, colorMap, ctx) {
         .child(mutedText(formatMetricWithUnit(summary.totalValue ?? 0, metric, lang), c)))
       .child(v_flex().w_full().h(listH).flex_none().gap(AGENT_ROW_GAP)
         .children(paged.items.map((agent) => agentRow(agent, {
-          selected: agent.id === agents.selected,
+          selected: agent.id === activeId,
           color: colorMap.get(agent.id) ?? agentColor(agent.id),
           metric,
           maxVal,
@@ -408,8 +410,6 @@ export function agentsBody(agents, ctx) {
     lang,
     c,
     height: 112,
-    selectedKey: agents.selected,
-    onSelect: ctx.select,
     showShareRibbon: true,
     emptyText: s("agentNone"),
   });

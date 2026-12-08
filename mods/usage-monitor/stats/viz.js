@@ -225,6 +225,7 @@ export function shareRibbon({
 }) {
   const nonZero = (items ?? []).filter((item) => item.total > 0);
   if (!nonZero.length || total <= 0) return null;
+  const hasSelection = Boolean(onSelect) || selectedKey !== null;
 
   const ribbon = h_flex().w_full().h(8).gap(2).rounded_full().overflow_hidden().bg(c.muted)
     .children(nonZero.map((item) => {
@@ -238,15 +239,16 @@ export function shareRibbon({
           .on_click((_e, cx) => onSelect(item.key, cx)));
     }));
 
-  const legend = h_flex().w_full().flex_wrap().gap_x(G.md).gap_y(G.xs).items_center()
+  const legend = h_flex().w_full().flex_wrap()
+    .gap_x(hasSelection ? G.md : G.lg).gap_y(G.xs).items_center()
     .children(nonZero.map((item, idx) => {
       const color = colorMap.get(item.key) ?? OTHER_CHART_COLOR;
       const label = labelFor(item);
       const share = total > 0 ? item.total / total : 0;
       const active = selectedKey !== null && item.key === selectedKey;
       const interactive = Boolean(onSelect && item.key !== "Other");
-      return h_flex().id(`${id}-leg-${idx}`).items_center().gap(5).px(6).py(2).rounded(R.control)
-        .border_1().border_color(active ? c.border : c.card)
+      return h_flex().id(`${id}-leg-${idx}`).items_center().gap(5)
+        .when(hasSelection, (el) => el.px(6).py(2).rounded(R.control).border_1().border_color(active ? c.border : c.card))
         .when(active, (el) => el.bg(c.selected))
         .when(!active && interactive, (el) => el.cursor_pointer().hover((st) => st.bg(c.subtle)))
         .when(interactive, (el) => el.on_click((_e, cx) => onSelect(item.key, cx)))

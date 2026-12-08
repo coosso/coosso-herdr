@@ -2521,11 +2521,11 @@ export default class StatsController {
           .child(this.leaderboardCard(c, leaders, range))),
     });
 
-    if (derived.projects) {
-      sections.push({ key: "section:projects", element: this.projectsSection(c, derived.projects, showMachines) });
-    }
     if (derived.agents) {
       sections.push({ key: "section:agents", element: this.agentsSection(c, derived.agents, showMachines) });
+    }
+    if (derived.projects) {
+      sections.push({ key: "section:projects", element: this.projectsSection(c, derived.projects, showMachines) });
     }
     return sections;
   }
@@ -2662,8 +2662,8 @@ export default class StatsController {
 
     return h_flex().w_full().flex_wrap().gap(G.md).items_stretch()
       .child(modelsCard)
-      .child(projectsCard)
-      .child(agentsCard);
+      .child(agentsCard)
+      .child(projectsCard);
   }
 
   customFilterMenu(id, field, label, value, activeLabel, buildOptions, c, onPick) {
@@ -2798,8 +2798,12 @@ export default class StatsController {
           this.projectSessionsPage = page;
           clickCx.notify();
         },
+        selectedKey: this.project,
         select: (key, clickCx) => {
-          if (projects.selected === key) return;
+          const current = this.project && (projects.list ?? []).some((p) => p.key === this.project)
+            ? this.project
+            : projects.selected;
+          if (current === key) return;
           this.project = key;
           this.projectAgentsPage = 0;
           this.projectModelsPage = 0;
@@ -2929,8 +2933,12 @@ export default class StatsController {
           this.agentSessionsPage = page;
           clickCx.notify();
         },
+        selectedId: this.agent,
         select: (id, clickCx) => {
-          if (agents.selected === id) return;
+          const current = this.agent && (agents.list ?? []).some((a) => a.id === this.agent)
+            ? this.agent
+            : agents.selected;
+          if (current === id) return;
           this.agent = id;
           this.agentProjectsPage = 0;
           this.agentModelsPage = 0;
