@@ -1,6 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { CODEX_PROMPTS, displayedTabTitle, latestTabTitles } from "./prompt-title.mjs";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -11,8 +12,10 @@ export const groupedBySpace = () => shared("agents.sort") === "grouped";
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
 function labelsFor(list) {
+  const allPanes = panes();
+  const promptTitles = latestTabTitles(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
   const leads = new Map();
-  for (const pane of panes()) {
+  for (const pane of allPanes) {
     if (!pane.terminal) continue;
     const lead = leads.get(pane.tab);
     if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
@@ -30,8 +33,9 @@ function labelsFor(list) {
     const live = clean(lead?.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
-    const detail = /^\d+$/.test(label) ? null : label;
+    const title = displayedTabTitle(tab, promptTitles.get(a.tab));
+    const label = title ?? (tab ? (telling ? live : tab.name) : a.title || a.program?.name || "");
+    const detail = title === null && /^\d+$/.test(label) ? null : label;
     const key = JSON.stringify([a.space_name, detail]);
     seen.set(key, (seen.get(key) ?? 0) + 1);
     labels.set(a.address, { label, detail, key });
@@ -288,14 +292,14 @@ export class AgentList {
 
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
+    const titles = labelsFor(ordered.map(({ agent }) => agent));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
+      .tooltip(`${a.space_name} · ${titles.get(a.address).label}`).on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
-    const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {

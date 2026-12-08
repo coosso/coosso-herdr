@@ -1,6 +1,6 @@
 // Insights: a native, local-only usage dashboard. No DOM, no shell, no stored cx.
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Popup } from "gpui-base";
+import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Popup, ScrollHandle } from "gpui-base";
 import { exec, appHome, home, checking, theme, settings, nextCommand, panes, props, run, readTextFile, writeTextFile, pickFolder, notify, spaces, machines, shared, setShared } from "herdr";
 import { exists, mkdir, readdir, unlink, writeFile } from "fs/promises";
 import {
@@ -58,16 +58,27 @@ import {
 } from "./ui.js";
 import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
 import { DEFAULT_NODE, detectNodeBinary, parseRuntimeNode } from "./runtime.mjs";
-import { partColors, spendBody } from "./spend-view.js";
-import { spendMarkdown } from "./spend.js";
+import { PROJECTS_PAGE_SIZE, projectsBody } from "./projects-view.js";
+import { AGENTS_PAGE_SIZE, agentsBody } from "./agents-view.js";
+import { agentIcon, pagerBar, paginate, projectDisplayLabel, sharePct } from "./viz.js";
 import { MOD } from "../shared/mod.js";
 import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
-import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from "../shared/chart.js";
-import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel, windowTotalLabel } from "../shared/i18n.js";
+import {
+  OTHER_CHART_COLOR,
+  agentColor,
+  agentColorMap,
+  agentDisplayName,
+  chartBucketTitle,
+  chartXLabel,
+  modelColorMap,
+  projectColorMap,
+} from "../shared/chart.js";
+import { formatTooltipNumber, localizeLimitStatus, modelDisplayName, rangeLabel, tr, weeksSpanLabel, windowTotalLabel } from "../shared/i18n.js";
 import { renderUnifiedSettings } from "../shared/settings-view.js";
 import { checkGithubUpdate, githubUpdateState, loadGithubUpdateStatus, setGithubAutoUpdate } from "../shared/github-update.js";
 import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
+import { ago } from "../limits/lib/format.js";
 import { cardModel } from "../limits/lib/view.js";
 import { isApiQuota, quotaSections } from "../limits/lib/quota-groups.js";
 import { KEY_API_ACCOUNTS, apiVendorOf, removeApiAccount, saveApiAccount, setDefaultApiAccount, withApiAccounts } from "../limits/lib/api-accounts.js";
@@ -359,7 +370,17 @@ export function presentationKey(snapshot, options = {}) {
     year: options.year ?? null,
     heatmapMode: options.heatmapMode ?? "daily",
     modelMetric: options.modelMetric ?? "tokens",
-    spendPeriod: options.spendPeriod ?? "month",
+    modelMachine: options.modelMachine ?? "all",
+    projectMachine: options.projectMachine ?? "all",
+    projectPeriod: options.projectPeriod ?? "all",
+    projectMetric: options.projectMetric ?? "tokens",
+    projectAgent: options.projectAgent ?? "all",
+    project: options.project ?? null,
+    agentMachine: options.agentMachine ?? "all",
+    agentPeriod: options.agentPeriod ?? "all",
+    agentMetric: options.agentMetric ?? "tokens",
+    agentProject: options.agentProject ?? "all",
+    agent: options.agent ?? null,
     selectedDay: options.selectedDay ?? null,
     today: options.today ?? null,
   });
@@ -468,7 +489,7 @@ function changeColor(change, c) {
 
 function allLabelFor(field, lang = "en") {
   const s = tr(lang);
-  if (field === "source") return s("allSources");
+  if (field === "source") return s("allAgents");
   if (field === "provider") return s("allProviders");
   if (field === "model") return s("allModels");
   return s("allProjects");
@@ -476,10 +497,7 @@ function allLabelFor(field, lang = "en") {
 
 function facetLabel(field, value, config, lang = "en") {
   const s = tr(lang);
-  if (field === "source") {
-    const label = sourceLabel(value, config);
-    return value === "unknown" && label === "Unknown source" ? s("unknownSource") : label;
-  }
+  if (field === "source") return agentDisplayName(value, lang);
   if (field === "provider") return value === "unknown" ? s("unknownProvider") : value;
   if (field === "model") return value === "unknown" ? s("unknownModel") : value;
   return value === "unknown" ? s("unknownProject") : projectName(value);
@@ -553,9 +571,11 @@ export default class StatsController {
     this.loading = false;
     this.error = null;
     this.width = 960;
-    this.filters = { provider: "all", model: "all" };
+    this.filters = { source: "all", provider: "all", model: "all" };
     this.machineFilter = "all";
-    // Model usage keeps its own machine choice, separate from the stats above it.
+    // Each foldable analytical section keeps its own independent machine scope.
+    this.projectMachineFilter = "all";
+    this.agentMachineFilter = "all";
     this.modelMachineFilter = "all";
     this.remote = new Map();
     this.remoteRevision = 0;
@@ -571,7 +591,26 @@ export default class StatsController {
     this.heatmapMode = "daily";
     this.hoveredHeatCell = null;
     this.modelMetric = "tokens";
-    this.spendPeriod = "month";
+    this.leaderboardPage = 0;
+    this.projectPeriod = "all";
+    this.projectMetric = "tokens";
+    this.projectAgentFilter = "all";
+    this.project = null;
+    this.projectsPage = 0;
+    this.projectDetailView = "overview";
+    this.projectAgentsPage = 0;
+    this.projectModelsPage = 0;
+    this.projectSessionAgent = "all";
+    this.projectSessionsPage = 0;
+    this.agentPeriod = "all";
+    this.agentMetric = "tokens";
+    this.agentProjectFilter = "all";
+    this.agent = null;
+    this.agentsPage = 0;
+    this.agentDetailView = "overview";
+    this.agentProjectsPage = 0;
+    this.agentModelsPage = 0;
+    this.agentSessionsPage = 0;
     this.selectedDay = todayKey();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
     // "providers" and "api" were the two tabs merged into "subscriptions".
@@ -641,6 +680,9 @@ export default class StatsController {
     this.refreshWatchdog = null;
     this.saveWatchdog = null;
     this.years = [Number(todayKey().slice(0, 4))];
+    this.scrollHandle = checking() ? null : ScrollHandle.new();
+    this.sectionIndices = new Map();
+    this.scrollTimer = null;
 
     this.resolveRuntime(cx);
     if (checking()) return;
@@ -653,7 +695,7 @@ export default class StatsController {
         } catch {
           break;
         }
-        const name = String(command).replace(/^(?:stats|insights)\./, "");
+        const name = String(command).replace(/^(?:usage-monitor|stats|insights)\./, "");
         if (name === "refresh") this.refresh(commandCx);
         else if (name === "settings") this.openSettings(commandCx);
         else if (name === "dashboard") {
@@ -680,9 +722,23 @@ export default class StatsController {
             commandCx.notify();
           }
         } else if (name === "filters.clear") {
-          this.filters = { provider: "all", model: "all" };
+          this.filters = { source: "all", provider: "all", model: "all" };
           this.scheduleDashboard(commandCx, { force: true });
           commandCx.notify();
+        } else if (name.startsWith("jump.")) {
+          const targetMap = {
+            limits: "section:subscriptions",
+            overview: "section:stats",
+            stats: "section:stats",
+            models: "section:models",
+            projects: "section:projects",
+            agents: "section:agents",
+          };
+          const foldId = targetMap[name.slice("jump.".length)];
+          if (foldId) {
+            this.setSettingsView(false);
+            this.jumpToSection(foldId, commandCx);
+          }
         }
       }
     });
@@ -713,6 +769,10 @@ export default class StatsController {
     try { this.progressTimer?.cancel(); } catch { /* already gone */ }
     this.cancelScanContinue();
     try { this.saveWatchdog?.cancel(); } catch { /* already gone */ }
+    try { this.scrollTimer?.cancel(); } catch { /* already gone */ }
+    this.scrollTimer = null;
+    try { this.scrollHandle?.release(); } catch { /* already released */ }
+    this.scrollHandle = null;
     try { this.exportTask?.cancel(); } catch { /* already gone */ }
     this.exportTask = null;
     try { this.settingsTask?.cancel(); } catch { /* already gone */ }
@@ -1107,7 +1167,16 @@ export default class StatsController {
       heatmapMode: this.heatmapMode,
       modelMetric: this.modelMetric,
       modelMachine: this.modelMachineFilter ?? "all",
-      spendPeriod: this.spendPeriod,
+      projectMachine: this.projectMachineFilter ?? "all",
+      projectPeriod: this.projectPeriod,
+      projectMetric: this.projectMetric,
+      projectAgent: this.projectAgentFilter,
+      project: this.project,
+      agentMachine: this.agentMachineFilter ?? "all",
+      agentPeriod: this.agentPeriod,
+      agentMetric: this.agentMetric,
+      agentProject: this.agentProjectFilter,
+      agent: this.agent,
       selectedDay: this.selectedDay,
       today: todayKey(),
     };
@@ -1442,7 +1511,7 @@ export default class StatsController {
   exportMarkdown(cx) {
     if (!this.exportReady()) return;
     const now = new Date();
-    const markdown = dashboardMarkdown(this.dashboard, { now }) + (this.dashboard.spend ? `\n${spendMarkdown(this.dashboard.spend)}` : "");
+    const markdown = dashboardMarkdown(this.dashboard, { now });
     this.exporting = true;
     cx.notify();
     this.exportTask = cx.spawn(async (exportCx) => {
@@ -2160,20 +2229,26 @@ export default class StatsController {
     // The title, actions and (in Settings) the section tabs stay pinned; only
     // the content below them scrolls, so switching views never moves the controls.
     const top = [this.header(c)];
-    const content = [];
+    const entries = [];
     if (this.showSettings) {
       const settingsParts = this.settingsView(c);
       top.push(settingsParts.bar);
-      content.push(settingsParts.body);
+      entries.push({ key: "settings", element: settingsParts.body });
     } else {
-      content.push(this.liveLimitsSection(c));
-      if (this.error && this.snapshot) content.push(this.errorBanner(c));
-      if (this.dashboardError && this.snapshot) content.push(this.dashboardErrorBanner(c));
-      content.push(this.snapshot ? this.dashboardView(c) : this.initialState(c));
+      entries.push(...this.dashboardSections(c));
     }
 
-    const column = (children) => h_flex().w_full().justify_center().px(padding)
-      .child(v_flex().w_full().max_w(1180).gap(G.lg).children(children));
+    this.sectionIndices = new Map();
+    const scrollChildren = entries.map((entry, index) => {
+      if (entry.key) this.sectionIndices.set(entry.key, index);
+      return h_flex().w_full().flex_none().justify_center().px(padding)
+        .when(index === 0, (el) => el.pt(G.md))
+        .when(index === entries.length - 1, (el) => el.pb(padding))
+        .child(v_flex().w_full().max_w(1180).child(entry.element));
+    });
+
+    const column = (children, gap = G.lg) => h_flex().w_full().justify_center().px(padding)
+      .child(v_flex().w_full().max_w(1180).gap(gap).children(children));
     return v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text)
       .on_size_change((size, sizeCx) => {
         // Sizes arrive in window pixels; layout values (w, h, size) are scaled by
@@ -2186,9 +2261,10 @@ export default class StatsController {
         this.width = width;
         if (changed) sizeCx.notify();
       })
-      .child(div().w_full().flex_none().pt(padding).pb(G.md).border_b(1).border_color(c.border).child(column(top)))
-      .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).overflow_y_scrollbar()
-        .child(div().w_full().pt(G.lg).pb(padding).child(column(content))));
+      .child(div().w_full().flex_none().pt(G.lg).pb(G.sm).border_b(1).border_color(c.border).child(column(top, G.md)))
+      .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).gap(G.lg).overflow_y_scrollbar()
+        .when(Boolean(this.scrollHandle), (el) => el.track_scroll(this.scrollHandle))
+        .children(scrollChildren));
   }
 
   toolbar() {
@@ -2212,10 +2288,10 @@ export default class StatsController {
   header(c) {
     const lang = this.lang();
     const s = tr(lang);
-    const scan = this.snapshot?.scan;
-    const updated = this.snapshot
-      ? formatTimestamp(this.snapshot.lastCompletedScanAt || this.snapshot.lastScanAt || this.snapshot.generatedAt, { lang })
-      : "";
+    const { scan, lastCompletedScanAt, lastScanAt, generatedAt } = this.snapshot ?? {};
+    const lastUpdatedAt = lastCompletedScanAt || lastScanAt || generatedAt;
+    const updated = formatTimestamp(lastUpdatedAt, { lang });
+    const age = updated ? localizeLimitStatus(`updated ${ago(new Date(lastUpdatedAt).getTime() / 1000, nowS())}`, lang) : "";
     const preparing = !this.dashboard && (this.dashboardPending || this.dashboardQueued);
     const scanning = this.scanStatusLabel(scan);
     const status = this.loading ? s("refreshing")
@@ -2223,13 +2299,15 @@ export default class StatsController {
         : preparing ? s("preparing")
           : this.error ? (this.snapshot ? s("showingLastSnapshot") : s("unavailable"))
             : this.dashboardError ? s("couldNotPrepare")
-              : scanning || (updated ? `${s("updatedPrefix")} ${updated}` : "");
+              : scanning || age;
     const statusError = Boolean(this.error || this.dashboardError);
     return h_flex().w_full().flex_wrap().gap(G.md).items_center().justify_between()
       .child(pageTitle(this.showSettings ? s("settings") : s("appTitle"), c))
       .child(h_flex().flex_wrap().gap(G.sm).items_center()
         .when(!this.showSettings && Boolean(status), (el) => el.child(div().text_size(T.small)
-          .text_color(statusError ? c.destructive : c.dim).child(status)))
+          .text_color(statusError ? c.destructive : c.dim)
+          .when(status === age, (label) => label.tooltip(`${s("updatedPrefix")} ${updated}`))
+          .child(status)))
         .when(!this.showSettings, (el) => el.child(button(
           "stats-export",
           this.exporting ? s("exporting") : s("exportBtn"),
@@ -2308,75 +2386,566 @@ export default class StatsController {
     });
   }
 
-  dashboardView(c) {
+  jumpToSection(foldId, cx) {
+    if (!foldId) return;
+    if (this.sectionFolded(foldId)) this.limitsAct.fold(foldId, cx);
+    try { this.scrollTimer?.cancel(); } catch { /* already gone */ }
+    this.scrollTimer = null;
+    const scrollNow = () => {
+      const idx = this.sectionIndices?.get(foldId);
+      if (Number.isInteger(idx) && this.scrollHandle) {
+        try { this.scrollHandle.scroll_to_item(idx); } catch { /* handle released */ }
+      }
+    };
+    scrollNow();
+    if (cx?.notify) cx.notify();
+    if (cx?.timer?.after) {
+      this.scrollTimer = cx.timer.after(48, () => {
+        this.scrollTimer = null;
+        if (!this.closed) scrollNow();
+      });
+    }
+  }
+
+  openModel(name, cx) {
+    if (!name) return;
+    this.openFilter = null;
+    this.openOptions = null;
+    this.filters = { source: "all", provider: "all", model: name };
+    this.leaderboardPage = 0;
+    this.scheduleDashboard(cx, { force: true });
+    this.jumpToSection("section:models", cx);
+  }
+
+  openProject(key, cx) {
+    if (!key) return;
+    this.openFilter = null;
+    this.openOptions = null;
+    this.project = key;
+    this.projectAgentsPage = 0;
+    this.projectModelsPage = 0;
+    this.projectSessionAgent = "all";
+    this.projectSessionsPage = 0;
+    const idx = (this.dashboard?.projects?.list ?? []).findIndex((p) => p.key === key);
+    if (idx >= 0) this.projectsPage = Math.floor(idx / PROJECTS_PAGE_SIZE);
+    if (this.projectAgentFilter !== "all") {
+      this.projectAgentFilter = "all";
+      this.projectsPage = 0;
+    }
+    this.scheduleDashboard(cx, { force: true });
+    this.jumpToSection("section:projects", cx);
+  }
+
+  openAgent(id, cx) {
+    if (!id) return;
+    this.openFilter = null;
+    this.openOptions = null;
+    this.agent = id;
+    this.agentProjectsPage = 0;
+    this.agentModelsPage = 0;
+    this.agentSessionsPage = 0;
+    const idx = (this.dashboard?.agents?.list ?? []).findIndex((a) => a.id === id);
+    if (idx >= 0) this.agentsPage = Math.floor(idx / AGENTS_PAGE_SIZE);
+    if (this.agentProjectFilter !== "all") {
+      this.agentProjectFilter = "all";
+      this.agentsPage = 0;
+    }
+    this.scheduleDashboard(cx, { force: true });
+    this.jumpToSection("section:agents", cx);
+  }
+
+  hasMachineSwitcher() {
+    return this.machineList().length > 1
+      || this.machineFilter !== "all"
+      || this.projectMachineFilter !== "all"
+      || this.agentMachineFilter !== "all"
+      || this.modelMachineFilter !== "all";
+  }
+
+  dashboardSections(c) {
     const s = tr(this.lang());
+    const sections = [{ key: "section:subscriptions", element: this.liveLimitsSection(c) }];
+    if (this.error && this.snapshot) sections.push({ key: "error", element: this.errorBanner(c) });
+    if (this.dashboardError && this.snapshot) sections.push({ key: "dashboardError", element: this.dashboardErrorBanner(c) });
+    if (!this.snapshot) {
+      sections.push({ key: "initial", element: this.initialState(c) });
+      return sections;
+    }
+
     const derived = this.dashboard;
     if (!derived) {
       const retry = (id, primary) => button(id, s("retry"), (_event, clickCx) => {
         this.scheduleDashboard(clickCx, { force: true });
         clickCx.notify();
       }, c, { disabled: Boolean(this.dashboardPending), variant: primary ? "primary" : "outline" });
-      if (this.dashboardError) {
-        return stateCard(c, {
-          tone: c.destructive,
-          title: s("couldNotPrepareTitle"),
-          body: this.dashboardError,
-          action: retry("stats-prepare-retry", true),
-        });
-      }
-      return stateCard(c, {
-        tone: c.accent,
-        title: s("preparingTitle"),
-        action: retry("stats-prepare-retry", false),
+      sections.push({
+        key: "preparing",
+        element: this.dashboardError
+          ? stateCard(c, {
+            tone: c.destructive,
+            title: s("couldNotPrepareTitle"),
+            body: this.dashboardError,
+            action: retry("stats-prepare-retry", true),
+          })
+          : stateCard(c, {
+            tone: c.accent,
+            title: s("preparingTitle"),
+            action: retry("stats-prepare-retry", false),
+          }),
       });
+      return sections;
     }
-    const { config, rowCount, range, lifetime, peak, streaks, heatmap, totals, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
 
-    const showMachines = this.machineList().length > 1 || this.machineFilter !== "all" || this.modelMachineFilter !== "all";
-    return v_flex().w_full().gap(G.lg)
-      .when(rowCount === 0, (el) => el.child(this.emptyNotice(c, config)))
-      .child(v_flex().w_full().gap(G.md)
+    const { config, rowCount, range, lifetime, peak, streaks, heatmap, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
+    const showMachines = this.hasMachineSwitcher();
+    if (rowCount === 0) sections.push({ key: "empty", element: this.emptyNotice(c, config) });
+
+    sections.push({
+      key: "section:stats",
+      element: v_flex().w_full().gap(G.md)
         .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null, "section:stats"))
         .when(!this.sectionFolded("section:stats"), (el) => el
           .child(this.metricStrip(c, lifetime, peak, streaks))
           .child(this.heatmapCard(c, config, heatmap, selectedDay,
-            this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))))
-      .when(Boolean(derived.spend), (el) => el.child(this.spendSection(c, config, derived.spend)))
-      .child(v_flex().w_full().gap(G.md)
+            this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
+          .when(Boolean(derived.overviewQuick), (inner) => inner.child(this.overviewQuickCards(c, derived.overviewQuick)))),
+    });
+
+    sections.push({
+      key: "section:models",
+      element: v_flex().w_full().gap(G.md)
         .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null, "section:models"))
         .when(!this.sectionFolded("section:models"), (el) => el
           .child(this.filtersBar(c, config, range, derived.facets, years))
           .when(Boolean(derived.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, derived.modelSeries)))
-          .child(this.leaderboardCard(c, leaders, range))));
+          .child(this.leaderboardCard(c, leaders, range))),
+    });
+
+    if (derived.projects) {
+      sections.push({ key: "section:projects", element: this.projectsSection(c, derived.projects, showMachines) });
+    }
+    if (derived.agents) {
+      sections.push({ key: "section:agents", element: this.agentsSection(c, derived.agents, showMachines) });
+    }
+    return sections;
   }
 
-  // Spend follows the Stats machine switch; its period is its own, so a look
-  // at this month's money does not move the model filters below.
-  spendSection(c, config, spend) {
+  overviewQuickCards(c, quick) {
+    if (!quick) return null;
     const lang = this.lang();
     const s = tr(lang);
-    const palette = PALETTES.includes(config.palette) ? config.palette : "blue";
-    const dark = isDarkTheme(c);
-    const t = theme();
-    const period = segmented("ins-spend-period", [
-      { key: "all", label: s("periodAll") },
-      { key: "month", label: s("periodMonth") },
-      { key: "week", label: s("periodWeek") },
-      { key: "day", label: s("periodToday") },
-    ], this.spendPeriod, (key, changeCx) => {
-      this.spendPeriod = key;
-      this.scheduleDashboard(changeCx, { force: true });
-    }, c);
-    return v_flex().w_full().gap(G.md)
-      .child(this.sectionHeader(s("sectionSpend"), c, period, "section:spend"))
-      .when(!this.sectionFolded("section:spend"), (el) => el.child(spendBody(spend, {
+    const ROW_H = 28;
+    const ROW_GAP = 2;
+    const LIST_H = 5 * ROW_H + 4 * ROW_GAP;
+
+    const topModels = quick.topModels ?? [];
+    const topProjects = quick.topProjects ?? [];
+    const topAgents = quick.topAgents ?? [];
+    const modelColors = modelColorMap(topModels.map((m) => m.name));
+    const projectColors = projectColorMap(topProjects.map((p) => p.key));
+    const agentColors = agentColorMap(topAgents.map((a) => a.id));
+
+    const summaryCard = ({
+      id,
+      title,
+      subtitle,
+      targetFoldId,
+      targetSectionName,
+      totalTokens,
+      items,
+      colorFor,
+      leadingFor,
+      labelFor,
+      tooltipFor,
+      onClickItem,
+      emptyText,
+    }) => {
+      const shownTokens = items.reduce((sum, item) => sum + (item.tokens || 0), 0);
+      const otherTokens = Math.max(0, (totalTokens || 0) - shownTokens);
+      const nonZero = items.filter((item) => item.tokens > 0);
+      const jumpTip = lang === "zh"
+        ? `跳转到「${targetSectionName}」板块`
+        : `Jump to ${targetSectionName} section`;
+
+      return card(c, G.md, G.sm).flex_basis(280).flex_grow(1).min_w(0).justify_between()
+        .child(v_flex().w_full().gap(G.sm)
+          .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
+            .child(cardHeader(title, subtitle, c))
+            .child(Button.new(`${id}-jump`).h(24).px(8).flex_none().items_center().rounded(R.control)
+              .border_1().border_color(c.border).bg(c.secondary).cursor_pointer()
+              .hover((st) => st.bg(c.subtle))
+              .accessibility_label(jumpTip)
+              .tooltip(jumpTip)
+              .on_click((_e, cx) => this.jumpToSection(targetFoldId, cx))
+              .child(div().text_size(T.label).font_medium().text_color(c.text).whitespace_nowrap().child(s("viewAllBtn")))))
+          .child(h_flex().w_full().h(7).flex_none().gap(2).rounded_full().overflow_hidden().bg(c.muted)
+            .children(nonZero.map((item) => div().h_full().flex_grow(Math.max(0.001, item.tokens))
+              .bg(colorFor(item))
+              .cursor_pointer()
+              .hover((st) => st.opacity(0.85))
+              .tooltip(tooltipFor(item))
+              .on_click((_e, cx) => onClickItem(item, cx))))
+            .when(otherTokens > 0, (el) => el.child(div().h_full().flex_grow(otherTokens)
+              .bg(OTHER_CHART_COLOR)
+              .tooltip(`${s("otherModel")} · ${formatTooltipNumber(otherTokens, lang)} ${s("unitTokens")} (${sharePct(otherTokens / totalTokens)})`))))
+          .child(v_flex().w_full().h(LIST_H).flex_none().gap(ROW_GAP)
+            .when(!items.length, (el) => el.items_center().justify_center()
+              .child(mutedText(emptyText, c, T.small)))
+            .when(items.length > 0, (el) => el.children(items.map((item, idx) => h_flex()
+              .id(`${id}-row-${idx}`).w_full().h(ROW_H).flex_none().items_center().gap(6).px(6)
+              .rounded(R.control).cursor_pointer().hover((st) => st.bg(c.subtle))
+              .tooltip(tooltipFor(item))
+              .on_click((_e, cx) => onClickItem(item, cx))
+              .child(leadingFor(item))
+              .child(div().flex_1().min_w(0).truncate().text_size(T.body).text_color(c.text).child(labelFor(item)))
+              .child(div().w(52).flex_none().text_right().text_size(T.body).font_medium().text_color(c.text).truncate()
+                .child(formatCompact(item.tokens, lang)))
+              .child(div().w(34).flex_none().text_right().text_size(T.label).text_color(c.dim).truncate()
+                .child(sharePct(item.share)))
+              .child(div().w(8).flex_none().text_right().text_size(11).text_color(c.dim).child("›")))))));
+    };
+
+    const modelsCard = summaryCard({
+      id: "ins-ov-models",
+      title: s("overviewTopModels"),
+      subtitle: `${formatInt(quick.modelCount)} ${s("unitModels")} · ${formatCompact(quick.totalModelTokens, lang)}`,
+      targetFoldId: "section:models",
+      targetSectionName: s("sectionModelUsage"),
+      totalTokens: quick.totalModelTokens,
+      items: topModels,
+      colorFor: (m) => modelColors.get(m.name) ?? OTHER_CHART_COLOR,
+      leadingFor: (m) => {
+        const logo = usageLogo(m.name, m.provider);
+        return h_flex().flex_none().items_center().gap(5)
+          .child(div().size(7).flex_none().rounded_full().bg(modelColors.get(m.name) ?? OTHER_CHART_COLOR))
+          .when(Boolean(logo), (el) => el.child(svg(`mods/${MOD}/logos/${logo}`).size(12).flex_none().text_color(c.mutedForeground)));
+      },
+      labelFor: (m) => modelDisplayName(m.name, lang),
+      tooltipFor: (m) => `${modelDisplayName(m.name, lang)} · ${formatTooltipNumber(m.tokens, lang)} ${s("unitTokens")} (${sharePct(m.share)}) · ${formatCost(m.cost)}`,
+      onClickItem: (m, cx) => this.openModel(m.name, cx),
+      emptyText: s("noModelUsage"),
+    });
+
+    const projectsCard = summaryCard({
+      id: "ins-ov-projects",
+      title: s("overviewTopProjects"),
+      subtitle: `${formatInt(quick.projectCount)} ${s("unitProjects")} · ${formatCompact(quick.totalProjectTokens, lang)}`,
+      targetFoldId: "section:projects",
+      targetSectionName: s("sectionProjects"),
+      totalTokens: quick.totalProjectTokens,
+      items: topProjects,
+      colorFor: (p) => projectColors.get(p.key) ?? OTHER_CHART_COLOR,
+      leadingFor: (p) => div().size(7).flex_none().rounded_full().bg(projectColors.get(p.key) ?? OTHER_CHART_COLOR),
+      labelFor: (p) => projectDisplayLabel(p, lang),
+      tooltipFor: (p) => `${projectDisplayLabel(p, lang)} · ${formatTooltipNumber(p.tokens, lang)} ${s("unitTokens")} (${sharePct(p.share)}) · ${formatCost(p.cost)} · ${formatInt(p.sessions)} ${s("unitSessions")}\n${s("projClickProjectTip")}`,
+      onClickItem: (p, cx) => this.openProject(p.key, cx),
+      emptyText: s("projNone"),
+    });
+
+    const agentsCard = summaryCard({
+      id: "ins-ov-agents",
+      title: s("overviewAgentDist"),
+      subtitle: `${formatInt(quick.agentCount)} ${s("unitAgents")} · ${formatCompact(quick.totalAgentTokens, lang)}`,
+      targetFoldId: "section:agents",
+      targetSectionName: s("sectionAgents"),
+      totalTokens: quick.totalAgentTokens,
+      items: topAgents,
+      colorFor: (a) => agentColors.get(a.id) ?? agentColor(a.id),
+      leadingFor: (a) => h_flex().flex_none().items_center().gap(5)
+        .child(div().size(7).flex_none().rounded_full().bg(agentColors.get(a.id) ?? agentColor(a.id)))
+        .child(agentIcon(a.id, 13, c)),
+      labelFor: (a) => agentDisplayName(a.id, lang),
+      tooltipFor: (a) => `${agentDisplayName(a.id, lang)} · ${formatTooltipNumber(a.tokens, lang)} ${s("unitTokens")} (${sharePct(a.share)}) · ${formatCost(a.cost)} · ${formatInt(a.requests)} ${s("unitRequests")}\n${s("projClickAgentTip")}`,
+      onClickItem: (a, cx) => this.openAgent(a.id, cx),
+      emptyText: s("agentNone"),
+    });
+
+    return h_flex().w_full().flex_wrap().gap(G.md).items_stretch()
+      .child(modelsCard)
+      .child(projectsCard)
+      .child(agentsCard);
+  }
+
+  customFilterMenu(id, field, label, value, activeLabel, buildOptions, c, onPick) {
+    const active = value !== "all";
+    const trigger = menuTrigger(`${id}-trigger`, label, activeLabel, active, c);
+    const menu = Popover.new(id).trigger(trigger)
+      .open(this.openFilter === id)
+      .on_open_change((open, changeCx) => {
+        this.openFilter = open ? id : null;
+        this.openOptions = open ? buildOptions() : null;
+        changeCx.notify();
+      });
+    if (this.openFilter === id && this.openOptions) {
+      menu.content(this.filterMenuContent(field, value, this.openOptions, c, onPick));
+    }
+    return menu;
+  }
+
+  projectsSection(c, projects, showMachines) {
+    const lang = this.lang();
+    const s = tr(lang);
+    const foldId = "section:projects";
+    const trailing = showMachines ? this.machineSwitcher(c, "projects") : null;
+    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionProjects"), c, trailing, foldId);
+
+    const agentOpts = projects?.agentOptions ?? [];
+    const activeAgentLabel = this.projectAgentFilter === "all"
+      ? s("allAgents")
+      : agentDisplayName(this.projectAgentFilter, lang);
+    const buildAgentMenu = () => ({
+      truncated: false,
+      options: [
+        { value: "all", label: s("allAgents"), meta: formatInt(agentOpts.length) },
+        ...agentOpts.map((entry) => ({
+          value: entry.id,
+          label: agentDisplayName(entry.id, lang),
+          meta: formatCompact(entry.tokens, lang),
+          tooltip: `${formatTooltipNumber(entry.tokens, lang)} ${s("unitTokens")} · ${formatInt(entry.sessions)} ${s("unitSessions")}`,
+        })),
+      ],
+    });
+
+    const toolbar = h_flex().w_full().flex_wrap().gap(G.sm).items_center()
+      .child(segmented("ins-project-period", [
+        { key: "all", label: s("periodAll") },
+        { key: "month", label: s("periodMonth") },
+        { key: "week", label: s("periodWeek") },
+        { key: "day", label: s("periodToday") },
+      ], this.projectPeriod, (key, changeCx) => {
+        this.projectPeriod = key;
+        this.projectsPage = 0;
+        this.projectAgentsPage = 0;
+        this.projectModelsPage = 0;
+        this.projectSessionsPage = 0;
+        this.scheduleDashboard(changeCx, { force: true });
+      }, c))
+      .child(this.customFilterMenu(
+        "ins-project-agent-filter",
+        "proj-agent",
+        s("filterAgent"),
+        this.projectAgentFilter,
+        activeAgentLabel,
+        buildAgentMenu,
         c,
-        t,
+        (picked, pickCx) => {
+          this.projectAgentFilter = picked;
+          this.projectsPage = 0;
+          this.projectAgentsPage = 0;
+          this.projectModelsPage = 0;
+          this.projectSessionsPage = 0;
+          this.scheduleDashboard(pickCx, { force: true });
+        },
+      ))
+      .when(this.projectAgentFilter !== "all", (el) => el.child(button("ins-proj-clear", s("clearFilters"), (_e, clickCx) => {
+        this.projectAgentFilter = "all";
+        this.projectsPage = 0;
+        this.projectAgentsPage = 0;
+        this.projectModelsPage = 0;
+        this.projectSessionsPage = 0;
+        this.scheduleDashboard(clickCx, { force: true });
+        clickCx.notify();
+      }, c, { variant: "ghost" })))
+      .child(div().flex_1())
+      .child(segmented("ins-project-metric", [
+        { key: "tokens", label: s("metricTokens") },
+        { key: "cost", label: s("metricCost") },
+        { key: "requests", label: s("metricTurns") },
+        { key: "active", label: s("metricActive") },
+      ], this.projectMetric, (key, changeCx) => {
+        this.projectMetric = key;
+        this.projectsPage = 0;
+        this.projectAgentsPage = 0;
+        this.projectModelsPage = 0;
+        this.scheduleDashboard(changeCx, { force: true });
+      }, c));
+
+    return v_flex().w_full().gap(G.md)
+      .child(this.sectionHeader(s("sectionProjects"), c, trailing, foldId))
+      .child(toolbar)
+      .child(projectsBody(projects, {
+        c,
         lang,
-        period: spend.period,
-        colors: partColors(t, c),
-        heatColor: (level) => heatColor(level, palette, dark),
-      })));
+        width: this.width || 960,
+        projectsPage: this.projectsPage,
+        setProjectsPage: (page, clickCx) => {
+          this.projectsPage = page;
+          clickCx.notify();
+        },
+        detailView: this.projectDetailView,
+        setDetailView: (view, clickCx) => {
+          this.projectDetailView = view;
+          clickCx.notify();
+        },
+        agentsPage: this.projectAgentsPage,
+        setAgentsPage: (page, clickCx) => {
+          this.projectAgentsPage = page;
+          clickCx.notify();
+        },
+        modelsPage: this.projectModelsPage,
+        setModelsPage: (page, clickCx) => {
+          this.projectModelsPage = page;
+          clickCx.notify();
+        },
+        sessionAgentFilter: this.projectSessionAgent,
+        setSessionAgentFilter: (id, clickCx) => {
+          this.projectSessionAgent = id;
+          this.projectSessionsPage = 0;
+          clickCx.notify();
+        },
+        sessionsPage: this.projectSessionsPage,
+        setSessionsPage: (page, clickCx) => {
+          this.projectSessionsPage = page;
+          clickCx.notify();
+        },
+        select: (key, clickCx) => {
+          if (projects.selected === key) return;
+          this.project = key;
+          this.projectAgentsPage = 0;
+          this.projectModelsPage = 0;
+          this.projectSessionAgent = "all";
+          this.projectSessionsPage = 0;
+          const idx = (projects.list ?? []).findIndex((p) => p.key === key);
+          if (idx >= 0) this.projectsPage = Math.floor(idx / PROJECTS_PAGE_SIZE);
+          this.scheduleDashboard(clickCx, { force: true });
+          clickCx.notify();
+        },
+        openAgent: (id, clickCx) => this.openAgent(id, clickCx),
+        logo: (model) => {
+          const file = modelLogo(model);
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+        },
+      }));
+  }
+
+  agentsSection(c, agents, showMachines) {
+    const lang = this.lang();
+    const s = tr(lang);
+    const foldId = "section:agents";
+    const trailing = showMachines ? this.machineSwitcher(c, "agents") : null;
+    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionAgents"), c, trailing, foldId);
+
+    const projOpts = agents?.projectOptions ?? [];
+    const selectedProjOpt = projOpts.find((p) => p.key === this.agentProjectFilter);
+    const activeProjLabel = this.agentProjectFilter === "all"
+      ? s("allProjects")
+      : projectDisplayLabel(selectedProjOpt ?? { key: this.agentProjectFilter, name: this.agentProjectFilter }, lang);
+    const buildProjMenu = () => ({
+      truncated: false,
+      options: [
+        { value: "all", label: s("allProjects"), meta: formatInt(projOpts.length) },
+        ...projOpts.map((entry) => ({
+          value: entry.key,
+          label: projectDisplayLabel(entry, lang),
+          meta: formatCompact(entry.tokens, lang),
+          tooltip: `${formatTooltipNumber(entry.tokens, lang)} ${s("unitTokens")} · ${formatInt(entry.sessions)} ${s("unitSessions")}`,
+        })),
+      ],
+    });
+
+    const toolbar = h_flex().w_full().flex_wrap().gap(G.sm).items_center()
+      .child(segmented("ins-agent-period", [
+        { key: "all", label: s("periodAll") },
+        { key: "month", label: s("periodMonth") },
+        { key: "week", label: s("periodWeek") },
+        { key: "day", label: s("periodToday") },
+      ], this.agentPeriod, (key, changeCx) => {
+        this.agentPeriod = key;
+        this.agentsPage = 0;
+        this.agentProjectsPage = 0;
+        this.agentModelsPage = 0;
+        this.agentSessionsPage = 0;
+        this.scheduleDashboard(changeCx, { force: true });
+      }, c))
+      .child(this.customFilterMenu(
+        "ins-agent-project-filter",
+        "agent-proj",
+        s("filterProject"),
+        this.agentProjectFilter,
+        activeProjLabel,
+        buildProjMenu,
+        c,
+        (picked, pickCx) => {
+          this.agentProjectFilter = picked;
+          this.agentsPage = 0;
+          this.agentProjectsPage = 0;
+          this.agentModelsPage = 0;
+          this.agentSessionsPage = 0;
+          this.scheduleDashboard(pickCx, { force: true });
+        },
+      ))
+      .when(this.agentProjectFilter !== "all", (el) => el.child(button("ins-agent-clear", s("clearFilters"), (_e, clickCx) => {
+        this.agentProjectFilter = "all";
+        this.agentsPage = 0;
+        this.agentProjectsPage = 0;
+        this.agentModelsPage = 0;
+        this.agentSessionsPage = 0;
+        this.scheduleDashboard(clickCx, { force: true });
+        clickCx.notify();
+      }, c, { variant: "ghost" })))
+      .child(div().flex_1())
+      .child(segmented("ins-agent-metric", [
+        { key: "tokens", label: s("metricTokens") },
+        { key: "cost", label: s("metricCost") },
+        { key: "requests", label: s("metricRequests") },
+        { key: "active", label: s("metricActive") },
+      ], this.agentMetric, (key, changeCx) => {
+        this.agentMetric = key;
+        this.agentsPage = 0;
+        this.agentProjectsPage = 0;
+        this.agentModelsPage = 0;
+        this.scheduleDashboard(changeCx, { force: true });
+      }, c));
+
+    return v_flex().w_full().gap(G.md)
+      .child(this.sectionHeader(s("sectionAgents"), c, trailing, foldId))
+      .child(toolbar)
+      .child(agentsBody(agents, {
+        c,
+        lang,
+        width: this.width || 960,
+        agentsPage: this.agentsPage,
+        setAgentsPage: (page, clickCx) => {
+          this.agentsPage = page;
+          clickCx.notify();
+        },
+        detailView: this.agentDetailView,
+        setDetailView: (view, clickCx) => {
+          this.agentDetailView = view;
+          clickCx.notify();
+        },
+        projectsPage: this.agentProjectsPage,
+        setProjectsPage: (page, clickCx) => {
+          this.agentProjectsPage = page;
+          clickCx.notify();
+        },
+        modelsPage: this.agentModelsPage,
+        setModelsPage: (page, clickCx) => {
+          this.agentModelsPage = page;
+          clickCx.notify();
+        },
+        sessionsPage: this.agentSessionsPage,
+        setSessionsPage: (page, clickCx) => {
+          this.agentSessionsPage = page;
+          clickCx.notify();
+        },
+        select: (id, clickCx) => {
+          if (agents.selected === id) return;
+          this.agent = id;
+          this.agentProjectsPage = 0;
+          this.agentModelsPage = 0;
+          this.agentSessionsPage = 0;
+          const idx = (agents.list ?? []).findIndex((a) => a.id === id);
+          if (idx >= 0) this.agentsPage = Math.floor(idx / AGENTS_PAGE_SIZE);
+          this.scheduleDashboard(clickCx, { force: true });
+          clickCx.notify();
+        },
+        openProject: (key, clickCx) => this.openProject(key, clickCx),
+        logo: (model) => {
+          const file = modelLogo(model);
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+        },
+      }));
   }
 
   liveLimitsSection(c) {
@@ -2437,7 +3006,13 @@ export default class StatsController {
     const lang = this.lang();
     const s = tr(lang);
     const remotes = this.machineList().filter((machine) => machine?.name);
-    const key = slot === "models" ? "modelMachineFilter" : "machineFilter";
+    const key = slot === "models"
+      ? "modelMachineFilter"
+      : slot === "projects"
+        ? "projectMachineFilter"
+        : slot === "agents"
+          ? "agentMachineFilter"
+          : "machineFilter";
     const value = this[key] ?? "all";
     const items = [
       { key: "all", label: s("periodAll") },
@@ -2447,12 +3022,26 @@ export default class StatsController {
         label: machine.name,
       })),
     ];
+    const onPickMachine = (picked, pickCx) => {
+      this[key] = picked;
+      if (slot === "projects") {
+        this.projectsPage = 0;
+        this.projectAgentsPage = 0;
+        this.projectModelsPage = 0;
+        this.projectSessionsPage = 0;
+      } else if (slot === "agents") {
+        this.agentsPage = 0;
+        this.agentProjectsPage = 0;
+        this.agentModelsPage = 0;
+        this.agentSessionsPage = 0;
+      } else if (slot === "models") {
+        this.leaderboardPage = 0;
+      }
+      this.scheduleDashboard(pickCx, { force: true });
+      pickCx.notify();
+    };
     if (items.length <= 5) {
-      return segmented(`ins-machine-tabs-${slot}`, items, value, (picked, pickCx) => {
-        this[key] = picked;
-        this.scheduleDashboard(pickCx, { force: true });
-        pickCx.notify();
-      }, c);
+      return segmented(`ins-machine-tabs-${slot}`, items, value, onPickMachine, c);
     }
     const id = `ins-machine-filter-${slot}`;
     const menu = Popover.new(id).trigger(menuTrigger(`ins-machine-trigger-${slot}`, s("filterMachine"), machineLabel(value, lang), value !== "all", c))
@@ -2474,17 +3063,16 @@ export default class StatsController {
         changeCx.notify();
       });
     if (this.openFilter === id && this.openOptions) {
-      menu.content(this.filterMenuContent(`machine-${slot}`, value, this.openOptions, c, (picked, pickCx) => {
-        this[key] = picked;
-        this.scheduleDashboard(pickCx, { force: true });
-        pickCx.notify();
-      }));
+      menu.content(this.filterMenuContent(`machine-${slot}`, value, this.openOptions, c, onPickMachine));
     }
     return menu;
   }
 
   sectionFolded(foldId) {
-    return Boolean(foldId) && isFolded(effectivePrefs(savedPrefs(), props()), foldId);
+    if (!foldId) return false;
+    const override = props()?.foldedOverride;
+    if (Array.isArray(override)) return override.includes(foldId);
+    return isFolded(effectivePrefs(savedPrefs(), props()), foldId);
   }
 
   // With `foldId`, the title and its rule are one toggle that folds the whole
@@ -2509,19 +3097,20 @@ export default class StatsController {
     const s = tr(this.lang());
     const active = Object.values(this.filters).some((value) => value !== "all");
 
-    // A plain toolbar row: period first, then facet filters. No card chrome,
-    // so it reads as page navigation instead of a floating section.
+    // A plain toolbar row: period first, then Agent / Provider / Model facet filters.
     return h_flex().w_full().flex_wrap().gap(G.sm).items_center()
       .child(segmented("ins-period", [
         { key: "all", label: s("periodAll") },
         { key: "month", label: s("periodMonth") },
         { key: "week", label: s("periodWeek") },
         { key: "day", label: s("periodToday") },
-      ], this.period, (key, changeCx) => this.setPeriod(key, changeCx), c))
-      .child(this.filterMenu("provider", s("filterProvider"), this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.scheduleDashboard(pickCx, { force: true }); }))
-      .child(this.filterMenu("model", s("filterModel"), this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.scheduleDashboard(pickCx, { force: true }); }))
+      ], this.period, (key, changeCx) => { this.leaderboardPage = 0; this.setPeriod(key, changeCx); }, c))
+      .child(this.filterMenu("source", s("filterAgent"), this.filters.source, facets.source, config, c, (value, pickCx) => { this.filters.source = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
+      .child(this.filterMenu("provider", s("filterProvider"), this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
+      .child(this.filterMenu("model", s("filterModel"), this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
       .when(active, (el) => el.child(button("ins-clear-filters", s("clearFilters"), (_event, clickCx) => {
-        this.filters = { provider: "all", model: "all" };
+        this.filters = { source: "all", provider: "all", model: "all" };
+        this.leaderboardPage = 0;
         this.scheduleDashboard(clickCx, { force: true });
         clickCx.notify();
       }, c, { variant: "ghost" })))
@@ -2534,6 +3123,7 @@ export default class StatsController {
         { key: "cost", label: s("metricCost") },
       ], this.modelMetric, (key, changeCx) => {
         this.modelMetric = key;
+        this.leaderboardPage = 0;
         this.scheduleDashboard(changeCx, { force: true });
       }, c));
   }
@@ -2878,10 +3468,13 @@ export default class StatsController {
     const lang = this.lang();
     const s = tr(lang);
     const metric = leaders.metric ?? this.modelMetric ?? "tokens";
-    const entries = leaders.entries;
-    const half = Math.ceil(entries.length / 2);
-    const left = entries.slice(0, half);
-    const right = entries.slice(half);
+    const allEntries = leaders.entries ?? [];
+    const PAGE_SIZE = 10;
+    const ROW_H = 44;
+    const paged = paginate(allEntries, this.leaderboardPage, PAGE_SIZE);
+    const entries = paged.items;
+    const left = entries.slice(0, 5);
+    const right = entries.slice(5, 10);
 
     const changeLabel = (entry) => {
       if (entry.change.kind === "none") return "";
@@ -2916,9 +3509,9 @@ export default class StatsController {
 
     const row = (entry) => {
       const logo = usageLogo(entry.name, entry.provider);
-      return h_flex().w_full().items_center().gap(G.sm).py(6)
+      return h_flex().w_full().h(ROW_H).flex_none().items_center().gap(G.sm)
         .border_b(1).border_color(c.border)
-        .child(div().w(20).text_size(T.body).text_color(c.dim).child(`${entry.rank}.`))
+        .child(div().w(24).text_size(T.body).text_color(c.dim).child(`${entry.rank}.`))
         .child(h_flex().size(26).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
           .items_center().justify_center()
           .child(logo
@@ -2935,9 +3528,10 @@ export default class StatsController {
             .child(changeLabel(entry)))));
     };
 
-    const empty = v_flex().w_full().items_center().gap(G.sm).p(G.lg)
+    const empty = v_flex().w_full().h(5 * ROW_H).items_center().justify_center().gap(G.sm)
       .child(div().text_size(12).font_medium().text_color(c.text).child(s("noModelUsageRange")))
       .child(button("ins-leaders-all", s("rangeAll"), (_event, clickCx) => {
+        this.leaderboardPage = 0;
         this.setPeriod("all", clickCx);
         clickCx.notify();
       }, c, { variant: "outline" }));
@@ -2945,16 +3539,23 @@ export default class StatsController {
     const column = (items) => v_flex().flex_basis(LEADERBOARD_COLUMN_BASIS).flex_grow(1).min_w(0).gap(0)
       .children(items.map((entry) => row(entry)));
 
-    return card(c).gap(G.md)
+    return card(c, G.md, G.sm)
       .child(cardHeader(s("leaderboardTitle"), headerSummary, c))
-      .when(entries.length === 0, (el) => el.child(empty))
-      .when(entries.length > 0, (el) => el.child(h_flex().w_full().flex_wrap().items_start().gap_x(G.xl)
+      .when(allEntries.length === 0, (el) => el.child(empty))
+      .when(allEntries.length > 0, (el) => el.child(h_flex().w_full().min_h(5 * ROW_H).flex_wrap().items_start().gap_x(G.xl)
         .child(column(left))
-        .when(right.length > 0, (inner) => inner.child(column(right)))))
-      .when(leaders.totalGroups > entries.length, (el) => el.child(mutedText(
-        lang === "zh"
-          ? `显示前 ${entries.length} / 共 ${leaders.totalGroups} 个模型`
-          : `Showing top ${entries.length} of ${leaders.totalGroups} by ${metric}.`, c)));
+        .child(column(right))))
+      .child(pagerBar({
+        id: "ins-leaders-pager",
+        paged,
+        onPage: (page, clickCx) => {
+          this.leaderboardPage = page;
+          clickCx.notify();
+        },
+        c,
+        lang,
+        totalLabel: leaders.totalGroups,
+      }));
   }
 
   statusCard(c, snapshot, config) {

@@ -15,9 +15,12 @@ import {
   compactDashboard,
   deriveDashboard,
   derivePopoverSummary,
+  filterRowsByMachine,
+  leaderboard,
 } from "./analytics.js";
 import { readCommittedSnapshot } from "./collector.mjs";
-import { deriveSpend } from "./spend.js";
+import { deriveProjects, isRollupSession, projectList } from "./projects.js";
+import { agentList, deriveAgents } from "./agents.js";
 import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
 import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
 import { loadStore, saveStore } from "./core/store.mjs";
@@ -175,15 +178,83 @@ function presentation(command, snapshot, options, dashboard, error) {
   };
 }
 
+function deriveOverviewQuick(rows, includeCache) {
+  const modelBoard = leaderboard(rows, null, { groupBy: "model", metric: "tokens", includeCache, limit: 5 });
+  const { list: allAgents, totalValue: totalAgentTokens } = agentList(rows, includeCache, "tokens");
+  const eventRows = (rows ?? []).filter((row) => !isRollupSession(row.session));
+  const { list: allProjects, attributedTotal: totalProjectTokens } = projectList(eventRows, includeCache, "tokens");
+  return {
+    modelCount: modelBoard.totalGroups,
+    totalModelTokens: modelBoard.totalTokens,
+    topModels: modelBoard.entries.map((m) => ({
+      name: m.name,
+      provider: m.provider,
+      tokens: m.tokens,
+      cost: m.cost,
+      requests: m.requests,
+      sessions: m.sessions,
+      share: m.share,
+    })),
+    projectCount: allProjects.length,
+    totalProjectTokens,
+    topProjects: allProjects.slice(0, 5).map((p) => ({
+      key: p.key,
+      name: p.name,
+      kind: p.kind,
+      agents: p.agents.slice(0, 3),
+      tokens: p.tokens,
+      cost: p.cost,
+      requests: p.requests,
+      sessions: p.sessions,
+      busyMs: p.busyMs,
+      lastMs: p.lastMs,
+      share: p.share,
+    })),
+    agentCount: allAgents.length,
+    totalAgentTokens,
+    topAgents: allAgents.slice(0, 5).map((a) => ({
+      id: a.id,
+      tokens: a.tokens,
+      cost: a.cost,
+      requests: a.requests,
+      sessions: a.sessions,
+      busyMs: a.busyMs,
+      share: a.share,
+    })),
+  };
+}
+
 function derive(snapshot, options) {
   try {
     const dashboard = deriveDashboard(snapshot, options);
-    dashboard.spend = deriveSpend(dashboard.rows, {
+    const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+    const projectRows = typeof options?.projectMachine === "string" && options.projectMachine
+      ? filterRowsByMachine(allRows, options.projectMachine)
+      : dashboard.rows;
+    const agentRows = typeof options?.agentMachine === "string" && options.agentMachine
+      ? filterRowsByMachine(allRows, options.agentMachine)
+      : dashboard.rows;
+    dashboard.projects = deriveProjects(projectRows, {
       today: dashboard.today,
-      period: options?.spendPeriod,
+      period: options?.projectPeriod,
+      metric: options?.projectMetric,
+      agent: options?.projectAgent,
+      selected: options?.project,
+      includeCache: dashboard.includeCache,
       weekStartsOn: dashboard.config?.weekStartsOn,
-      rates: snapshot?.rates,
+      dayStartHour: dashboard.config?.dayStartHour,
     });
+    dashboard.agents = deriveAgents(agentRows, {
+      today: dashboard.today,
+      period: options?.agentPeriod,
+      metric: options?.agentMetric,
+      project: options?.agentProject,
+      selected: options?.agent,
+      includeCache: dashboard.includeCache,
+      weekStartsOn: dashboard.config?.weekStartsOn,
+      dayStartHour: dashboard.config?.dayStartHour,
+    });
+    dashboard.overviewQuick = deriveOverviewQuick(dashboard.rows, dashboard.includeCache);
     return { dashboard, error: null };
   } catch (error) {
     return { dashboard: null, error };

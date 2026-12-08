@@ -3,7 +3,6 @@
 // configurable dayStartHour, preserves per-machine separation for combined and
 // single-machine views, and exposes full project/active-time metadata.
 import { localDay } from "../stats/core/util.mjs";
-import { loadPricingIndex } from "./pricing.mjs";
 import { listMachines } from "./schema.mjs";
 
 const clampHour = (v) => {
@@ -15,6 +14,10 @@ const localHourKey = (ms) => {
   const d = new Date(ms);
   return Number.isNaN(d.getTime()) ? "00" : String(d.getHours()).padStart(2, "0");
 };
+
+// Two requests in one session this close count as time spent working; a longer
+// gap is the session sitting idle.
+export const ACTIVE_GAP_MS = 10 * 60 * 1000;
 
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const usd = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
@@ -84,6 +87,7 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
         longestTaskMs: 0,
         firstMs: 0,
         lastMs: 0,
+        busyMs: 0,
       };
       rows.set(key, row);
     } else if ((row.project === "unknown" || !row.project) && project && project !== "unknown") {
@@ -97,7 +101,9 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
            reasoning_tokens, cost_usd, active_ms
     FROM usage_events
+    ORDER BY ts_ms
   `);
+  const sessionLast = new Map();
   for (const ev of eventsStmt.iterate()) {
     if (hiddenIds.has(ev.machine_id)) continue;
     const machine = labels.has(ev.machine_id) ? labels.get(ev.machine_id) : ev.machine_id;
@@ -126,6 +132,11 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
     if (act > row.longestTaskMs) row.longestTaskMs = act;
     if (!row.firstMs || ms < row.firstMs) row.firstMs = ms;
     if (ms > row.lastMs) row.lastMs = ms;
+    const sessionKey = `${ev.machine_id}\u0000${session}`;
+    const previous = sessionLast.get(sessionKey);
+    const busyDelta = previous !== undefined && ms - previous > 0 && ms - previous <= ACTIVE_GAP_MS ? ms - previous : 0;
+    if (busyDelta > 0) row.busyMs += busyDelta;
+    sessionLast.set(sessionKey, ms);
 
     const hh = localHourKey(ms);
     if (!row.hourly) row.hourly = {};
@@ -135,12 +146,14 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
         tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0 },
         messages: 0,
         cost: 0,
+        busyMs: 0,
       };
       row.hourly[hh] = slot;
     }
     addTokens(slot.tokens, tk);
     slot.messages += 1;
     slot.cost += cost;
+    slot.busyMs += busyDelta;
   }
 
   const rollupsStmt = db.prepare(`
@@ -193,24 +206,6 @@ export function snapshotFromLedger(db, baseSnapshot = {}, { dayStartHour = 0, to
     lastCompletedScanAt: nowIso,
     savedAt: nowIso,
     rows,
-    rates: ratesForRows(db, rows),
     dataSource: "ledger",
   };
-}
-
-/** List prices per model seen in the rows, for splitting cost by token type. */
-export function ratesForRows(db, rows) {
-  const rates = {};
-  let index;
-  try {
-    index = loadPricingIndex(db);
-  } catch {
-    return rates;
-  }
-  for (const row of rows ?? []) {
-    const model = row?.model;
-    if (!model || Object.hasOwn(rates, model)) continue;
-    rates[model] = index.lookup(model);
-  }
-  return rates;
 }

@@ -44,6 +44,15 @@ sessions, account data, and usage history stay on each machine.
 The Usage Monitor mod needs Node.js 22.15 or later for all supported data
 sources. Usage readings depend on the agents and data available on that machine.
 
+### Tab titles from your latest message
+
+Herdr reads local Codex sessions in read-only mode on macOS and Linux.
+For Claude Code, Antigravity CLI, and Pi, run
+`node ~/.config/herdr-app/mods/space-sidebar/install-prompt-titles.mjs` after syncing
+to register local event handlers.
+Unnamed tabs and their Agents rows show up to 48 characters of the latest submitted message.
+Double-click a tab to set a fixed name, or clear that name to use automatic titles again.
+
 To install only the Space Sidebar mod, copy `mods/space-sidebar/` into
 `~/.config/herdr-app/mods/`. Set the Spaces block of your layout to use
 `"mod": "space-sidebar"` with `"props": { "part": "spaces" }`.

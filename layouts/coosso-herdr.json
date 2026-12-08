@@ -271,7 +271,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "space-sidebar",
                 "props": {
                   "part": "agents"
                 }
@@ -307,7 +307,10 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "sheet-tabs"
+            "mod": "space-sidebar",
+            "props": {
+              "part": "tabs"
+            }
           }
         },
         {

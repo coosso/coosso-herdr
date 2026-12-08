@@ -37,22 +37,20 @@ export function rightLabel(text, t) {
     .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(text));
 }
 
-// A fresh "updated just now / 3 min ago" says nothing the numbers don't; it
-// only shows when the reading is stale, failed or still loading. The exact
-// age stays in the name's tooltip.
-const freshStatus = (g) => !g.failed && !g.dim && typeof g.status === "string" && g.status.startsWith("updated ");
-
 function header(g, t, lang, s, idPrefix = "ul", trailing = null) {
   const id = g.providerId;
   const status = localizeLimitStatus(g.status, lang);
-  const showStatus = !freshStatus(g) && (g.failed || g.active !== true);
+  const statusColor = g.failed ? levelColor("hot", t) : t.dim;
   return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center().tooltip(status)
     .child(providerIcon(id, g.icon, t.foreground))
-    .child(div().flex_none().font_semibold().child(g.name))
+    .child(div().min_w(0).truncate().font_semibold().child(g.name))
     .when(g.plan != null, (e) => e.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.accent).child(g.plan)))
     .when(g.active === true, (e) => e.child(thisSession(t, s)))
     .child(div().flex_1())
-    .when(showStatus, (e) => e.child(div().min_w(0).truncate().text_size(11).text_color(g.failed ? levelColor("hot", t) : t.dim).child(status)))
+    .when(status !== "", (e) => e.child(div().text_size(11).text_color(statusColor)
+      .when(g.failed, (label) => label.min_w(0).truncate())
+      .when(!g.failed, (label) => label.flex_none().whitespace_nowrap())
+      .child(status)))
     .when(Boolean(trailing), (e) => e.child(trailing));
 }
 

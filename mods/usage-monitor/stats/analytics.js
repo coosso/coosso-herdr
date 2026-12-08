@@ -471,7 +471,7 @@ function matchesCompiled(row, filters) {
   return true;
 }
 
-function filterRowsByMachine(rows, machine) {
+export function filterRowsByMachine(rows, machine) {
   const selected = cleanFilter(machine);
   if (!selected) return rows;
   if (selected === THIS_COMPUTER) return rows.filter((row) => row?.machine === null || row?.machine === undefined);
@@ -1157,7 +1157,7 @@ export function deriveDashboard(snapshot, options = {}) {
     groupBy: leaderboardGroup,
     metric: modelMetric,
     includeCache,
-    limit: 10,
+    limit: 50,
   });
   const modelSeries = buildModelSeries(dimensionRows, {
     period,
@@ -1276,7 +1276,9 @@ export function compactDashboard(derived) {
     rowCount: Array.isArray(derived?.rows) ? derived.rows.length : 0,
     facets,
     modelSeries: derived?.modelSeries ?? null,
-    spend: derived?.spend ?? null,
+    projects: derived?.projects ?? null,
+    agents: derived?.agents ?? null,
+    overviewQuick: derived?.overviewQuick ?? null,
     heatmap: {
       mode: heatmap.mode,
       weekStartsOn: heatmap.weekStartsOn,
@@ -1419,6 +1421,28 @@ export function dashboardMarkdown(dashboard, options = {}) {
       lines.push(`| ${dayLabel(week.start)} | ${formatInt(first?.weekTotal)} | ${formatInt(first?.weekSessions)} |`);
     }
     if (activeWeeks.length < weeks.length) lines.push("", "Weeks without usage are omitted.");
+    lines.push("");
+  }
+
+  const agents = dashboard.agents?.list;
+  if (Array.isArray(agents) && agents.length > 0) {
+    lines.push("## Agents", "");
+    lines.push("| Agent | Tokens | Cost | Requests | Sessions | Active |");
+    lines.push("| --- | ---: | ---: | ---: | ---: | ---: |");
+    for (const agent of agents) {
+      lines.push(`| ${markdownCell(agent.id)} | ${formatInt(agent.tokens)} | ${formatCost(agent.cost)} | ${formatInt(agent.requests)} | ${formatInt(agent.sessions)} | ${formatDuration(agent.busyMs)} |`);
+    }
+    lines.push("");
+  }
+
+  const projects = dashboard.projects?.list;
+  if (Array.isArray(projects) && projects.length > 0) {
+    lines.push("## Top Projects", "");
+    lines.push("| Project | Agents | Tokens | Cost | Turns | Sessions | Active |");
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+    for (const proj of projects.slice(0, 15)) {
+      lines.push(`| ${markdownCell(proj.name)} | ${markdownCell((proj.agents ?? []).join(", "))} | ${formatInt(proj.tokens)} | ${formatCost(proj.cost)} | ${formatInt(proj.requests)} | ${formatInt(proj.sessions)} | ${formatDuration(proj.busyMs)} |`);
+    }
     lines.push("");
   }
 

@@ -54,27 +54,50 @@ sidebar footer height so their top borders form one continuous line, with a
   `props: { mode: "tab", view: "dashboard" | "settings" }`). One single tab
   houses both views — clicking `Settings` or `← Back` (or the gear / open-tab
   buttons from the bottom bar) flips in place without spawning a second tab:
-  - **Dashboard view**: Live **Limits** cards, Lifetime **Stats** KPIs, Tokens
-    History heatmap (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, 2-line
-    hover tooltips), `Today` / `Week` / `Month` / `All` model usage filters,
-    summary band, `Top models` stacked chart (`Tokens` / `Requests` / `Cost`),
-    and Model Leaderboard.
-  - **Spend section** (between Stats and Model usage, foldable, with its own
-    `All` / `Last 30 days` / `Last 7 days` / `Today` switch, defaulting to
-    30 days; machine follows the Stats switch): this calendar month day by day
-    with month to date against the same days of last month, last month's total,
-    today, and a month-end forecast at the last 7 days' daily average (future
-    days drawn as ghost bars at that average); cost split into output, cache
-    reads, cache writes and input (list-price shares scaled to the recorded
-    cost) with the money cache reads saved, overall and for the top 6 models;
-    cache hit rate per tool (cache reads over all prompt tokens, amber under
-    90%, red under 70%); the 10 costliest sessions (project, tool, model,
-    start, span, requests, hit rate, share) with the session count, the top
-    ten's share and the median; projects by cost, the same folder name on any
-    machine counting once; and a weekday × hour grid of spend with its peak
-    and the late-night (22–6) share. Imported daily rollups have no session,
-    project or hour, so those views say from which day they have detail. The
-    Markdown export includes the section.
+  - **Single-page foldable Dashboard sections** (`Limits` · `Overview` · `Models`
+    · `Projects` · `Agents`): each analytical angle is its own independently
+    foldable section (persisted in prefs) with its own right-aligned machine
+    switcher when multiple machines are present, keeping every angle cleanly
+    separated on one scrollable page:
+    - **Limits** (`section:subscriptions`): foldable live quota cards.
+    - **Overview** (`section:stats`): Lifetime KPIs, Tokens History heatmap
+      (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, selected-day
+      breakdown), and a 3-column aligned summary band (`Model Distribution` ·
+      `Active Projects` · `Agent Distribution`) with jump-arrow links (`Explore →`)
+      and clickable rows that auto-unfold and scroll straight to the matching
+      section below.
+    - **Models** (`section:models`): `All` / `Last 30 days` /
+      `Last 7 days` / `Today` period switch, Agent / Provider / Model filters,
+      `Tokens` / `Requests` / `Cost` metric switcher, `Top models` stacked
+      chart, and uniform-height paginated 2-column Model Leaderboard (10
+      models/page) with period-over-period change indicators.
+    - **Projects** (`section:projects`): `All` / `Last 30 days` / `Last 7 days`
+      / `Today` period switch, Agent filter dropdown, and `Tokens` / `Cost` /
+      `Turns` / `Active` metric switcher; adaptive **Project Activity Trend**
+      stacked chart with interactive proportional share ribbon; bottom-aligned
+      Master–Detail workspace with uniform-height pagination (6 projects/page
+      on the left matched to the right detail panel, with inline `Breakdown &
+      Trend` / `Sessions` switching, 4 items/page per breakdown, and 8
+      sessions/page so switching items, pages, or sub-views never shifts layout
+      height), canonical project grouping (collapsing git
+      worktrees, `.venv`, `src`, `packages`, `mods`, and home/scratch
+      directories across OSes with inline merged-path badge & tooltip), KPI
+      band (Tokens, Cost, Turns, Active time, Cache hit), Agent-stacked project
+      mini-trend, clickable Agent & Model breakdowns, and Agent-filterable
+      recent sessions.
+    - **Agents** (`section:agents`): `All` / `Last 30 days` / `Last 7 days` /
+      `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
+      `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
+      session events and historical daily rollups, annotated cleanly via inline
+      badge); **Agent Usage Trend** stacked chart with signature agent colors &
+      share comparison ribbon; bottom-aligned Master–Detail workspace with
+      uniform-height pagination (6 agents/page matched to the right detail
+      panel, with inline `Composition & Mix` / `Trend & Sessions` switching, 5
+      items/page per breakdown, and 5 sessions/page), efficiency KPIs (`Tokens
+      / turn`, Cache hit rate, Cost/req), 4-segment **Token Composition** bar
+      (`Input` / `Output` / `Cache write` / `Cache read` + reasoning),
+      Model-stacked mini-trend, clickable Top Projects & Models breakdowns, and
+      recent sessions.
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
     `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
@@ -98,7 +121,13 @@ sidebar footer height so their top borders form one continuous line, with a
 - `layouts/coosso-herdr.json`: a copy of Herdr's `defaults/layouts/main.json`,
   with one block added at the end of the `work` column:
   `{ "id": "usage-monitor", "type": "block", "size": { "px": 32 }, "content": { "mod": "usage-monitor" } }`.
-- Herdr's shipped mods: `sheet-side`, `sheet-tabs`, `files`, `changes`.
+- Herdr's shipped mods: `sheet-side`, `files`, `changes`.
+- The Space Sidebar's tab strip is forked from Herdr Desktop `sheet-tabs`
+  at `4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e` (v0.1.20). Unnamed tabs
+  and their Agents rows use the latest submitted prompt title from their
+  terminals, when available. Codex titles are read from the local session and do not
+  require changing Codex settings. Other supported agents publish only the
+  short display text as a Herdr core terminal label.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`
@@ -110,10 +139,13 @@ sidebar footer height so their top borders form one continuous line, with a
   `mods/usage-monitor/LICENSE`) with a standalone SQLite usage ledger:
   - **Stats** (`stats/` subsystem, forked from [GaganSD/coding-agent-toolkit](https://github.com/GaganSD/coding-agent-toolkit/tree/8940c3b7aca799ad1d0f3c0f371892d9364422ed/herdr-insights)
     at `8940c3b`): unified `stats/analytics.js` powering both the full dashboard
-    and `stats/presenter.mjs popover`, `stats/spend.js` (spend analysis,
-    run in the presenter) with `stats/spend-view.js` (its cards), `Today` 24-hour bucketing with
-    configurable `dayStartHour`, `Tokens` / `Requests` / `Cost` switching,
-    rolling 7d/30d periods, and tuned heatmap palettes.
+    and `stats/presenter.mjs popover`, adaptive stacked trend builder in
+    `stats/series.js`, canonical project analytics (`stats/projects.js` +
+    `stats/projects-view.js`), dedicated agent analytics (`stats/agents.js` +
+    `stats/agents-view.js`), shared visualization primitives (`stats/viz.js`),
+    `Today` 24-hour bucketing with configurable `dayStartHour`,
+    `Tokens` / `Requests` / `Cost` / `Active` switching, rolling 7d/30d
+    periods, and tuned heatmap palettes.
   - **Standalone Ledger & Sync v2** (`ledger/` subsystem): Usage Monitor's
     `node:sqlite` `ledger.db` in `ledger/schema.mjs`, built-in + read-only CC
     Switch synced rate card in `ledger/pricing.mjs`, incremental native log
@@ -130,8 +162,8 @@ sidebar footer height so their top borders form one continuous line, with a
     The Usage Monitor tab pins its title, actions and settings tabs while the
     content scrolls; the hover popover keeps one height across Limits and
     Stats, with Stats filters (period, machine) at its top and one row of KPI
-    tiles. Limit cards hide a fresh "updated" status and show balances on the
-    card's header line. The token history card holds the selected day's
+    tiles. The dashboard header and limit cards show the time since the last
+    update. Balances sit on the card's header line. The token history card holds the selected day's
     breakdown; the model metric switch sits with the model filters. Stats and
     Model usage each have their own machine switch (All, This computer, each
     remote). Each dashboard section (Limits, Stats, Model usage) folds

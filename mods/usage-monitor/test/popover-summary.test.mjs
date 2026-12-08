@@ -75,7 +75,7 @@ describe("unified popover summary & shared chart helpers", () => {
     const colors = modelColorMap(["claude-opus-5-5", "gpt-6.2-sol", "claude-sonnet-5-5", "Other"]);
     assert.equal(colors.get("claude-opus-5-5"), "#df7a57");
     assert.equal(colors.get("claude-sonnet-5-5"), "#e89b72");
-    assert.equal(colors.get("gpt-6.2-sol"), "#2db489");
+    assert.equal(colors.get("gpt-6.2-sol"), "#b6bfe8");
     assert.equal(colors.get("Other"), "#64748b");
   });
 
@@ -111,12 +111,14 @@ describe("unified popover summary & shared chart helpers", () => {
     assert.equal(tr("en")("modeLimits"), "Limits");
     assert.equal(tr("en")("modeStats"), "Stats");
     assert.equal(tr("en")("sectionLiveLimits"), "Limits");
-    assert.equal(tr("en")("sectionTokenUsage"), "Stats");
+    assert.equal(tr("en")("sectionTokenUsage"), "Overview");
+    assert.equal(tr("en")("sectionModelUsage"), "Models");
     assert.equal(tr("zh")("appTitle"), "Usage Monitor");
     assert.equal(tr("zh")("modeLimits"), "额度");
     assert.equal(tr("zh")("modeStats"), "统计");
     assert.equal(tr("zh")("sectionLiveLimits"), "额度");
-    assert.equal(tr("zh")("sectionTokenUsage"), "统计");
+    assert.equal(tr("zh")("sectionTokenUsage"), "概览");
+    assert.equal(tr("zh")("sectionModelUsage"), "模型");
     assert.equal(rangeLabel("week", "en"), "Last 7 days");
     assert.equal(rangeLabel("week", "zh"), "近 7 天");
     assert.equal(weeksSpanLabel(26, "zh"), "近 26 周");
