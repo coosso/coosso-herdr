@@ -18,16 +18,18 @@ herdr-app do layout.switch '{"name":"coosso-herdr"}'
 ## Install on Windows
 
 Install [Herdr Desktop](https://herdr.dev/download/), Git for Windows, and
-PowerShell 7.5 or later. Open Herdr once, then run in PowerShell 7 (`pwsh`):
+PowerShell 7.5 or later (`pwsh`). Open Herdr once, then run these commands
+from PowerShell:
 
 ```powershell
 git clone https://github.com/coosso/coosso-herdr.git
 cd coosso-herdr
-.\sync.ps1 -Profile
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\sync.ps1 -Profile
 herdr-app do layout.switch --name coosso-herdr
 ```
 
-The Windows profile keeps Herdr's standard navigation:
+`-ExecutionPolicy Bypass` applies only to the PowerShell process that runs
+`sync.ps1`. The Windows profile keeps Herdr's standard navigation:
 
 - Previous or next Tab: `Ctrl+Page Up` / `Ctrl+Page Down`
 - Previous or next Space: `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down`
