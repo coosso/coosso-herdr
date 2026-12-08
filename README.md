@@ -18,17 +18,16 @@ herdr-app do layout.switch '{"name":"coosso-herdr"}'
 ## Install on Windows
 
 Install [Herdr Desktop](https://herdr.dev/download/), Git for Windows, and
-Python 3.8 or later. Open Herdr once, then run in PowerShell:
+PowerShell 7.5 or later. Open Herdr once, then run in PowerShell 7 (`pwsh`):
 
 ```powershell
 git clone https://github.com/coosso/coosso-herdr.git
 cd coosso-herdr
-py -3 .\sync.py --profile
+.\sync.ps1 -Profile
 herdr-app do layout.switch --name coosso-herdr
 ```
 
-Use `python .\sync.py --profile` if Python is on PATH without the `py`
-launcher. The Windows profile keeps Herdr's standard navigation:
+The Windows profile keeps Herdr's standard navigation:
 
 - Previous or next Tab: `Ctrl+Page Up` / `Ctrl+Page Down`
 - Previous or next Space: `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down`
@@ -36,10 +35,10 @@ launcher. The Windows profile keeps Herdr's standard navigation:
 
 ## What sync copies
 
-`--profile` merges the saved appearance, layout options, and shortcuts for
-your platform into Herdr's configuration. Leave it off to install only the
-layout and mods. Local terminal sessions, account data, and usage history
-stay on each machine.
+`-Profile` on Windows and `--profile` on macOS merge the saved appearance,
+layout options, and shortcuts into Herdr's configuration. Leave the option
+off to install only the layout and mods. Local terminal sessions, account
+data, and usage history stay on each machine.
 
 The Usage Monitor mod needs Node.js 22.15 or later for all supported data
 sources. Usage readings depend on the agents and data available on that machine.

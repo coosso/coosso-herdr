@@ -23,8 +23,9 @@ RECIPE.md                 the brief another agent can rebuild this from (officia
 layouts/coosso-herdr.json  the layout; started as a copy of Herdr's shipped main.json
 mods/<name>/              mods I forked or wrote; each folder is the mod itself,
                           as it sits in ~/.config/herdr-app/mods/<name>/
-sync.py                   installs layouts, mods, and optional profile on macOS and Windows
-sync.sh                   shell entry point for sync.py
+sync.sh                   macOS entry point for sync.py
+sync.py                   Python installer used by sync.sh
+sync.ps1                  PowerShell installer for Windows
 ```
 
 `mods/<name>/` folders may become separate repos later; keep each one
@@ -35,11 +36,12 @@ self-contained (no imports from another mod's folder).
 - Read `~/.config/herdr-app/AGENTS.md` before changing a layout or a mod:
   it is the reference for the layout format, the mod API and the rules.
   The full API is in `~/.config/herdr-app/herdr.d.ts` and `gpui-kit.d.ts`.
-- Edit here, never in `~/.config/herdr-app`: `./sync.sh` overwrites the copies
-  there. Herdr reloads on its own after a sync.
-- `sync.sh` copies, never symlinks: Herdr doesn't load a mod's own SVGs
+- Edit here, never in `~/.config/herdr-app`. Run `./sync.sh` on macOS or
+  `.\sync.ps1` on Windows to update the installed copies. Herdr reloads on its
+  own after a sync.
+- The sync scripts copy files because Herdr doesn't load a mod's own SVGs
   through a symlink.
-- Done means: `./sync.sh` passes (it runs `herdr-app check` on every mod),
+- Done means the platform's sync script passes (`herdr-app check` on every mod),
   `herdr-app status` shows `"errors": []`, and the change is seen in the app
   (`herdr-app shot <file.png>` to look at the window).
 - Don't commit files Herdr writes into a mod folder: `gpui-kit.d.ts`,
@@ -52,7 +54,7 @@ self-contained (no imports from another mod's folder).
   (repo, path, commit) and what was changed in `RECIPE.md` under "Built from".
 - A mod synced from here must not stay linked in Mod Manager
   (`~/.config/herdr-app/mods-disabled/.mod-manager-sources.json`): its updater
-  and `sync.sh` would overwrite each other.
+  and the repository sync script would overwrite each other.
 
 ## Keep in step
 

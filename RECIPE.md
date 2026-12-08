@@ -159,19 +159,19 @@ and protects locally edited or diverged installations. The repository sync
 script records the installed version. Usage data and API keys stay in Herdr’s
 data directory.
 
-- Herdr reads layouts and mods only from `~/.config/herdr-app`. Run
-  `./sync.sh` after a change: it copies, never links, since Herdr doesn't
-  load a mod's own SVGs through a symlink.
+- Herdr reads layouts and mods from its configuration directory. Run
+  `./sync.sh` on macOS or `.\sync.ps1` on Windows after a change. The scripts
+  copy files because Herdr doesn't load a mod's own SVGs through a symlink.
 - Herdr's `main` changes with Herdr releases; this copy doesn't follow it.
 - Mods synced from here must not stay linked in Mod Manager: its updater and
-  `./sync.sh` would overwrite each other.
+  the repository sync script would overwrite each other.
 - The usage bar sits in a column, so it takes no `min`: upstream's
   `"min": 130` is a width for a row and would be a 130px height here.
 
 ## Done when
 
 - `node --test mods/mod-manager/test/*.test.js mods/usage-monitor/test/*.test.*` passes.
-- `./sync.sh` reports no errors and `herdr-app status` shows `"errors": []`.
+- The platform's sync script reports no errors and `herdr-app status` shows `"errors": []`.
 - `herdr-app do layout.switch '{"name":"coosso-herdr"}'` shows the bottom
   `usage-monitor` bar with live Limits and compact Stats, and both the full
   Usage Monitor dashboard and Settings view open cleanly.
