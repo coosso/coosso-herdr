@@ -150,6 +150,15 @@ sidebar footer height so their top borders form one continuous line, with a
 
 ## Watch out
 
+Usage Monitor has a GitHub update control under **Settings → Sync & Sources**.
+It updates the installed `usage-monitor` mod from this repository’s `main`
+branch. Automatic checks run every 15 minutes while the mod is running when
+enabled. Git and Python 3.8 or later must be on Herdr’s PATH. The updater
+validates the candidate with `herdr-app check`, retains the previous mod copy,
+and protects locally edited or diverged installations. The repository sync
+script records the installed version. Usage data and API keys stay in Herdr’s
+data directory.
+
 - Herdr reads layouts and mods only from `~/.config/herdr-app`. Run
   `./sync.sh` after a change: it copies, never links, since Herdr doesn't
   load a mod's own SVGs through a symlink.

@@ -16,6 +16,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 GENERATED = {"gpui-kit.d.ts", "jsconfig.json", ".DS_Store"}
 KEY_PROFILES = {"darwin": "keys.json", "win32": "keys.windows.json"}
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "mods" / "usage-monitor" / "helpers"))
+import github_update
 
 
 def app_home():
@@ -31,12 +34,12 @@ def copy_if_changed(source, destination):
     return destination
 
 
-def sync_mod(source, destination):
+def sync_mod(source, destination, ignored=GENERATED):
     shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=True,
-        ignore=shutil.ignore_patterns(*GENERATED), copy_function=copy_if_changed)
+        ignore=shutil.ignore_patterns(*ignored), copy_function=copy_if_changed)
     for path in sorted(destination.rglob("*"), reverse=True):
         relative = path.relative_to(destination)
-        if GENERATED.intersection(relative.parts) or (source / relative).exists():
+        if ignored.intersection(relative.parts) or (source / relative).exists():
             continue
         if path.is_symlink() or path.is_file():
             path.unlink()
@@ -116,8 +119,16 @@ def main():
     for source in sorted((ROOT / "mods").iterdir()):
         if source.is_dir():
             destination = mods / source.name
-            sync_mod(source, destination)
-            subprocess.run([herdr, "check", str(destination)], env=env, check=True)
+            if source.name == "usage-monitor":
+                with github_update.update_lock(home) as acquired:
+                    if not acquired:
+                        sys.exit("Usage Monitor is updating. Run sync again when it finishes.")
+                    sync_mod(source, destination, github_update.IGNORED)
+                    subprocess.run([herdr, "check", str(destination)], env=env, check=True)
+                    github_update.record_checkout(home, ROOT)
+            else:
+                sync_mod(source, destination)
+                subprocess.run([herdr, "check", str(destination)], env=env, check=True)
 
     for source in sorted((ROOT / "layouts").glob("*.json")):
         copy_if_changed(source, layouts / source.name)

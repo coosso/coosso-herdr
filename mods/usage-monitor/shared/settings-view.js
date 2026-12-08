@@ -528,7 +528,39 @@ function subscriptionsTab(ctx) {
   return v_flex().w_full().gap(G.lg).children([subscriptionsCard, sessionCard]);
 }
 
-function syncSourcesTab({ c, lang, s, sync, syncAct, remoteMachinesCard, sourcesCard, scanCard }) {
+function githubUpdateCard(c, lang, s, { auto, busy, result }, act) {
+  const label = {
+    ready: "githubUpdateReady",
+    current: "githubUpdateCurrent",
+    updated: "githubUpdateUpdated",
+    busy: "githubUpdateBusy",
+    diverged: "githubUpdateDiverged",
+    "local-changes": "githubUpdateLocalChanges",
+    "missing-git": "githubUpdateMissingGit",
+    "missing-python": "githubUpdateMissingPython",
+    "validation-failed": "githubUpdateValidationFailed",
+    "unknown-install": "githubUpdateUnknownInstall",
+    incompatible: "githubUpdateIncompatible",
+    timeout: "githubUpdateTimeout",
+    failed: "githubUpdateFailed",
+  };
+  const status = busy ? "githubUpdateBusy" : label[result?.status] ?? "githubUpdateReady";
+  const details = ["coosso/coosso-herdr · main"];
+  if (result?.installedRevision) details.push(result.installedRevision.slice(0, 7));
+  if (result?.checkedAt) details.push(new Date(result.checkedAt).toLocaleString(lang === "zh" ? "zh-CN" : "en"));
+  return card(c).gap(G.sm)
+    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md)
+      .child(cardHeader(s("githubUpdateTitle"), details.join(" · "), c))
+      .child(button("ui-github-update-now", s(busy ? "githubUpdateBusy" : "githubUpdateNow"),
+        (_e, cx) => act.check(cx), c, { variant: "outline", disabled: busy })))
+    .child(settingRow({
+      title: s("githubUpdateAuto"), desc: s("githubUpdateAutoDesc"),
+      control: toggleSwitch("ui-github-update-auto", auto, (on, cx) => act.setAuto(on, cx), c, { label: s("githubUpdateAuto") }),
+    }, c))
+    .child(mutedText(s(status), c));
+}
+
+function syncSourcesTab({ c, lang, s, sync, syncAct, githubUpdate, githubUpdateAct, remoteMachinesCard, sourcesCard, scanCard }) {
   const enabled = sync?.config?.enabled === true;
   const inputs = sync?.inputs;
   const busy = sync?.busy === true;
@@ -566,7 +598,7 @@ function syncSourcesTab({ c, lang, s, sync, syncAct, remoteMachinesCard, sources
           .child(button("ui-set-webdav-save", s("save"), (_e, cx) => syncAct.save(cx), c, { variant: "outline", disabled: busy }))
           .child(button("ui-set-webdav-now", busy ? s("syncing") : s("syncNow"), (_e, cx) => syncAct.syncNow(cx), c, { variant: "primary", disabled: busy }))))));
 
-  const children = [webdavCard];
+  const children = [githubUpdateCard(c, lang, s, githubUpdate, githubUpdateAct), webdavCard];
   if (remoteMachinesCard) children.push(remoteMachinesCard);
   if (sourcesCard) children.push(sourcesCard);
   if (scanCard) children.push(scanCard);

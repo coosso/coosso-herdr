@@ -63,6 +63,7 @@ import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
 import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from "../shared/chart.js";
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel, windowTotalLabel } from "../shared/i18n.js";
 import { renderUnifiedSettings } from "../shared/settings-view.js";
+import { checkGithubUpdate, githubUpdateState, loadGithubUpdateStatus, setGithubAutoUpdate } from "../shared/github-update.js";
 import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
 import { cardModel } from "../limits/lib/view.js";
@@ -639,6 +640,7 @@ export default class StatsController {
 
     this.resolveRuntime(cx);
     if (checking()) return;
+    if (this.showSettings && this.settingsSection === "sync") loadGithubUpdateStatus(cx);
     this.commandTask = cx.spawn(async (commandCx) => {
       for (;;) {
         let command;
@@ -902,6 +904,7 @@ export default class StatsController {
     try { this.timer?.cancel(); } catch { /* already gone */ }
     this.timerSeconds = seconds;
     this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
+      checkGithubUpdate(timerCx, false);
       this.refresh(timerCx);
       this.syncRemotes(timerCx);
     });
@@ -3020,7 +3023,10 @@ export default class StatsController {
         if (key !== "subscriptions") this.setApiPopover(null, cx);
         if (key !== this.settingsSection) this.maskProviderKeys();
         this.settingsSection = key;
-        if (key === "sync") this.ensureSyncConfigLoaded(cx);
+        if (key === "sync") {
+          this.ensureSyncConfigLoaded(cx);
+          loadGithubUpdateStatus(cx);
+        }
         if (key === "subscriptions") this.loadProviderKeys(cx);
         cx.notify();
       },
@@ -3083,6 +3089,8 @@ export default class StatsController {
         status: syncStatusState(),
         savedNote: this.syncSavedNote,
       },
+      githubUpdate: githubUpdateState(),
+      githubUpdateAct: { check: checkGithubUpdate, setAuto: setGithubAutoUpdate },
       syncAct: {
         toggleEnabled: (cx) => this.toggleWebdavEnabled(cx),
         save: (cx) => this.saveWebdavConfig(cx),

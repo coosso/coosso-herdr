@@ -29,6 +29,7 @@ import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
 import { limitsPanel, statsPanel } from "./ui/panel.js";
+import { checkGithubUpdate, loadGithubUpdateStatus } from "../shared/github-update.js";
 
 const KEY_LAST_AGENT = "usage-monitor.lastAgent";
 const FETCH_EVERY_S = 5 * 60;
@@ -57,6 +58,7 @@ export default class LimitsController {
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
     this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
     this.seenDayStartHour = this.prefs().dayStartHour;
+    loadGithubUpdateStatus(cx);
     this.tick(cx, true);
     cx.timer.every(TICK_MS, (next) => this.tick(next, false));
   }
@@ -70,6 +72,7 @@ export default class LimitsController {
   }
 
   tick(cx, force) {
+    checkGithubUpdate(cx, false);
     const st = states();
     const prefs = this.prefs();
     const providers = this.providers;
