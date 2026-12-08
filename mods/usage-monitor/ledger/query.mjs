@@ -3,6 +3,7 @@
 // configurable dayStartHour, preserves per-machine separation for combined and
 // single-machine views, and exposes full project/active-time metadata.
 import { localDay } from "../stats/core/util.mjs";
+import { loadPricingIndex } from "./pricing.mjs";
 import { listMachines } from "./schema.mjs";
 
 const clampHour = (v) => {
@@ -81,6 +82,8 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
         cost: 0,
         activeMs: 0,
         longestTaskMs: 0,
+        firstMs: 0,
+        lastMs: 0,
       };
       rows.set(key, row);
     } else if ((row.project === "unknown" || !row.project) && project && project !== "unknown") {
@@ -121,6 +124,8 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
     row.cost += cost;
     row.activeMs += act;
     if (act > row.longestTaskMs) row.longestTaskMs = act;
+    if (!row.firstMs || ms < row.firstMs) row.firstMs = ms;
+    if (ms > row.lastMs) row.lastMs = ms;
 
     const hh = localHourKey(ms);
     if (!row.hourly) row.hourly = {};
@@ -188,6 +193,24 @@ export function snapshotFromLedger(db, baseSnapshot = {}, { dayStartHour = 0, to
     lastCompletedScanAt: nowIso,
     savedAt: nowIso,
     rows,
+    rates: ratesForRows(db, rows),
     dataSource: "ledger",
   };
+}
+
+/** List prices per model seen in the rows, for splitting cost by token type. */
+export function ratesForRows(db, rows) {
+  const rates = {};
+  let index;
+  try {
+    index = loadPricingIndex(db);
+  } catch {
+    return rates;
+  }
+  for (const row of rows ?? []) {
+    const model = row?.model;
+    if (!model || Object.hasOwn(rates, model)) continue;
+    rates[model] = index.lookup(model);
+  }
+  return rates;
 }

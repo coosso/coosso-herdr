@@ -17,6 +17,7 @@ import {
   derivePopoverSummary,
 } from "./analytics.js";
 import { readCommittedSnapshot } from "./collector.mjs";
+import { deriveSpend } from "./spend.js";
 import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
 import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
 import { loadStore, saveStore } from "./core/store.mjs";
@@ -176,7 +177,14 @@ function presentation(command, snapshot, options, dashboard, error) {
 
 function derive(snapshot, options) {
   try {
-    return { dashboard: deriveDashboard(snapshot, options), error: null };
+    const dashboard = deriveDashboard(snapshot, options);
+    dashboard.spend = deriveSpend(dashboard.rows, {
+      today: dashboard.today,
+      period: options?.spendPeriod,
+      weekStartsOn: dashboard.config?.weekStartsOn,
+      rates: snapshot?.rates,
+    });
+    return { dashboard, error: null };
   } catch (error) {
     return { dashboard: null, error };
   }

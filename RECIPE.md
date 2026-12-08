@@ -59,6 +59,22 @@ sidebar footer height so their top borders form one continuous line, with a
     hover tooltips), `Today` / `Week` / `Month` / `All` model usage filters,
     summary band, `Top models` stacked chart (`Tokens` / `Requests` / `Cost`),
     and Model Leaderboard.
+  - **Spend section** (between Stats and Model usage, foldable, with its own
+    `All` / `Last 30 days` / `Last 7 days` / `Today` switch, defaulting to
+    30 days; machine follows the Stats switch): this calendar month day by day
+    with month to date against the same days of last month, last month's total,
+    today, and a month-end forecast at the last 7 days' daily average (future
+    days drawn as ghost bars at that average); cost split into output, cache
+    reads, cache writes and input (list-price shares scaled to the recorded
+    cost) with the money cache reads saved, overall and for the top 6 models;
+    cache hit rate per tool (cache reads over all prompt tokens, amber under
+    90%, red under 70%); the 10 costliest sessions (project, tool, model,
+    start, span, requests, hit rate, share) with the session count, the top
+    ten's share and the median; projects by cost, the same folder name on any
+    machine counting once; and a weekday × hour grid of spend with its peak
+    and the late-night (22–6) share. Imported daily rollups have no session,
+    project or hour, so those views say from which day they have detail. The
+    Markdown export includes the section.
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
     `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
@@ -94,7 +110,8 @@ sidebar footer height so their top borders form one continuous line, with a
   `mods/usage-monitor/LICENSE`) with a standalone SQLite usage ledger:
   - **Stats** (`stats/` subsystem, forked from [GaganSD/coding-agent-toolkit](https://github.com/GaganSD/coding-agent-toolkit/tree/8940c3b7aca799ad1d0f3c0f371892d9364422ed/herdr-insights)
     at `8940c3b`): unified `stats/analytics.js` powering both the full dashboard
-    and `stats/presenter.mjs popover`, `Today` 24-hour bucketing with
+    and `stats/presenter.mjs popover`, `stats/spend.js` (spend analysis,
+    run in the presenter) with `stats/spend-view.js` (its cards), `Today` 24-hour bucketing with
     configurable `dayStartHour`, `Tokens` / `Requests` / `Cost` switching,
     rolling 7d/30d periods, and tuned heatmap palettes.
   - **Standalone Ledger & Sync v2** (`ledger/` subsystem): Usage Monitor's

@@ -58,6 +58,8 @@ import {
 } from "./ui.js";
 import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileText, syncMachine, timeZoneStoreKey } from "./remote.mjs";
 import { DEFAULT_NODE, detectNodeBinary, parseRuntimeNode } from "./runtime.mjs";
+import { partColors, spendBody } from "./spend-view.js";
+import { spendMarkdown } from "./spend.js";
 import { MOD } from "../shared/mod.js";
 import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
 import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from "../shared/chart.js";
@@ -357,6 +359,7 @@ export function presentationKey(snapshot, options = {}) {
     year: options.year ?? null,
     heatmapMode: options.heatmapMode ?? "daily",
     modelMetric: options.modelMetric ?? "tokens",
+    spendPeriod: options.spendPeriod ?? "month",
     selectedDay: options.selectedDay ?? null,
     today: options.today ?? null,
   });
@@ -568,6 +571,7 @@ export default class StatsController {
     this.heatmapMode = "daily";
     this.hoveredHeatCell = null;
     this.modelMetric = "tokens";
+    this.spendPeriod = "month";
     this.selectedDay = todayKey();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
     // "providers" and "api" were the two tabs merged into "subscriptions".
@@ -1103,6 +1107,7 @@ export default class StatsController {
       heatmapMode: this.heatmapMode,
       modelMetric: this.modelMetric,
       modelMachine: this.modelMachineFilter ?? "all",
+      spendPeriod: this.spendPeriod,
       selectedDay: this.selectedDay,
       today: todayKey(),
     };
@@ -1437,7 +1442,7 @@ export default class StatsController {
   exportMarkdown(cx) {
     if (!this.exportReady()) return;
     const now = new Date();
-    const markdown = dashboardMarkdown(this.dashboard, { now });
+    const markdown = dashboardMarkdown(this.dashboard, { now }) + (this.dashboard.spend ? `\n${spendMarkdown(this.dashboard.spend)}` : "");
     this.exporting = true;
     cx.notify();
     this.exportTask = cx.spawn(async (exportCx) => {
@@ -2336,12 +2341,42 @@ export default class StatsController {
           .child(this.metricStrip(c, lifetime, peak, streaks))
           .child(this.heatmapCard(c, config, heatmap, selectedDay,
             this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))))
+      .when(Boolean(derived.spend), (el) => el.child(this.spendSection(c, config, derived.spend)))
       .child(v_flex().w_full().gap(G.md)
         .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null, "section:models"))
         .when(!this.sectionFolded("section:models"), (el) => el
           .child(this.filtersBar(c, config, range, derived.facets, years))
           .when(Boolean(derived.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, derived.modelSeries)))
           .child(this.leaderboardCard(c, leaders, range))));
+  }
+
+  // Spend follows the Stats machine switch; its period is its own, so a look
+  // at this month's money does not move the model filters below.
+  spendSection(c, config, spend) {
+    const lang = this.lang();
+    const s = tr(lang);
+    const palette = PALETTES.includes(config.palette) ? config.palette : "blue";
+    const dark = isDarkTheme(c);
+    const t = theme();
+    const period = segmented("ins-spend-period", [
+      { key: "all", label: s("periodAll") },
+      { key: "month", label: s("periodMonth") },
+      { key: "week", label: s("periodWeek") },
+      { key: "day", label: s("periodToday") },
+    ], this.spendPeriod, (key, changeCx) => {
+      this.spendPeriod = key;
+      this.scheduleDashboard(changeCx, { force: true });
+    }, c);
+    return v_flex().w_full().gap(G.md)
+      .child(this.sectionHeader(s("sectionSpend"), c, period, "section:spend"))
+      .when(!this.sectionFolded("section:spend"), (el) => el.child(spendBody(spend, {
+        c,
+        t,
+        lang,
+        period: spend.period,
+        colors: partColors(t, c),
+        heatColor: (level) => heatColor(level, palette, dark),
+      })));
   }
 
   liveLimitsSection(c) {

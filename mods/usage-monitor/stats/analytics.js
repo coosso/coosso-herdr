@@ -1276,6 +1276,7 @@ export function compactDashboard(derived) {
     rowCount: Array.isArray(derived?.rows) ? derived.rows.length : 0,
     facets,
     modelSeries: derived?.modelSeries ?? null,
+    spend: derived?.spend ?? null,
     heatmap: {
       mode: heatmap.mode,
       weekStartsOn: heatmap.weekStartsOn,
