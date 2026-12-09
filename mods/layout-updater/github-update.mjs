@@ -250,12 +250,19 @@ export function updateFromGithub(home, { source = SOURCE, validate = checkMod, f
     localChanges = changes.filter(({ key }) => before[key].digest
       && (info.dirty || before[key].digest !== info.components?.[key])).map(({ key }) => key);
     confirm = changes.length > 0 && (localChanges.length > 0 || !info.components || !forward);
-    if (preview || (expected && expected !== revision)) return finish(changes.length ? "available" : "current");
+    if (!changes.length) {
+      if (JSON.stringify(applicable(home, components, info)) !== JSON.stringify(before)) return finish("local-changes");
+      // The files already match this commit. Update the receipt without reinstalling.
+      writeJson(marker, { revision, components, dirty: false });
+      base = revision;
+      return finish("current");
+    }
+    if (preview || (expected && expected !== revision)) return finish("available");
     if (!force && confirm) {
       if (!info.components || !base) return finish("available");
       return finish(!forward ? "diverged" : "local-changes");
     }
-    attempted = changes.length > 0;
+    attempted = true;
     markPhase("validate");
     if (!validateStage(stage, components, validate)) return finish("validation-failed");
     if (JSON.stringify(applicable(home, components, info)) !== JSON.stringify(before)) return finish("local-changes");

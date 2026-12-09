@@ -211,3 +211,21 @@ test("the updater can install a bundle that drops Usage Monitor", (t) => {
   assert.ok(existsSync(join(home, "mods", "layout-updater", "mod.json")));
   assert.equal(readFileSync(join(state, "previous", "mods", "usage-monitor", "main.js"), "utf8"), "one");
 });
+
+test("a check reconciles a stale receipt when the installed bundle matches the remote files", (t) => {
+  const { home, root, state, git, read } = fixture(t);
+  writeFileSync(join(root, "README.md"), "A documentation-only change");
+  git("add", "README.md");
+  git("commit", "-m", "Update documentation without changing the bundle");
+  const revision = git("rev-parse", "HEAD");
+  const marker = join(state, "installed.json");
+  const receipt = JSON.parse(readFileSync(marker, "utf8"));
+  writeFileSync(marker, JSON.stringify({ ...receipt, dirty: true }));
+
+  const result = checkGithub(home, { source: root });
+  assert.equal(result.status, "current");
+  assert.equal(result.installedRevision, revision);
+  assert.equal(result.remoteRevision, revision);
+  assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { ...receipt, revision, dirty: false });
+  assert.equal(read("main.js"), "one");
+});
