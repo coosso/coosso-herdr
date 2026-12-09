@@ -116,8 +116,8 @@ sidebar footer height so their top borders form one continuous line, with a
     chips), Current Session metrics, **Token Ledger Sync (WebDAV v2)** (syncs
     Usage Monitor's standalone `ledger.db` across machines every 5 minutes via
     immutable monthly shards under `v2/machines/<machine_id>/`, with monotonic
-    anti-wipe protection and read-only legacy v1 peer support), Herdr Remote
-    Machines, Local Sources, and Configuration JSON.
+    anti-wipe protection and read-only legacy v1 peer support), Local Sources,
+    and Configuration JSON.
 - **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Ctrl+Shift+,` on
   Windows (`mod.open:mod-manager`) to enable/disable installed mods, browse
   herdr.dev/mods, and manage updates.

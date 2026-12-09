@@ -2186,7 +2186,8 @@ export default class StatsController {
   setApiPopover(next, cx) {
     const current = this.apiPopover;
     if (current === next) return;
-    if (current) {
+    if (current === "webdav") this.resetSyncInputs();
+    else if (current) {
       const id = current === "add" ? this.apiDraft?.id : current;
       if (id && this.providerKeys.get(id)?.busy) return;
       if (id) this.cancelApiProvider(id, cx);
@@ -2249,6 +2250,21 @@ export default class StatsController {
     cx.notify();
   }
 
+  // Closing the WebDAV form without saving puts the saved values back.
+  resetSyncInputs() {
+    const cfg = this.syncConfig;
+    const inputs = this.syncInputs;
+    if (!cfg || !inputs) return;
+    inputs.url.set_value(cfg.url || "");
+    inputs.username.set_value(cfg.username || "");
+    inputs.password.set_value(cfg.password || "");
+    inputs.machine.set_value(cfg.machine || "");
+    if (inputs.passwordRevealed) {
+      inputs.passwordRevealed = false;
+      inputs.password.set_masked(true);
+    }
+  }
+
   currentSyncDraft() {
     const base = this.syncConfig ?? { enabled: false, url: "", username: "", password: "", machine: "", machineId: null };
     if (!this.syncInputs) return base;
@@ -2284,6 +2300,10 @@ export default class StatsController {
       const saved = await writeWebdavSyncConfig(draft);
       if (this.closed) return;
       if (saved) this.syncConfig = saved;
+      if (saved && this.apiPopover === "webdav") {
+        this.apiPopover = null;
+        this.resetSyncInputs();
+      }
       const done = tr(this.lang());
       this.syncSavedNote = saved ? done("saved") : done("saveFailed");
       later.notify();
@@ -3801,23 +3821,6 @@ export default class StatsController {
 
     const scanCard = this.snapshot ? this.statusCard(c, this.snapshot, config) : null;
 
-    const disabled = new Set(this.remoteDisabled ?? []);
-    const remoteNames = [...new Set([
-      ...(machines() ?? []).map((machine) => machine?.name),
-      ...this.machineList().filter((machine) => machine?.source !== "webdav").map((machine) => machine?.name),
-      ...disabled,
-    ].filter(Boolean))].sort();
-    const remoteMachinesCard = card(c).gap(G.sm)
-      .child(cardHeader(s("cardRemoteTitle"), s("cardRemoteDesc"), c))
-      .when(remoteNames.length === 0, (el) => el.child(mutedText(s("noRemoteMachines"), c)))
-      .children(remoteNames.map((name, index) => h_flex().w_full().gap(G.sm).items_center()
-        .child(toggleSwitch(`ins-remote-${index}`, !disabled.has(name), (checked, toggleCx) => this.setMachineEnabled(name, checked, toggleCx), c, {
-          label: `${name}`,
-        }))
-        .child(fieldLabel(name, c))
-        .child(div().flex_1().min_w(0).text_size(T.small).text_color(c.dim).truncate()
-          .child(disabled.has(name) ? s("notCollected") : machineStatusText(this.machineList().find((machine) => machine?.name === name), this.remoteView(name))))));
-
     return renderUnifiedSettings({
       c,
       section: this.settingsSection,
@@ -3904,7 +3907,6 @@ export default class StatsController {
           cx.notify();
         },
       },
-      remoteMachinesCard,
       sourcesCard,
       scanCard,
     });

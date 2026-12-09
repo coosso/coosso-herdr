@@ -1,6 +1,6 @@
 // Unified, 4-section Settings screen rendered inside the single Usage Monitor tab.
 // Combines Language, Bottom Bar & Limits, Popover & Stats preferences, Providers & Quotas,
-// Current Session, WebDAV Token Ledger Sync, Herdr Remote Machines, Sources, and JSON config.
+// Current Session, WebDAV Token Ledger Sync, Sources, and JSON config.
 import { div, svg } from "gpui-kit";
 import { Button, Editor, Input, Popover, h_flex, v_flex } from "gpui-base";
 import {
@@ -590,58 +590,83 @@ function githubUpdateCard(c, lang, s, { auto, busy, result }, act) {
   const details = ["coosso/coosso-herdr · main"];
   if (result?.installedRevision) details.push(result.installedRevision.slice(0, 7));
   if (result?.checkedAt) details.push(new Date(result.checkedAt).toLocaleString(lang === "zh" ? "zh-CN" : "en"));
-  return card(c).gap(G.sm)
-    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md)
-      .child(cardHeader(s("githubUpdateTitle"), details.join(" · "), c))
+  details.push(s(status));
+  return card(c, G.md).child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md)
+    .child(v_flex().flex_1().min_w(240)
+      .child(cardHeader(s("githubUpdateTitle"), details.join(" · "), c)))
+    .child(h_flex().flex_none().items_center().gap(G.md)
+      .child(h_flex().items_center().gap(6).tooltip(s("githubUpdateAutoDesc"))
+        .child(div().text_size(T.small).text_color(c.mutedForeground).child(s("githubUpdateAuto")))
+        .child(toggleSwitch("ui-github-update-auto", auto, (on, cx) => act.setAuto(on, cx), c, { label: s("githubUpdateAuto") })))
       .child(button("ui-github-update-now", s(busy ? "githubUpdateBusy" : "githubUpdateNow"),
-        (_e, cx) => act.check(cx), c, { variant: "outline", disabled: busy })))
-    .child(settingRow({
-      title: s("githubUpdateAuto"), desc: s("githubUpdateAutoDesc"),
-      control: toggleSwitch("ui-github-update-auto", auto, (on, cx) => act.setAuto(on, cx), c, { label: s("githubUpdateAuto") }),
-    }, c))
-    .child(mutedText(s(status), c));
+        (_e, cx) => act.check(cx), c, { variant: "outline", disabled: busy }))));
 }
 
-function syncSourcesTab({ c, lang, s, sync, syncAct, githubUpdate, githubUpdateAct, remoteMachinesCard, sourcesCard, scanCard }) {
-  const enabled = sync?.config?.enabled === true;
-  const inputs = sync?.inputs;
-  const busy = sync?.busy === true;
-  const statusLine = formatSyncStatus(sync?.status, busy, sync?.savedNote, lang, s, c);
+// "user@host" for the summary line, or null while nothing is set up.
+function webdavAccount(config) {
+  const host = String(config?.url ?? "").trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split("/")[0];
+  if (!host) return null;
+  const user = String(config?.username ?? "").trim();
+  return user ? `${user}@${host}` : host;
+}
 
-  const webdavCard = card(c).gap(G.md)
+// The connection form, kept in a popover so the card stays a short summary.
+function webdavForm({ c, s, sync, syncAct, setApiPopover }) {
+  const inputs = sync.inputs;
+  const busy = sync.busy === true;
+  const note = sync.savedNote;
+  const hint = (text) => div().text_size(T.label).text_color(c.dim).child(text);
+  return v_flex().w(440).p(G.md).gap(G.md).rounded(R.card).bg(c.popover).border_1().border_color(c.border)
+    .child(div().text_size(T.card).font_semibold().text_color(c.text).child(s("webdavAccount")))
+    .child(v_flex().w_full().gap(4).child(textField(s("webdavUrl"), inputs.url, c)).child(hint(s("webdavUrlHint"))))
+    .child(h_flex().w_full().gap(G.sm)
+      .child(textField(s("username"), inputs.username, c))
+      .child(textField(s("password"), inputs.password, c, button("ui-set-webdav-reveal",
+        svg(modIcon(inputs.passwordRevealed ? "eye-off" : "eye")).size(16).text_color(c.mutedForeground),
+        (_e, cx) => syncAct.togglePassword(cx), c,
+        { square: true, variant: "ghost", tooltip: s(inputs.passwordRevealed ? "passwordHide" : "passwordShow") }))))
+    .child(v_flex().w_full().gap(4).child(textField(s("machineName"), inputs.machine, c))
+      .child(hint(sync.config?.machineId ? `${s("machineNameHint")} · ${s("deviceId")} ${sync.config.machineId}` : s("machineNameHint"))))
+    .child(h_flex().w_full().items_center().justify_between().gap(G.sm).pt(G.xs)
+      .child(div().flex_1().min_w(0).truncate().text_size(T.small).text_color(note === s("saveFailed") ? c.destructive : c.mutedForeground)
+        .child(note && note !== s("saved") ? note : ""))
+      .child(h_flex().flex_none().items_center().gap(G.xs)
+        .child(button("ui-set-webdav-cancel", s("cancel"), (_e, cx) => setApiPopover(null, cx), c, { variant: "outline", disabled: busy }))
+        .child(button("ui-set-webdav-save", s("save"), (_e, cx) => syncAct.save(cx), c, { variant: "primary", disabled: busy }))));
+}
+
+function syncSourcesTab(ctx) {
+  const { c, lang, s, sync, syncAct, githubUpdate, githubUpdateAct, sourcesCard, scanCard } = ctx;
+  const enabled = sync?.config?.enabled === true;
+  const busy = sync?.busy === true;
+  const account = webdavAccount(sync?.config);
+  const statusLine = formatSyncStatus(sync?.status, busy, sync?.savedNote, lang, s, c);
+  const statusText = (text, color) => div().text_size(T.small).text_color(color).truncate().child(text);
+
+  const edit = sync?.inputs
+    ? apiPopover("webdav", popTrigger("ui-set-webdav-edit", s(account ? "apiKeyEdit" : "webdavSetUp"), c),
+      () => webdavForm(ctx), ctx)
+    : null;
+
+  // One header line (title, auto-sync switch) and one summary line
+  // (account and last sync, with its two actions); the form lives in a popover.
+  const webdavCard = card(c, G.md, G.sm)
     .child(h_flex().w_full().items_center().justify_between().gap(G.md)
-      .child(cardHeader(s("cardWebdavTitle"), s("cardWebdavDesc"), c))
-      .child(h_flex().flex_none().items_center().gap(G.sm)
+      .child(v_flex().flex_1().min_w(0).child(cardHeader(s("cardWebdavTitle"), s("cardWebdavDesc"), c)))
+      .child(h_flex().flex_none().items_center().gap(6).tooltip(s("autoSyncDesc"))
         .child(div().text_size(T.small).text_color(c.mutedForeground).child(s("autoSync")))
-        .child(toggleSwitch("ui-set-webdav-on", enabled, (_next, cx) => syncAct.toggleEnabled(cx), c, {
-          label: s("autoSync"),
-        }))))
-    .when(!inputs, (el) => el.child(mutedText(s("loadingSync"), c)))
-    .when(Boolean(inputs), (el) => el.child(v_flex().w_full().gap(G.sm)
-      .child(textField(s("webdavUrl"), inputs.url, c))
-      .child(h_flex().w_full().gap(G.sm)
-        .child(textField(s("username"), inputs.username, c))
-        .child(textField(s("password"), inputs.password, c, button("ui-set-webdav-reveal",
-          svg(modIcon(inputs.passwordRevealed ? "eye-off" : "eye")).size(16).text_color(c.mutedForeground),
-          (_e, cx) => syncAct.togglePassword(cx), c,
-          { square: true, variant: "ghost", tooltip: s(inputs.passwordRevealed ? "passwordHide" : "passwordShow") }))))
-      .child(h_flex().w_full().gap(G.sm).items_end()
-        .child(textField(s("machineName"), inputs.machine, c))
-        .when(Boolean(sync?.config?.machineId), (el) => el.child(
-          v_flex().flex_none().gap(4)
-            .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(s("deviceId")))
-            .child(div().h(H.control).px(10).flex().items_center().rounded(R.control)
-              .bg(c.secondary).border_1().border_color(c.border)
-              .text_size(T.small).text_color(c.dim).child(sync.config.machineId)),
-        )))
-      .child(h_flex().w_full().pt(4).flex_wrap().items_center().justify_between().gap(G.md)
-        .child(div().flex_1().min_w(180).text_size(T.small).text_color(statusLine.color).truncate().child(statusLine.text))
-        .child(h_flex().flex_none().gap(G.xs).items_center()
-          .child(button("ui-set-webdav-save", s("save"), (_e, cx) => syncAct.save(cx), c, { variant: "outline", disabled: busy }))
-          .child(button("ui-set-webdav-now", busy ? s("syncing") : s("syncNow"), (_e, cx) => syncAct.syncNow(cx), c, { variant: "primary", disabled: busy }))))));
+        .child(toggleSwitch("ui-set-webdav-on", enabled, (_next, cx) => syncAct.toggleEnabled(cx), c, { label: s("autoSync") }))))
+    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md).pt(G.sm).border_t(1).border_color(c.border)
+      .child(v_flex().flex_1().min_w(200).gap(2)
+        .child(div().text_size(12).font_medium().text_color(account ? c.text : c.dim).child(account ?? s("webdavNotConfigured")))
+        .when(Boolean(account), (el) => el.child(statusText(statusLine.text, statusLine.color)))
+        .when(!sync?.inputs, (el) => el.child(statusText(s("loadingSync"), c.dim))))
+      .child(h_flex().flex_none().items_center().gap(G.xs)
+        .when(Boolean(account), (el) => el.child(button("ui-set-webdav-now", busy ? s("syncing") : s("syncNow"),
+          (_e, cx) => syncAct.syncNow(cx), c, { variant: "outline", disabled: busy })))
+        .when(Boolean(edit), (el) => el.child(edit))));
 
   const children = [githubUpdateCard(c, lang, s, githubUpdate, githubUpdateAct), webdavCard];
-  if (remoteMachinesCard) children.push(remoteMachinesCard);
   if (sourcesCard) children.push(sourcesCard);
   if (scanCard) children.push(scanCard);
   return v_flex().w_full().gap(G.lg).children(children);
