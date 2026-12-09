@@ -14,7 +14,7 @@ test("the shared installer copies the layout, prunes obsolete files and merges e
   mkdirSync(join(root, "layouts"));
   mkdirSync(join(root, "profile"));
   write(join(root, "mods", "sidebar", "mod.json"), { name: "sidebar" });
-  write(join(root, "layouts", "coosso-herdr.json"), { name: "coosso-herdr" });
+  write(join(root, "layouts", "coosso-herdr.json"), { id: "root", type: "row", children: [] });
   write(join(root, "profile", "settings.json"), { layout: { theme: "dark" } });
   write(join(root, "profile", "keys.json"), { global: { "cmd-shift-up": "mac" } });
   write(join(root, "profile", "keys.windows.json"), { global: { "ctrl-shift-up": "win" } });
@@ -30,7 +30,8 @@ test("the shared installer copies the layout, prunes obsolete files and merges e
 
     const checked = [];
     syncInstallation(home, { root, platform, profile: true, check: (path) => { checked.push(path); return true; } });
-    assert.deepEqual(checked, [mod]);
+    assert.equal(checked.length, 1);
+    assert.ok(checked[0].endsWith(join("bundle", "mods", "sidebar")));
     assert.ok(existsSync(join(home, "layouts", "coosso-herdr.json")));
     assert.ok(existsSync(join(mod, "mod.json")));
     assert.ok(existsSync(join(mod, "jsconfig.json")));

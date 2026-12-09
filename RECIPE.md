@@ -106,7 +106,7 @@ sidebar footer height so their top borders form one continuous line, with a
       share at the end, click a row to select it, the rest folded into one
       "Other" line), then the ranking and detail.
     - **Agents and Projects mirror each other** below their trend card, each
-      showing its link to the other: a ranking (6/page, rows of the same
+      showing its link to the other: a ranking (7/page, filling the detail height, rows of the same
       height: mark, name, amount and share; a bar; its links — project count,
       or the agents' icons — with sessions and last activity on the left, and
       cost · cache hit on the right) beside a detail with the same header
@@ -252,20 +252,17 @@ sidebar footer height so their top borders form one continuous line, with a
 
 ## Watch out
 
-Usage Monitor has a GitHub update control under **Settings → Sync & Sources**.
-It updates the installed `usage-monitor` mod from this repository’s `main`
-branch. The bottom bar checks GitHub every 15 minutes; when `main` is newer,
-an update button appears in the bottom-left corner (left of the sidebar
-footer). One click installs it, the same as **Check and update**, overriding
-local edits and diverged installs (the replaced copy stays in
-`data/usage-monitor/github-update/previous`). On Windows, when the mod folder
-is locked and can't be renamed, the files are copied over in place. With
-automatic updates enabled, the 15-minute check installs instead of only
-looking, but it still keeps local edits. The updater uses Usage Monitor’s Node.js 22.15+ runtime and Git on
-Herdr’s PATH. It validates the candidate with `herdr-app check`, retains the previous mod copy,
-and protects locally edited or diverged installations. The repository sync
-script records the installed version. Usage data and API keys stay in Herdr’s
-data directory.
+The independent Layout Updater checks this repository’s main branch every
+15 minutes. Its permanent bottom-left button opens the update panel even when
+the sidebar is hidden. The panel shows installed and upstream revisions,
+changed components, progress, and the last installation result. Automatic
+updates skip local edits and diverged installs. Manual updates prompt before
+replacing local edits, save a backup, and install the matching layouts and mods
+from the same revision on macOS and Windows. The installer saves replaced
+files in `data/usage-monitor/github-update/previous`. It checks each staged
+mod with `herdr-app check`, validates layout structure before installing, and
+preserves disabled mods, unrelated mods, local settings, and usage data. The
+repository sync script uses the same installer and records the installed revision.
 
 - Herdr reads layouts and mods from its configuration directory. Run
   `node sync.mjs` after a change. The `./sync.sh` and `.\sync.ps1` wrappers

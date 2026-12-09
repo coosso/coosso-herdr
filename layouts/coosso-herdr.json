@@ -287,17 +287,13 @@
           },
           "children": [
             {
-              "id": "usage-monitor-update",
+              "id": "layout-update-sidebar",
               "type": "block",
-              "hidden": true,
               "size": {
-                "px": 36
+                "px": 32
               },
               "content": {
-                "mod": "usage-monitor",
-                "props": {
-                  "part": "update"
-                }
+                "mod": "layout-updater"
               }
             },
             {
@@ -465,14 +461,34 @@
           "children": []
         },
         {
-          "id": "usage-monitor",
-          "type": "block",
+          "id": "work-footer-row",
+          "type": "row",
           "size": {
             "px": 32
           },
-          "content": {
-            "mod": "usage-monitor"
-          }
+          "children": [
+            {
+              "id": "layout-update-work",
+              "type": "block",
+              "hidden": true,
+              "size": {
+                "px": 32
+              },
+              "content": {
+                "mod": "layout-updater"
+              }
+            },
+            {
+              "id": "usage-monitor",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "content": {
+                "mod": "usage-monitor"
+              }
+            }
+          ]
         }
       ]
     }

@@ -125,6 +125,8 @@ const DICT = {
     tabAgents: "Agents",
     tabModels: "Models",
     viewAllBtn: "Explore →",
+    viewAllLink: "Explore",
+    topAgent: "Top agent",
     overviewTopModels: "Model Distribution",
     overviewAgentDist: "Agent Distribution",
     overviewTopProjects: "Active Projects",
@@ -243,25 +245,6 @@ const DICT = {
     secSubscriptions: "Subscriptions",
     cardSubscriptionsDesc: "Agent accounts and API keys. Pin any of them to the bottom bar or show it in the popover.",
     secSync: "Sync & Sources",
-    githubUpdateTitle: "Usage Monitor updates",
-    githubUpdateNow: "Check and update",
-    githubUpdateButton: "Update Usage Monitor from GitHub",
-    githubUpdateAvailable: "A new version is available on GitHub.",
-    githubUpdateAuto: "Automatic updates",
-    githubUpdateAutoDesc: "Check GitHub every 15 minutes while Usage Monitor is running.",
-    githubUpdateReady: "Ready to check for updates.",
-    githubUpdateCurrent: "Usage Monitor is up to date.",
-    githubUpdateUpdated: "Usage Monitor updated.",
-    githubUpdateBusy: "Checking for updates…",
-    githubUpdateDiverged: "The installed version and GitHub main have diverged. The installed version was kept.",
-    githubUpdateLocalChanges: "The installed version contains local changes. Publish them before updating.",
-    githubUpdateMissingGit: "Git is required to check for updates.",
-    githubUpdateMissingNode: "Node.js 22.15 or later is required to check for updates.",
-    githubUpdateValidationFailed: "The new version failed Herdr validation.",
-    githubUpdateUnknownInstall: "The installed version could not be matched. Install with the repository sync script.",
-    githubUpdateIncompatible: "GitHub main does not contain a compatible Usage Monitor version.",
-    githubUpdateTimeout: "The update timed out. Try again.",
-    githubUpdateFailed: "Could not update from GitHub.",
     secAdvanced: "Advanced",
     saveChanges: "Save changes",
 
@@ -508,6 +491,8 @@ const DICT = {
     tabAgents: "按 Agent",
     tabModels: "按模型",
     viewAllBtn: "深入分析 →",
+    viewAllLink: "深入分析",
+    topAgent: "主力 Agent",
     overviewTopModels: "模型分布",
     overviewAgentDist: "Agent 分布",
     overviewTopProjects: "活跃项目",
@@ -626,25 +611,6 @@ const DICT = {
     secSubscriptions: "订阅",
     cardSubscriptionsDesc: "Agent 登录账号与 API Key。任意一项都可常驻底栏或在浮板显示。",
     secSync: "同步与数据源",
-    githubUpdateTitle: "Usage Monitor 更新",
-    githubUpdateNow: "检查并更新",
-    githubUpdateButton: "从 GitHub 更新 Usage Monitor",
-    githubUpdateAvailable: "GitHub 上有新版本。",
-    githubUpdateAuto: "自动更新",
-    githubUpdateAutoDesc: "Usage Monitor 运行时，每 15 分钟检查一次 GitHub。",
-    githubUpdateReady: "可检查 GitHub 上的新版本。",
-    githubUpdateCurrent: "当前已是最新版本。",
-    githubUpdateUpdated: "Usage Monitor 已更新。",
-    githubUpdateBusy: "正在检查更新…",
-    githubUpdateDiverged: "本机版本与 GitHub main 已分叉，已保留本机版本。",
-    githubUpdateLocalChanges: "当前版本包含本地改动，请先发布这些改动。",
-    githubUpdateMissingGit: "检查更新需要已安装的 Git。",
-    githubUpdateMissingNode: "检查更新需要 Node.js 22.15 或以上版本。",
-    githubUpdateValidationFailed: "新版未通过 Herdr 校验。",
-    githubUpdateUnknownInstall: "无法确认当前版本，请先用仓库同步脚本安装。",
-    githubUpdateIncompatible: "GitHub main 中没有兼容的 Usage Monitor 版本。",
-    githubUpdateTimeout: "更新超时，可以重试。",
-    githubUpdateFailed: "无法从 GitHub 更新。",
     secAdvanced: "高级",
     saveChanges: "保存更改",
 
@@ -797,8 +763,58 @@ export function windowTotalLabel(value, lang = "en") {
   return lang === "zh" ? `窗口内 ${compact}` : `${compact} in window`;
 }
 
+// Brand words keep their own casing; every other word is capitalized.
+const MODEL_WORDS = {
+  gpt: "GPT",
+  glm: "GLM",
+  mai: "MAI",
+  deepseek: "DeepSeek",
+  minimax: "MiniMax",
+  xhigh: "XHigh",
+};
+
+/**
+ * A model id as people say it: "claude-opus-5-5" → "Claude Opus 5.5",
+ * "deepseek-v4-flash" → "DeepSeek V4 Flash", "gpt-6.2-sol" → "GPT-6.2 Sol".
+ * Split version digits rejoin with a dot; a date stamp (0731) stays a word.
+ */
+export function prettyModelName(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return raw ?? "";
+  // "vendor/model:free": the vendor repeats the model's brand; the tag is a word.
+  const [base, tag] = raw.trim().replace(/^[^/]*\//, "").split(":");
+  const parts = base.split(/[-_\s]+/).filter(Boolean);
+  const words = [];
+  for (const part of parts) {
+    const prev = words[words.length - 1];
+    // 5-5 → 5.5, 4-6 → 4.6: short numbers after a version join it.
+    if (/^\d{1,2}$/.test(part) && prev && /^(\d+(\.\d+)?|[a-z]\d+(\.\d+)?)$/i.test(prev.raw) && !prev.joined) {
+      prev.raw = `${prev.raw}.${part}`;
+      prev.joined = true;
+      continue;
+    }
+    words.push({ raw: part, joined: false });
+  }
+  if (tag) words.push({ raw: tag, joined: false });
+  const text = words.map(({ raw: word }) => {
+    const lower = word.toLowerCase();
+    if (MODEL_WORDS[lower]) return MODEL_WORDS[lower];
+    // A letter and a version: v4 → V4, m2.7 → M2.7, k2.6 → K2.6, hy3 → HY3.
+    const versioned = /^([a-z]+)(\d.*)$/i.exec(word);
+    if (versioned) {
+      const head = versioned[1].toLowerCase();
+      if (MODEL_WORDS[head]) return `${MODEL_WORDS[head]}${versioned[2]}`;
+      return head.length <= 2
+        ? `${head.toUpperCase()}${versioned[2]}`
+        : `${head[0].toUpperCase()}${head.slice(1)}${versioned[2]}`;
+    }
+    return /^[a-z]/.test(word) ? `${word[0].toUpperCase()}${word.slice(1)}` : word;
+  }).join(" ");
+  // GPT is written with its version: GPT-6.2.
+  return text.replace(/^GPT (\d)/, "GPT-$1");
+}
+
 export function modelDisplayName(name, lang = "en") {
-  return name === "Other" ? tr(lang)("otherModel") : name;
+  return name === "Other" ? tr(lang)("otherModel") : prettyModelName(name);
 }
 
 /** Shows Chinese compact unit alongside exact integer when >= 1万 so tooltips stay intuitive and exact. */

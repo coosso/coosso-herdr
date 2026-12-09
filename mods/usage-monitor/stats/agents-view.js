@@ -44,7 +44,7 @@ import {
 } from "../shared/chart.js";
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel } from "../shared/i18n.js";
 
-export const AGENTS_PAGE_SIZE = 6;
+export const AGENTS_PAGE_SIZE = 7;
 const AGENT_ROW_H = 66;
 const AGENT_ROW_GAP = G.xs;
 const SESSIONS_PAGE_SIZE = 5;
@@ -159,6 +159,7 @@ function agentDirectoryCard(agents, colorMap, ctx) {
         })))))
     .child(pagerBar({
       id: "ins-agent-list-pager",
+      divided: false,
       paged,
       onPage: setAgentsPage,
       c,
@@ -207,7 +208,9 @@ function agentSessionsBlock(detail, ctx) {
     ].filter(Boolean).join("\n");
 
     return h_flex().id(`ins-agent-session-${paged.start + idx}`).w_full().h(SESSION_ROW_H).flex_none()
-      .items_center().gap(G.sm).border_b(1).border_color(c.border).tooltip(tip)
+      .items_center().gap(G.sm).tooltip(tip)
+      // Lines between rows only: the last one never doubles the pager.
+      .when(idx > 0, (el) => el.border_t(1).border_color(c.border))
       .child(div().w(124).flex_none().min_w(0).truncate().text_size(T.body)
         .text_color(session.projectKey ? c.text : c.dim)
         .when(canJump, (el) => el.cursor_pointer().hover((st) => st.text_color(c.accent))
@@ -245,6 +248,7 @@ function agentSessionsBlock(detail, ctx) {
         .when(paged.items.length > 0, (el) => el.children(paged.items.map(row))))
       .child(pagerBar({
         id: "ins-agent-sessions-pager",
+      divided: false,
         paged,
         onPage: setSessionsPage,
         c,
@@ -325,7 +329,9 @@ function agentDetailPane(detail, ctx) {
   // One view, as the project detail: the projects this agent worked in
   // (3/page, with what the trend card above doesn't carry: sessions, cost,
   // last active), then its sessions.
-  const body = v_flex().w_full().h(DETAIL_BODY_H).flex_none().justify_between()
+  // Fills the card (at least DETAIL_BODY_H), so its pager sits at the card's foot,
+  // level with the ranking's pager beside it.
+  const body = v_flex().w_full().min_h(DETAIL_BODY_H).flex_1().justify_between()
     // A row, so the list's flex basis sets its width, not its height.
     .child(h_flex().w_full().flex_none().child(breakdownBarCard({
       idPrefix: "ins-agent-proj",

@@ -569,39 +569,6 @@ function subscriptionsTab(ctx) {
   return v_flex().w_full().gap(G.lg).children([subscriptionsCard, sessionCard]);
 }
 
-function githubUpdateCard(c, lang, s, { auto, busy, result }, act) {
-  const label = {
-    ready: "githubUpdateReady",
-    current: "githubUpdateCurrent",
-    available: "githubUpdateAvailable",
-    updated: "githubUpdateUpdated",
-    busy: "githubUpdateBusy",
-    diverged: "githubUpdateDiverged",
-    "local-changes": "githubUpdateLocalChanges",
-    "missing-git": "githubUpdateMissingGit",
-    "missing-node": "githubUpdateMissingNode",
-    "validation-failed": "githubUpdateValidationFailed",
-    "unknown-install": "githubUpdateUnknownInstall",
-    incompatible: "githubUpdateIncompatible",
-    timeout: "githubUpdateTimeout",
-    failed: "githubUpdateFailed",
-  };
-  const status = busy ? "githubUpdateBusy" : label[result?.status] ?? "githubUpdateReady";
-  const details = ["coosso/coosso-herdr · main"];
-  if (result?.installedRevision) details.push(result.installedRevision.slice(0, 7));
-  if (result?.checkedAt) details.push(new Date(result.checkedAt).toLocaleString(lang === "zh" ? "zh-CN" : "en"));
-  details.push(s(status));
-  return card(c, G.md).child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md)
-    .child(v_flex().flex_1().min_w(240)
-      .child(cardHeader(s("githubUpdateTitle"), details.join(" · "), c)))
-    .child(h_flex().flex_none().items_center().gap(G.md)
-      .child(h_flex().items_center().gap(6).tooltip(s("githubUpdateAutoDesc"))
-        .child(div().text_size(T.small).text_color(c.mutedForeground).child(s("githubUpdateAuto")))
-        .child(toggleSwitch("ui-github-update-auto", auto, (on, cx) => act.setAuto(on, cx), c, { label: s("githubUpdateAuto") })))
-      .child(button("ui-github-update-now", s(busy ? "githubUpdateBusy" : "githubUpdateNow"),
-        (_e, cx) => act.check(cx), c, { variant: "outline", disabled: busy }))));
-}
-
 // "user@host" for the summary line, or null while nothing is set up.
 function webdavAccount(config) {
   const host = String(config?.url ?? "").trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split("/")[0];
@@ -636,7 +603,7 @@ function webdavForm({ c, s, sync, syncAct, setApiPopover }) {
 }
 
 function syncSourcesTab(ctx) {
-  const { c, lang, s, sync, syncAct, githubUpdate, githubUpdateAct, sourcesCard, scanCard } = ctx;
+  const { c, lang, s, sync, syncAct, sourcesCard, scanCard } = ctx;
   const enabled = sync?.config?.enabled === true;
   const busy = sync?.busy === true;
   const account = webdavAccount(sync?.config);
@@ -666,7 +633,7 @@ function syncSourcesTab(ctx) {
           (_e, cx) => syncAct.syncNow(cx), c, { variant: "outline", disabled: busy })))
         .when(Boolean(edit), (el) => el.child(edit))));
 
-  const children = [githubUpdateCard(c, lang, s, githubUpdate, githubUpdateAct), webdavCard];
+  const children = [webdavCard];
   if (sourcesCard) children.push(sourcesCard);
   if (scanCard) children.push(scanCard);
   return v_flex().w_full().gap(G.lg).children(children);

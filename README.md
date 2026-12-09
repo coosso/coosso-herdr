@@ -44,6 +44,15 @@ sessions, account data, and usage history stay on each machine.
 The Usage Monitor mod needs Node.js 22.15 or later for all supported data
 sources. Usage readings depend on the agents and data available on that machine.
 
+### Update the layout and mods together
+
+Open **Layout and mod updates** from the permanent button at the bottom left.
+The panel shows both revisions and the changed components. **Install update**
+installs the layout and bundled mods from the same GitHub main commit. It keeps the prior bundle files under
+`data/usage-monitor/github-update/previous`. Automatic updates skip local edits.
+Disabled mods stay disabled, and personal settings, keys, and Usage Monitor data
+stay on the machine. macOS and Windows use the same Node.js and Git updater.
+
 ### Tab titles from your latest message
 
 Herdr reads local Codex sessions in read-only mode on macOS and Linux.

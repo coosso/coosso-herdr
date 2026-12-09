@@ -766,6 +766,24 @@ function topKey(map) {
   return best ? best[0] : "Unknown";
 }
 
+/** The agent (row harness) with the most tokens among rows, or null. */
+export function topAgentId(rows, includeCache = true) {
+  const totals = new Map();
+  for (const row of rows ?? []) {
+    if (!row?.harness) continue;
+    totals.set(row.harness, (totals.get(row.harness) ?? 0) + rowTokenTotal(row, includeCache));
+  }
+  let best = null;
+  let bestValue = 0;
+  for (const [id, value] of totals) {
+    if (value > bestValue) {
+      best = id;
+      bestValue = value;
+    }
+  }
+  return best;
+}
+
 export function leaderboard(rows, previousRows, options = {}) {
   const groupBy = options.groupBy === "provider" ? "provider" : "model";
   const metric = MODEL_METRICS.includes(options.metric) ? options.metric : "tokens";
@@ -1249,6 +1267,8 @@ export function deriveDashboard(snapshot, options = {}) {
   const lifetimeTop = rows.length
     ? leaderboard(rows, null, { groupBy: "model", includeCache, limit: 1 }).entries[0] ?? null
     : null;
+  const selectedTopAgent = topAgentId(selectedRows, includeCache);
+  const lifetimeTopAgent = topAgentId(rows, includeCache);
 
   const facetStatsByField = facetStatsAll(modelRows, filters, includeCache);
   const facets = {};
@@ -1291,6 +1311,8 @@ export function deriveDashboard(snapshot, options = {}) {
     selectedTotals,
     selectedTop,
     lifetimeTop,
+    selectedTopAgent,
+    lifetimeTopAgent,
     facets,
     modelSeries,
   };
@@ -1341,6 +1363,8 @@ export function compactDashboard(derived) {
     selectedTotals: derived?.selectedTotals,
     selectedTop: derived?.selectedTop ?? null,
     lifetimeTop: derived?.lifetimeTop ?? null,
+    selectedTopAgent: derived?.selectedTopAgent ?? null,
+    lifetimeTopAgent: derived?.lifetimeTopAgent ?? null,
     selectedRowCount: Array.isArray(derived?.selectedRows) ? derived.selectedRows.length : 0,
     rowCount: Array.isArray(derived?.rows) ? derived.rows.length : 0,
     facets,

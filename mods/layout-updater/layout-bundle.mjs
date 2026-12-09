@@ -13,7 +13,7 @@ export function validName(name) {
     && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
 }
 
-export const included = path => !generated.has(basename(path));
+export const included = path => !generated.has(basename(path)) && !basename(path).startsWith(".coosso-update-");
 
 function entries(path) {
   if (!stat(path)?.isDirectory()) return [];
@@ -41,7 +41,7 @@ function digest(path) {
 
 export function bundleComponents(root) {
   const components = {};
-  for (const kind of ["layouts", "mods"]) {
+  for (const kind of ["mods", "layouts"]) {
     for (const name of entries(join(root, kind))) {
       const path = join(root, kind, name);
       if (kind === "mods" && !stat(path).isDirectory()) continue;
@@ -106,7 +106,7 @@ function replace(source, destination) {
     if (current?.isFile() && readFileSync(source).equals(readFileSync(destination))) return;
     if (current?.isDirectory()) replace(null, destination);
     mkdirSync(dirname(destination), { recursive: true });
-    const temp = destination + ".coosso-" + randomUUID();
+    const temp = join(dirname(destination), ".coosso-update-" + randomUUID());
     try {
       copyFileSync(source, temp);
       renameSync(temp, destination);
@@ -124,7 +124,9 @@ function replace(source, destination) {
 // Keep the enabled/disabled location and generated files. A file-level swap avoids
 // renaming a live mod directory, which can fail on Windows while Herdr has it open.
 export function activateBundle(directory, work, stage, before, next, record) {
-  const changes = Object.keys(before).filter(key => before[key].digest !== (next[key] ?? null));
+  const order = key => key.startsWith("layouts/") ? 1 : next[key] ? 0 : 2;
+  const changes = Object.keys(before).filter(key => before[key].digest !== (next[key] ?? null))
+    .sort((a, b) => order(a) - order(b));
   if (!changes.length) {
     record();
     return false;
@@ -155,9 +157,15 @@ export function activateBundle(directory, work, stage, before, next, record) {
     return true;
   } catch (error) {
     const backup = backupMoved ? previous : saved;
-    for (const key of attempted.reverse()) {
-      const source = join(backup, key);
-      replace(stat(source) ? source : null, before[key].target);
+    try {
+      for (const key of attempted.reverse()) {
+        const source = join(backup, key);
+        replace(stat(source) ? source : null, before[key].target);
+      }
+    } catch (rollbackError) {
+      if (!backupMoved) renameSync(saved, join(directory, "recovery-" + randomUUID()));
+      if (stat(older)) renameSync(older, join(directory, "recovery-" + randomUUID()));
+      throw new AggregateError([error, rollbackError], "Could not restore the bundle. The backups were retained.");
     }
     if (backupMoved) renameSync(previous, saved);
     if (stat(older)) renameSync(older, previous);

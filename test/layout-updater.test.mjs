@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkGithub, syncCheckout, updateFromGithub } from "../helpers/github-update.mjs";
+import { checkGithub, syncCheckout, updateFromGithub } from "../mods/layout-updater/github-update.mjs";
 
 function fixture(t) {
   const work = mkdtempSync(join(tmpdir(), "herdr-update-"));
@@ -27,13 +27,19 @@ function fixture(t) {
   git("init", "-b", "main");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.com");
-  writeFileSync(join(source, "mod.json"), "{}");
+  writeFileSync(join(source, "mod.json"), '{"layout_bundle":1}');
   writeFileSync(join(source, "helpers", "github-update.mjs"), "// updater");
   mkdirSync(join(root, "layouts"));
   writeFileSync(join(root, "layouts", "coosso-herdr.json"), '{"id":"root","type":"row","children":[]}');
   mkdirSync(join(root, "mods", "space-sidebar"));
   writeFileSync(join(root, "mods", "space-sidebar", "mod.json"), "{}");
   writeFileSync(join(root, "mods", "space-sidebar", "main.js"), "old-sidebar");
+  writeFileSync(join(source, "helpers", "layout-bundle.mjs"), "// bundle");
+  const updater = join(root, "mods", "layout-updater");
+  mkdirSync(updater);
+  writeFileSync(join(updater, "mod.json"), '{"layout_bundle":1}');
+  writeFileSync(join(updater, "github-update.mjs"), "// updater");
+  writeFileSync(join(updater, "layout-bundle.mjs"), "// bundle");
   const first = publish("one");
   assert.equal(syncCheckout(home, root, { validate }).status, "ready");
   const update = (check = validate) => updateFromGithub(home, { source: root, validate: check });
@@ -52,7 +58,7 @@ test("installs the layout and every bundled mod and validates their staged copie
   const next = publish("two");
   const checked = [];
   const result = update((stage) => {
-    checked.push(readFileSync(join(stage, "main.js"), "utf8"));
+    if (existsSync(join(stage, "main.js"))) checked.push(readFileSync(join(stage, "main.js"), "utf8"));
     return true;
   });
   assert.equal(result.status, "updated");
@@ -106,9 +112,9 @@ test("protects local edits and diverged history", (t) => {
 });
 
 test("accepts the existing receipt format with Windows line endings", (t) => {
-  const { first, installed, publish, state, update } = fixture(t);
+  const { first, home, installed, publish, root, state, update } = fixture(t);
   const digest = createHash("sha256");
-  for (const [name, data] of [["helpers/github-update.mjs", "// updater"], ["main.js", "one"], ["mod.json", "{}"]]) {
+  for (const [name, data] of [["helpers/github-update.mjs", "// updater"], ["main.js", "one"], ["mod.json", '{"layout_bundle":1}']]) {
     digest.update(`${name}\0`).update(createHash("sha256").update(data).digest());
   }
   writeFileSync(join(state, "installed.json"), JSON.stringify({ revision: first, dirty: false, digest: digest.digest("hex") }));
@@ -143,4 +149,65 @@ test("the one-click update overrides local edits and keeps a backup", (t) => {
   assert.equal(read("main.js"), "two");
   assert.equal(readFileSync(join(state, "previous", "mods", "usage-monitor", "main.js"), "utf8"), "edited");
   assert.equal(checkGithub(home, { source: root }).status, "current");
+});
+
+test("protects edited layouts and updates disabled mods without re-enabling them", (t) => {
+  const { home, publish, root, state, update } = fixture(t);
+  const layout = join(home, "layouts", "coosso-herdr.json");
+  writeFileSync(layout, '{"id":"root","type":"row","title":"Local","children":[]}');
+  mkdirSync(join(home, "mods-disabled"));
+  const disabled = join(home, "mods-disabled", "space-sidebar");
+  renameSync(join(home, "mods", "space-sidebar"), disabled);
+  writeFileSync(join(root, "mods", "space-sidebar", "main.js"), "updated-sidebar");
+  publish("two");
+  assert.equal(update().status, "local-changes");
+  assert.equal(updateFromGithub(home, { source: root, validate: () => true, force: true }).status, "updated");
+  assert.ok(!existsSync(join(home, "mods", "space-sidebar")));
+  assert.equal(readFileSync(join(disabled, "main.js"), "utf8"), "updated-sidebar");
+  assert.equal(JSON.parse(readFileSync(join(state, "previous", "layouts", "coosso-herdr.json"), "utf8")).title, "Local");
+});
+
+test("rejects a malformed layout before replacing any mods", (t) => {
+  const { publish, read, root, update } = fixture(t);
+  writeFileSync(join(root, "layouts", "coosso-herdr.json"), '{"type":"unknown"}');
+  publish("two");
+  assert.equal(update().status, "validation-failed");
+  assert.equal(read("main.js"), "one");
+});
+
+test("leaves the bundle untouched on a legacy remote revision", (t) => {
+  const { home, publish, read, root, source } = fixture(t);
+  writeFileSync(join(root, "mods", "layout-updater", "mod.json"), "{}");
+  publish("legacy");
+  assert.equal(updateFromGithub(home, { source: root, validate: () => true, force: true }).status, "incompatible");
+  assert.equal(read("main.js"), "one");
+});
+
+test("preview reports changed components and local edits without installing", (t) => {
+  const { first, home, installed, publish, read, root } = fixture(t);
+  const layout = join(root, "layouts", "coosso-herdr.json");
+  writeFileSync(layout, '{"id":"root","type":"row","title":"New","children":[]}');
+  const next = publish("two");
+  writeFileSync(join(installed, "main.js"), "local");
+  const result = checkGithub(home, { source: root });
+  assert.equal(result.status, "available");
+  assert.equal(result.installedRevision, first);
+  assert.equal(result.remoteRevision, next);
+  assert.deepEqual(result.changes.map(change => change.key).sort(), ["layouts/coosso-herdr.json", "mods/usage-monitor"]);
+  assert.deepEqual(result.localChanges, ["mods/usage-monitor"]);
+  assert.equal(result.confirm, true);
+  assert.equal(read("main.js"), "local");
+  assert.equal(updateFromGithub(home, { source: root, force: true, expected: first }).status, "available");
+  assert.equal(read("main.js"), "local");
+});
+
+test("the updater can install a bundle that drops Usage Monitor", (t) => {
+  const { home, installed, git, source, state, update } = fixture(t);
+  rmSync(source, { recursive: true });
+  git("add", "--all");
+  git("commit", "-m", "Remove Usage Monitor from bundle");
+  assert.equal(update().status, "updated");
+  assert.ok(!existsSync(installed));
+  assert.ok(existsSync(join(home, "mods", "layout-updater", "mod.json")));
+  assert.equal(readFileSync(join(state, "previous", "mods", "usage-monitor", "main.js"), "utf8"), "one");
 });

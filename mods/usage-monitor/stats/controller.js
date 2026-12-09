@@ -66,6 +66,7 @@ import { rememberZone, useZone } from "../shared/zone.js";
 import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
 import {
   OTHER_CHART_COLOR,
+  TOKEN_PART_COLORS,
   agentColor,
   agentColorMap,
   agentDisplayName,
@@ -76,7 +77,6 @@ import {
 } from "../shared/chart.js";
 import { formatTooltipNumber, localizeLimitStatus, modelDisplayName, rangeLabel, tr, weeksSpanLabel, windowTotalLabel } from "../shared/i18n.js";
 import { renderUnifiedSettings } from "../shared/settings-view.js";
-import { checkGithubUpdate, githubUpdateState, loadGithubUpdateStatus, setGithubAutoUpdate } from "../shared/github-update.js";
 import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
 import { ago } from "../limits/lib/format.js";
@@ -232,6 +232,10 @@ function modelLogo(model) {
   }
   return null;
 }
+
+// Below this view width the overview's three quick cards stack one per row,
+// and its all-time / today split stacks too.
+const QUICK_THREE_UP_MIN_W = 760;
 
 function usageLogo(model, provider) {
   return modelLogo(model) ?? providerLogo(provider);
@@ -513,7 +517,7 @@ function facetLabel(field, value, config, lang = "en") {
   const s = tr(lang);
   if (field === "source") return agentDisplayName(value, lang);
   if (field === "provider") return value === "unknown" ? s("unknownProvider") : value;
-  if (field === "model") return value === "unknown" ? s("unknownModel") : value;
+  if (field === "model") return value === "unknown" ? s("unknownModel") : modelDisplayName(value, lang);
   return value === "unknown" ? s("unknownProject") : projectName(value);
 }
 
@@ -701,7 +705,6 @@ export default class StatsController {
 
     this.resolveRuntime(cx);
     if (checking()) return;
-    if (this.showSettings && this.settingsSection === "sync") loadGithubUpdateStatus(cx);
     this.commandTask = cx.spawn(async (commandCx) => {
       for (;;) {
         let command;
@@ -979,7 +982,6 @@ export default class StatsController {
     try { this.timer?.cancel(); } catch { /* already gone */ }
     this.timerSeconds = seconds;
     this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
-      checkGithubUpdate(timerCx, false);
       this.refresh(timerCx);
       this.syncRemotes(timerCx);
     });
@@ -2681,7 +2683,7 @@ export default class StatsController {
         .when(!this.sectionFolded("section:stats"), (el) => el
           .child(this.metricStrip(c, lifetime, peak, streaks))
           .child(this.heatmapCard(c, config, heatmap, selectedDay,
-            this.tokenDetailCard(c, heatmap, selectedDay, derived.today, selectedTotals, selectedTop, lifetime, derived.lifetimeTop)))
+            this.tokenDetailCard(c, selectedDay, derived.today, selectedTotals, selectedTop, derived.selectedTopAgent, lifetime, derived.lifetimeTop, derived.lifetimeTopAgent)))
           .when(Boolean(derived.overviewQuick), (inner) => inner.child(this.overviewQuickCards(c, derived.overviewQuick)))),
     });
 
@@ -2741,17 +2743,19 @@ export default class StatsController {
         ? `跳转到「${targetSectionName}」板块`
         : `Jump to ${targetSectionName} section`;
 
-      return card(c, G.md, G.sm).flex_basis(280).flex_grow(1).min_w(0).justify_between()
+      return card(c, G.md, G.sm).flex_1().min_w(0).justify_between()
         .child(v_flex().w_full().gap(G.sm)
           .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
             .child(cardHeader(title, subtitle, c))
-            .child(Button.new(`${id}-jump`).h(24).px(8).flex_none().items_center().rounded(R.control)
-              .border_1().border_color(c.border).bg(c.secondary).cursor_pointer()
-              .hover((st) => st.bg(c.subtle))
+            // A quiet text link, not a button: it leads on, it doesn't act.
+            .child(Button.new(`${id}-jump`).h(20).flex_none().items_center().gap(2).cursor_pointer()
+              .text_color(c.mutedForeground)
+              .hover((st) => st.text_color(c.text))
               .accessibility_label(jumpTip)
               .tooltip(jumpTip)
               .on_click((_e, cx) => this.jumpToSection(targetFoldId, cx))
-              .child(div().text_size(T.label).font_medium().text_color(c.text).whitespace_nowrap().child(s("viewAllBtn")))))
+              .child(div().text_size(T.label).whitespace_nowrap().child(s("viewAllLink")))
+              .child(div().text_size(12).child("›"))))
           .child(h_flex().w_full().h(7).flex_none().gap(2).rounded_full().overflow_hidden().bg(c.muted)
             .children(nonZero.map((item) => div().h_full().flex_grow(Math.max(0.001, item.tokens))
               .bg(colorFor(item))
@@ -2834,7 +2838,10 @@ export default class StatsController {
       emptyText: s("agentNone"),
     });
 
-    return h_flex().w_full().flex_wrap().gap(G.md).items_stretch()
+    // Three columns while each card keeps room for its rows; below that one
+    // per row, never a lone third card under two.
+    const threeUp = (this.width || 960) >= QUICK_THREE_UP_MIN_W;
+    return (threeUp ? h_flex() : v_flex()).w_full().gap(G.md).items_stretch()
       .child(modelsCard)
       .child(agentsCard)
       .child(projectsCard);
@@ -3570,27 +3577,68 @@ export default class StatsController {
       .when(Boolean(detail), (el) => el.child(div().w_full().h(1).bg(c.border)).child(detail));
   }
 
-  tokenDetailCard(c, heatmap, selectedDay, today, selectedTotals, selectedTop, lifetime, lifetimeTop) {
+  tokenDetailCard(c, selectedDay, today, selectedTotals, selectedTop, selectedAgent, lifetime, lifetimeTop, lifetimeAgent) {
     const lang = this.lang();
     const s = tr(lang);
-    const hitTooltip = (totals) => `${formatTooltipNumber(totals.cacheRead, lang)} / ${formatTooltipNumber(totals.input + totals.cacheRead, lang)}`;
-    const column = (label, totals, top, divided) => v_flex().flex_1().min_w(0).gap(G.sm)
-      .when(divided, (el) => el.border_l(1).border_color(c.border).pl(G.lg))
-      .child(metaLabel(label, c))
-      .child(h_flex().w_full().flex_wrap().gap_x(G.lg).gap_y(G.md).items_start()
-        .child(statCell(s("input"), formatCompact(totals.input, lang), c, { tooltip: `${formatTooltipNumber(totals.input, lang)} ${s("unitTokens")}` }))
-        .child(statCell(s("output"), formatCompact(totals.output, lang), c, {
-          tooltip: `${formatTooltipNumber(totals.output, lang)} ${s("unitTokens")}`,
-        }))
-        .child(statCell(s("cacheHitRate"), formatHitRate(totals.input, totals.cacheRead), c, { tooltip: hitTooltip(totals) }))
-        .child(statCell(s("topModel"), top?.name ?? "—", c, top
-          ? { tooltip: `${top.name} · ${top.sublabel}` }
-          : { tooltip: s("noModelUsage") })));
+    const column = (label, totals, top, agentId) => {
+      const parts = [
+        { key: "input", label: s("input"), value: totals?.input ?? 0, color: TOKEN_PART_COLORS.input },
+        { key: "output", label: s("output"), value: totals?.output ?? 0, color: TOKEN_PART_COLORS.output },
+        { key: "cacheWrite", label: s("cacheWriteLabel"), value: totals?.cacheWrite ?? 0, color: TOKEN_PART_COLORS.cacheWrite },
+        { key: "cacheRead", label: s("cacheReadLabel"), value: totals?.cacheRead ?? 0, color: TOKEN_PART_COLORS.cacheRead },
+      ];
+      const sum = parts.reduce((acc, part) => acc + part.value, 0);
+      const logo = top ? usageLogo(top.name, top.provider) : null;
+      const hit = formatHitRate(totals?.input ?? 0, totals?.cacheRead ?? 0);
+      const hitTip = `${formatTooltipNumber(totals?.cacheRead ?? 0, lang)} / ${formatTooltipNumber((totals?.input ?? 0) + (totals?.cacheRead ?? 0), lang)}`;
+
+      // The leaders, in full: the agent as its icon, then the model's logo and name.
+      const leaders = h_flex().flex_none().items_center().gap(6)
+        .when(Boolean(agentId), (el) => el.child(div().flex_none()
+          .tooltip(`${s("topAgent")} · ${agentDisplayName(agentId, lang)}`)
+          .child(agentIcon(agentId, 14, c))))
+        .when(Boolean(agentId && top), (el) => el.child(div().w(1).h(12).bg(c.border)))
+        .when(Boolean(top), (el) => el.child(h_flex().flex_none().items_center().gap(5)
+          .tooltip(`${s("topModel")} · ${modelDisplayName(top.name, lang)} · ${top.sublabel}`)
+          .when(Boolean(logo), (row) => row.child(svg(`mods/${MOD}/logos/${logo}`).size(12).flex_none().text_color(c.mutedForeground)))
+          .child(div().text_size(T.small).font_medium().text_color(c.text).whitespace_nowrap().child(modelDisplayName(top.name, lang)))))
+        .when(!top && !agentId, (el) => el.child(mutedText("—", c)));
+
+      return v_flex().flex_1().min_w(0).gap(8)
+        .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap_x(G.md).gap_y(4)
+          .child(h_flex().items_center().gap(6)
+            .child(metaLabel(label, c))
+            .child(div().text_size(T.body).font_semibold().text_color(c.text)
+              .tooltip(`${formatTooltipNumber(totals?.total ?? 0, lang)} ${s("unitTokens")}`)
+              .child(formatCompact(totals?.total ?? 0, lang)))
+            .child(div().text_size(T.label).text_color(c.dim).tooltip(hitTip).child(`${s("cacheHit")} ${hit}`)))
+          .child(leaders))
+        .child(h_flex().w_full().h(8).flex_none().gap(2).rounded_full().overflow_hidden().bg(c.muted)
+          .children(parts.filter((part) => part.value > 0).map((part) => div().h_full()
+            .flex_grow(Math.max(0.001, part.value)).bg(part.color)
+            .tooltip(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(sum > 0 ? part.value / sum : 0)})`))))
+        .child(h_flex().w_full().flex_wrap().gap_x(G.md).gap_y(2).items_center()
+          .children(parts.map((part) => h_flex().items_center().gap(4)
+            .tooltip(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")}`)
+            .child(div().size(6).flex_none().rounded_full().bg(part.color))
+            .child(div().text_size(T.label).text_color(c.mutedForeground).child(part.label))
+            .child(div().text_size(T.label).font_medium().text_color(c.text).child(formatCompact(part.value, lang)))
+            .child(div().text_size(T.label).text_color(c.dim).child(sharePct(sum > 0 ? part.value / sum : 0))))));
+    };
 
     const dayHeading = selectedDay === today ? s("periodToday") : dayLabel(selectedDay, { weekday: true, lang });
-    return h_flex().w_full().items_start().gap(G.lg)
-      .child(column(s("allTime"), lifetime, lifetimeTop, false))
-      .child(column(dayHeading, selectedTotals, selectedTop, true));
+    const wide = (this.width || 960) >= QUICK_THREE_UP_MIN_W;
+    const left = column(s("allTime"), lifetime, lifetimeTop, lifetimeAgent);
+    const right = column(dayHeading, selectedTotals, selectedTop, selectedAgent);
+    return wide
+      ? h_flex().w_full().items_start().gap(G.lg)
+        .child(left)
+        .child(div().w(1).self_stretch().flex_none().bg(c.border))
+        .child(right)
+      : v_flex().w_full().gap(G.md)
+        .child(left)
+        .child(div().w_full().h(1).bg(c.border))
+        .child(right);
   }
 
   modelChartCard(c, series) {
@@ -3662,7 +3710,7 @@ export default class StatsController {
     const s = tr(lang);
     const metric = leaders.metric ?? this.modelMetric ?? "tokens";
     const allEntries = leaders.entries ?? [];
-    const PAGE_SIZE = 10;
+    const PAGE_SIZE = 5;
     const ROW_H = 34;
     const paged = paginate(allEntries, this.leaderboardPage, PAGE_SIZE);
     const entries = paged.items;
@@ -3738,7 +3786,7 @@ export default class StatsController {
               : div().text_size(8).font_semibold().text_color(c.mutedForeground).child(initials(entry.name))))
           .child(div().size(7).flex_none().rounded_full().bg(color))
           .child(div().min_w(0).truncate().text_size(T.small).font_medium().text_color(c.text)
-            .tooltip(`${entry.name} · ${entry.sublabel}`).child(entry.name)))
+            .tooltip(`${modelDisplayName(entry.name, lang)} · ${entry.sublabel}`).child(modelDisplayName(entry.name, lang))))
         .child(values
           ? sparkline({
             id: `ins-leader-spark-${paged.start + idx}`, values, color, c, height: ROW_H - 12,
@@ -3878,7 +3926,6 @@ export default class StatsController {
         this.settingsSection = key;
         if (key === "sync") {
           this.ensureSyncConfigLoaded(cx);
-          loadGithubUpdateStatus(cx);
         }
         if (key === "subscriptions") this.loadProviderKeys(cx);
         cx.notify();
@@ -3942,8 +3989,6 @@ export default class StatsController {
         status: syncStatusState(),
         savedNote: this.syncSavedNote,
       },
-      githubUpdate: githubUpdateState(),
-      githubUpdateAct: { check: checkGithubUpdate, setAuto: setGithubAutoUpdate },
       syncAct: {
         toggleEnabled: (cx) => this.toggleWebdavEnabled(cx),
         save: (cx) => this.saveWebdavConfig(cx),

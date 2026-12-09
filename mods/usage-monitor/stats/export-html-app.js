@@ -1253,7 +1253,7 @@
           h("div", { class: "um-stat-cell-val", tip: hitTip(totals) }, formatHitRate(totals.input, totals.cacheRead))),
         h("div", { class: "um-stat-cell" },
           h("div", { class: "um-meta-label" }, s("topModel")),
-          h("div", { class: "um-stat-cell-val", tip: top ? `${top.name} · ${top.sublabel}` : s("noModelUsage") }, top?.name || "—"))));
+          h("div", { class: "um-stat-cell-val", tip: top ? `${modelDisplayName(top.name, lang)} · ${top.sublabel}` : s("noModelUsage") }, top ? modelDisplayName(top.name, lang) : "—"))));
 
     const dayHeading = selectedDay === derived.today ? s("periodToday") : dayLabel(selectedDay, { weekday: true, lang });
 
@@ -1402,7 +1402,7 @@
     const s = tr(lang);
     if (field === "source") return agentDisplayName(value, lang);
     if (field === "provider") return value === "unknown" ? s("unknownProvider") : value;
-    if (field === "model") return value === "unknown" ? s("unknownModel") : value;
+    if (field === "model") return value === "unknown" ? s("unknownModel") : modelDisplayName(value, lang);
     return value === "unknown" ? s("unknownProject") : projectName(value);
   }
 
@@ -1590,7 +1590,7 @@
         h("div", { class: "um-logo-tile" },
           icon || h("span", { style: { fontSize: "9px", fontWeight: 600 } }, initials(entry.name))),
         h("div", { class: "um-lb-info" },
-          h("div", { class: "um-lb-name", tip: entry.name }, entry.name),
+          h("div", { class: "um-lb-name", tip: modelDisplayName(entry.name, lang) }, modelDisplayName(entry.name, lang)),
           h("div", { class: "um-lb-sub" }, lang === "zh" ? entry.sublabel : `by ${entry.sublabel}`)),
         h("div", { class: "um-lb-right" },
           h("div", { class: "um-lb-val", tip: primaryTip(entry) }, primaryText(entry)),

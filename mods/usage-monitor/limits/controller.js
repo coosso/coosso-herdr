@@ -31,7 +31,6 @@ import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
 import { limitsPanel, statsPanel } from "./ui/panel.js";
-import { checkGithubUpdate, loadGithubUpdateStatus, syncUpdateBlock } from "../shared/github-update.js";
 import { rememberZone, useZone } from "../shared/zone.js";
 
 const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
@@ -62,7 +61,6 @@ export default class LimitsController {
     this.sessionWas = sessionWanted(this.prefs());
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
     this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
-    loadGithubUpdateStatus(cx);
     this.tick(cx, true);
     cx.timer.every(TICK_MS, (next) => this.tick(next, false));
   }
@@ -76,7 +74,6 @@ export default class LimitsController {
   }
 
   tick(cx, force) {
-    checkGithubUpdate(cx, false);
     const st = states();
     const prefs = this.prefs();
     const providers = this.providers;
@@ -258,7 +255,6 @@ export default class LimitsController {
   render(cx) {
     const prefs = this.prefs();
     const t = theme();
-    syncUpdateBlock();
     // The statistics time zone moved (Settings or another machine via
     // WebDAV): today's totals and Pi's day window are re-read in it.
     const zone = useZone();

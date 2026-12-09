@@ -101,21 +101,6 @@ async function resolveNodeBinary() {
   return cachedNodeBinary;
 }
 
-export async function runGithubUpdater(timeout, { action = "update", force = false } = {}) {
-  let node;
-  try {
-    node = await resolveNodeBinary();
-    const version = await exec(node, ["--version"], { timeout: 3000 });
-    if (version.code !== 0 || !isSupportedNodeVersion(version.stdout)) return { status: "missing-node" };
-  } catch {
-    return { status: "missing-node" };
-  }
-  const args = [helperPath("helpers/github-update.mjs"), action, appHome()];
-  if (force) args.push("--force");
-  const result = await exec(node, args, { timeout });
-  return result.code === 0 ? JSON.parse(result.stdout) : { status: "failed" };
-}
-
 // Newest conversation-log write per agent id, in epoch seconds (null: none).
 // Null overall when the reading failed, so callers can fall back.
 export async function readAgentActivity(rootsById) {

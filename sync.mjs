@@ -1,18 +1,17 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { checkMod, syncCheckout } from "./mods/usage-monitor/helpers/github-update.mjs";
+import { checkMod, syncCheckout } from "./mods/layout-updater/github-update.mjs";
 import { isSupportedNodeVersion } from "./mods/usage-monitor/stats/runtime.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const ROOT = dirname(SCRIPT);
-const GENERATED = new Set(["gpui-kit.d.ts", "jsconfig.json", ".DS_Store"]);
 const KEY_PROFILES = { darwin: "keys.json", win32: "keys.windows.json" };
 
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
@@ -29,43 +28,6 @@ function appHome() {
   if (HERDR_APP_HOME) return resolve(expandHome(HERDR_APP_HOME));
   const config = XDG_CONFIG_HOME ? expandHome(XDG_CONFIG_HOME) : join(homedir(), ".config");
   return resolve(config, "herdr-app");
-}
-
-function ensureDirectory(path) {
-  const item = stat(path);
-  if (item && !item.isDirectory()) throw new Error(`Expected a directory: ${path}`);
-  mkdirSync(path, { recursive: true });
-}
-
-function copyIfChanged(source, destination) {
-  const target = stat(destination);
-  if (target && !target.isFile()) throw new Error(`Expected a regular file: ${destination}`);
-  if (!target || stat(source).size !== target.size || !readFileSync(source).equals(readFileSync(destination))) {
-    copyFileSync(source, destination);
-  }
-}
-
-function syncMod(source, destination) {
-  ensureDirectory(destination);
-  for (const entry of stat(source) ? readdirSync(source, { withFileTypes: true }) : []) {
-    if (GENERATED.has(entry.name)) continue;
-    const from = join(source, entry.name);
-    const to = join(destination, entry.name);
-    if (entry.isDirectory()) syncMod(from, to);
-    else if (entry.isFile()) copyIfChanged(from, to);
-    else throw new Error(`Expected a regular file or directory: ${from}`);
-  }
-  for (const entry of readdirSync(destination, { withFileTypes: true })) {
-    const from = join(source, entry.name);
-    if (GENERATED.has(entry.name) || stat(from)) continue;
-    const to = join(destination, entry.name);
-    if (entry.isDirectory()) {
-      syncMod(from, to);
-      if (!readdirSync(to).length) rmdirSync(to);
-    } else {
-      rmSync(to);
-    }
-  }
 }
 
 function readConfig(path) {
@@ -130,32 +92,8 @@ function applyProfile(home, root, platform) {
 export function syncInstallation(home, {
   root = ROOT, platform = process.platform, profile = false, check = (path) => checkMod(path, { log: true }),
 } = {}) {
-  const mods = join(home, "mods");
-  const layouts = join(home, "layouts");
-  ensureDirectory(mods);
-  ensureDirectory(layouts);
-
-  const sourceMods = join(root, "mods");
-  for (const name of readdirSync(sourceMods).sort()) {
-    const source = join(sourceMods, name);
-    if (!stat(source).isDirectory()) continue;
-    if (name === "usage-monitor") {
-      const { status } = syncCheckout(home, root, { validate: check });
-      if (status !== "ready") throw new Error(`Usage Monitor sync: ${status}`);
-    } else {
-      const destination = join(mods, name);
-      syncMod(source, destination);
-      if (!check(destination)) throw new Error(`Herdr check failed for ${name}.`);
-    }
-  }
-
-  const sourceLayouts = join(root, "layouts");
-  for (const name of readdirSync(sourceLayouts).sort()) {
-    const source = join(sourceLayouts, name);
-    if (!name.endsWith(".json") || !stat(source).isFile()) continue;
-    copyIfChanged(source, join(layouts, name));
-    console.log(`layout: ${name.slice(0, -5)}`);
-  }
+  const { status } = syncCheckout(home, root, { validate: check });
+  if (status !== "ready") throw new Error("Layout bundle sync: " + status);
   if (profile) applyProfile(home, root, platform);
   for (const name of readdirSync(home)) {
     if (name.endsWith(".error")) throw new Error(readFileSync(join(home, name), "utf8").trimEnd());

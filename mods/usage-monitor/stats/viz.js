@@ -152,6 +152,8 @@ export function pagerBar({
   compact = false,
   note = null,
   totalLabel = null,
+  // false where a divider or row border already sits above the pager.
+  divided = true,
 }) {
   const s = tr(lang);
   const { page, totalPages, totalItems, start, end } = paged;
@@ -180,7 +182,8 @@ export function pagerBar({
     .child(div().text_size(11).font_medium().text_color(enabled ? c.text : c.dim).child(glyph));
 
   return h_flex().id(id).w_full().h(h).flex_none().items_center().justify_between().gap(G.sm)
-    .pt(compact ? 2 : 4).border_t(1).border_color(c.border)
+    .pt(compact ? 2 : 4)
+    .when(divided, (el) => el.border_t(1).border_color(c.border))
     .child(div().flex_1().min_w(0).truncate().text_size(T.label).text_color(c.dim)
       .tooltip(leftText).child(leftText))
     .when(totalPages > 1, (el) => el.child(h_flex().flex_none().items_center().gap(4)
@@ -582,5 +585,6 @@ export function breakdownBarCard({
       c,
       lang,
       compact: true,
+      divided: !bare,
     }));
 }
