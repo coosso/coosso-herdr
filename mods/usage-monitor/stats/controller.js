@@ -60,6 +60,7 @@ import { DEFAULT_NODE, detectNodeBinary, parseRuntimeNode } from "./runtime.mjs"
 import { PROJECTS_PAGE_SIZE, projectsBody } from "./projects-view.js";
 import { AGENTS_PAGE_SIZE, agentsBody } from "./agents-view.js";
 import { agentIcon, pagerBar, paginate, projectDisplayLabel, sharePct } from "./viz.js";
+import { sparkline } from "./trend-forms.js";
 import { MOD } from "../shared/mod.js";
 import { rememberZone, useZone } from "../shared/zone.js";
 import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
@@ -123,10 +124,6 @@ function exportStamp(date) {
 function showStats() {
   return openUnifiedTab("dashboard");
 }
-// A leaderboard row needs its rank, avatar, a readable model name, and the token
-// value. A preferred basis wraps columns without imposing a minimum wider than
-// a narrow split pane; each column can still shrink to its available width.
-const LEADERBOARD_COLUMN_BASIS = 300;
 
 /**
  * Heatmap cells stay small on narrow views and grow up to MAX_CELL on wide
@@ -628,6 +625,7 @@ export default class StatsController {
     this.agentProjectsPage = 0;
     this.agentModelsPage = 0;
     this.agentSessionsPage = 0;
+    this.agentSessionProject = "all";
     this.selectedDay = this.today();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
     // "providers" and "api" were the two tabs merged into "subscriptions".
@@ -2619,6 +2617,7 @@ export default class StatsController {
     this.agentProjectsPage = 0;
     this.agentModelsPage = 0;
     this.agentSessionsPage = 0;
+    this.agentSessionProject = "all";
     const idx = (this.dashboard?.agents?.list ?? []).findIndex((a) => a.id === id);
     if (idx >= 0) this.agentsPage = Math.floor(idx / AGENTS_PAGE_SIZE);
     if (this.agentProjectFilter !== "all") {
@@ -2693,7 +2692,7 @@ export default class StatsController {
         .when(!this.sectionFolded("section:models"), (el) => el
           .child(this.filtersBar(c, config, range, derived.facets, years))
           .when(Boolean(derived.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, derived.modelSeries)))
-          .child(this.leaderboardCard(c, leaders, range))),
+          .child(this.leaderboardCard(c, leaders, range, derived.modelSeries))),
     });
 
     if (derived.agents) {
@@ -3034,6 +3033,7 @@ export default class StatsController {
         this.agentProjectsPage = 0;
         this.agentModelsPage = 0;
         this.agentSessionsPage = 0;
+        this.agentSessionProject = "all";
         this.scheduleDashboard(changeCx, { force: true });
       }, c))
       .child(this.customFilterMenu(
@@ -3050,6 +3050,7 @@ export default class StatsController {
           this.agentProjectsPage = 0;
           this.agentModelsPage = 0;
           this.agentSessionsPage = 0;
+          this.agentSessionProject = "all";
           this.scheduleDashboard(pickCx, { force: true });
         },
       ))
@@ -3059,6 +3060,7 @@ export default class StatsController {
         this.agentProjectsPage = 0;
         this.agentModelsPage = 0;
         this.agentSessionsPage = 0;
+        this.agentSessionProject = "all";
         this.scheduleDashboard(clickCx, { force: true });
         clickCx.notify();
       }, c, { variant: "ghost" })))
@@ -3108,6 +3110,12 @@ export default class StatsController {
           this.agentSessionsPage = page;
           clickCx.notify();
         },
+        sessionProjectFilter: this.agentSessionProject,
+        setSessionProjectFilter: (key, clickCx) => {
+          this.agentSessionProject = key;
+          this.agentSessionsPage = 0;
+          clickCx.notify();
+        },
         selectedId: this.agent,
         select: (id, clickCx) => {
           const current = this.agent && (agents.list ?? []).some((a) => a.id === this.agent)
@@ -3118,6 +3126,7 @@ export default class StatsController {
           this.agentProjectsPage = 0;
           this.agentModelsPage = 0;
           this.agentSessionsPage = 0;
+          this.agentSessionProject = "all";
           const idx = (agents.list ?? []).findIndex((a) => a.id === id);
           if (idx >= 0) this.agentsPage = Math.floor(idx / AGENTS_PAGE_SIZE);
           this.scheduleDashboard(clickCx, { force: true });
@@ -3217,6 +3226,7 @@ export default class StatsController {
         this.agentProjectsPage = 0;
         this.agentModelsPage = 0;
         this.agentSessionsPage = 0;
+        this.agentSessionProject = "all";
       } else if (slot === "models") {
         this.leaderboardPage = 0;
       }
@@ -3647,17 +3657,21 @@ export default class StatsController {
         .child(legend)));
   }
 
-  leaderboardCard(c, leaders, range) {
+  leaderboardCard(c, leaders, range, series = null) {
     const lang = this.lang();
     const s = tr(lang);
     const metric = leaders.metric ?? this.modelMetric ?? "tokens";
     const allEntries = leaders.entries ?? [];
     const PAGE_SIZE = 10;
-    const ROW_H = 44;
+    const ROW_H = 34;
     const paged = paginate(allEntries, this.leaderboardPage, PAGE_SIZE);
     const entries = paged.items;
-    const left = entries.slice(0, 5);
-    const right = entries.slice(5, 10);
+    // Chart colors first, so a model matches its band in the chart above.
+    const chartColors = modelColorMap(series?.models ?? []);
+    const allColors = modelColorMap(allEntries.map((entry) => entry.name));
+    const colorOf = (name) => chartColors.get(name) ?? allColors.get(name) ?? OTHER_CHART_COLOR;
+    const sparks = leaders.groupBy === "model" ? series?.sparks ?? null : null;
+    const buckets = series?.weeks ?? [];
 
     const changeLabel = (entry) => {
       if (entry.change.kind === "none") return "";
@@ -3667,11 +3681,12 @@ export default class StatsController {
       return entry.change.label;
     };
 
-    const primaryText = (entry) => {
-      if (metric === "cost") return formatCost(entry.cost ?? entry.value ?? 0);
-      if (metric === "requests") return `${formatCompact(entry.requests ?? entry.messages ?? 0, lang)} ${s("unitRequests")}`;
-      return `${formatCompact(entry.tokens, lang)} ${s("unitTokens")}`;
-    };
+    const primaryTextOf = (value) => (metric === "cost"
+      ? formatCost(value)
+      : `${formatCompact(value, lang)} ${s(metric === "requests" ? "unitRequests" : "unitTokens")}`);
+    const primaryShort = (entry) => (metric === "cost"
+      ? formatCost(entry.cost ?? entry.value ?? 0)
+      : formatCompact(metric === "requests" ? entry.requests ?? entry.messages ?? 0 : entry.tokens, lang));
     const primaryTooltip = (entry) => {
       if (metric === "cost") return formatCost(entry.cost ?? entry.value ?? 0);
       if (metric === "requests") return `${formatTooltipNumber(entry.requests ?? entry.messages ?? 0, lang)} ${s("unitRequests")}`;
@@ -3690,28 +3705,64 @@ export default class StatsController {
         ? `${rLabel} · ${formatCompact(leaders.totalRequests ?? leaders.totalValue ?? 0, lang)} ${s("unitRequests")} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`
         : `${rLabel} · ${formatCompact(leaders.totalTokens, lang)} ${s("unitTokens")} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`;
 
-    const row = (entry) => {
+    // One row per model: who, its own-scale trend, then the numbers that
+    // compare across rows (amount, share, cost, cost per million tokens,
+    // cache hit), the agents that used it and the change from last period.
+    const COL = { value: 74, share: 44, cost: 62, unit: 58, hit: 46, agents: 58, change: 52 };
+    const colHead = (text, w, tip = null) => div().w(w).flex_none().text_right().text_size(T.label).text_color(c.dim)
+      .when(Boolean(tip), (el) => el.tooltip(tip)).child(text);
+    const head = h_flex().w_full().h(20).items_center().gap(G.sm).border_b(1).border_color(c.border)
+      .child(div().w(240).flex_none().child(metaLabel(s("modelColModel"), c)))
+      .child(div().flex_1().min_w(0).child(metaLabel(s("trendOwnScale"), c)))
+      .child(colHead(s(metric === "cost" ? "projColCost" : metric === "requests" ? "requests" : "projColTokens"), COL.value))
+      .child(colHead(s("trendShare"), COL.share))
+      .child(colHead(s("projColCost"), COL.cost))
+      .child(colHead(s("modelColUnit"), COL.unit, s("modelColUnitTip")))
+      .child(colHead(s("hitShort"), COL.hit))
+      .child(colHead("Agent", COL.agents))
+      .child(colHead(s("modelColChange"), COL.change));
+
+    const row = (entry, idx) => {
       const logo = usageLogo(entry.name, entry.provider);
-      return h_flex().w_full().h(ROW_H).flex_none().items_center().gap(G.sm)
+      const color = colorOf(entry.name);
+      const values = sparks?.[entry.name] ?? null;
+      const unit = entry.tokens > 0 ? entry.cost / (entry.tokens / 1e6) : null;
+      return h_flex().id(`ins-leader-${paged.start + idx}`).w_full().h(ROW_H).flex_none().items_center().gap(G.sm)
         .border_b(1).border_color(c.border)
-        .child(div().w(24).text_size(T.body).text_color(c.dim).child(`${entry.rank}.`))
-        .child(h_flex().size(26).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
-          .items_center().justify_center()
-          .child(logo
-            ? svg(`mods/${MOD}/logos/${logo}`).size(14).text_color(c.mutedForeground)
-            : div().text_size(9).font_semibold().text_color(c.mutedForeground).child(initials(entry.name))))
-        .child(v_flex().flex_1().min_w(0).gap(1)
-          .child(div().text_size(12).font_medium().text_color(c.text).truncate().tooltip(entry.name).child(entry.name))
-          .child(div().text_size(10).text_color(c.dim).truncate().child(lang === "zh" ? entry.sublabel : `by ${entry.sublabel}`)))
-        .child(v_flex().items_end().gap(1)
-          .child(div().text_size(12).font_semibold().text_color(c.text).tooltip(primaryTooltip(entry))
-            .child(primaryText(entry)))
-          .when(entry.change.kind !== "none", (el) => el.child(div().text_size(T.small).text_color(changeColor(entry.change, c))
-            .tooltip(previousTooltip(entry))
-            .child(changeLabel(entry)))));
+        .child(h_flex().w(240).flex_none().min_w(0).items_center().gap(8)
+          .child(div().w(20).flex_none().text_size(T.label).text_color(c.dim).child(`${entry.rank}`))
+          .child(h_flex().size(22).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
+            .items_center().justify_center()
+            .child(logo
+              ? svg(`mods/${MOD}/logos/${logo}`).size(12).text_color(c.mutedForeground)
+              : div().text_size(8).font_semibold().text_color(c.mutedForeground).child(initials(entry.name))))
+          .child(div().size(7).flex_none().rounded_full().bg(color))
+          .child(div().min_w(0).truncate().text_size(T.small).font_medium().text_color(c.text)
+            .tooltip(`${entry.name} · ${entry.sublabel}`).child(entry.name)))
+        .child(values
+          ? sparkline({
+            id: `ins-leader-spark-${paged.start + idx}`, values, color, c, height: ROW_H - 12,
+            tipFor: (i) => `${entry.name} · ${chartBucketTitle(buckets[i], series.granularity, lang)} · ${primaryTextOf(values[i])}`,
+          })
+          : div().flex_1().min_w(0))
+        .child(div().w(COL.value).flex_none().text_right().text_size(T.small).font_semibold().text_color(c.text)
+          .tooltip(primaryTooltip(entry)).child(primaryShort(entry)))
+        .child(div().w(COL.share).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground).child(sharePct(entry.share)))
+        .child(div().w(COL.cost).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground).child(formatCost(entry.cost)))
+        .child(div().w(COL.unit).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
+          .child(unit === null ? "—" : formatCost(unit)))
+        .child(div().w(COL.hit).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
+          .child(entry.cacheHitRate == null ? "—" : sharePct(entry.cacheHitRate)))
+        .child(h_flex().w(COL.agents).flex_none().justify_end().gap(3)
+          .children((entry.agents ?? []).slice(0, 3).map((id) => div().id(`ins-leader-agent-${paged.start + idx}-${id}`)
+            .tooltip(agentDisplayName(id, lang)).child(agentIcon(id, 12, c)))))
+        .child(div().w(COL.change).flex_none().text_right().text_size(T.label)
+          .text_color(entry.change.kind === "none" ? c.dim : changeColor(entry.change, c))
+          .tooltip(previousTooltip(entry))
+          .child(entry.change.kind === "none" ? "—" : changeLabel(entry)));
     };
 
-    const empty = v_flex().w_full().h(5 * ROW_H).items_center().justify_center().gap(G.sm)
+    const empty = v_flex().w_full().h(PAGE_SIZE * ROW_H).items_center().justify_center().gap(G.sm)
       .child(div().text_size(12).font_medium().text_color(c.text).child(s("noModelUsageRange")))
       .child(button("ins-leaders-all", s("rangeAll"), (_event, clickCx) => {
         this.leaderboardPage = 0;
@@ -3719,15 +3770,12 @@ export default class StatsController {
         clickCx.notify();
       }, c, { variant: "outline" }));
 
-    const column = (items) => v_flex().flex_basis(LEADERBOARD_COLUMN_BASIS).flex_grow(1).min_w(0).gap(0)
-      .children(items.map((entry) => row(entry)));
-
     return card(c, G.md, G.sm)
       .child(cardHeader(s("leaderboardTitle"), headerSummary, c))
       .when(allEntries.length === 0, (el) => el.child(empty))
-      .when(allEntries.length > 0, (el) => el.child(h_flex().w_full().min_h(5 * ROW_H).flex_wrap().items_start().gap_x(G.xl)
-        .child(column(left))
-        .child(column(right))))
+      .when(allEntries.length > 0, (el) => el.child(v_flex().w_full().min_h(PAGE_SIZE * ROW_H + 20)
+        .child(head)
+        .children(entries.map(row))))
       .child(pagerBar({
         id: "ins-leaders-pager",
         paged,

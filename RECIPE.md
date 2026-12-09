@@ -85,8 +85,10 @@ sidebar footer height so their top borders form one continuous line, with a
     - **Models** (`section:models`): `All` / `Last 30 days` /
       `Last 7 days` / `Today` period switch, Agent / Provider / Model filters,
       `Tokens` / `Requests` / `Cost` metric switcher, `Top models` stacked
-      chart, and uniform-height paginated 2-column Model Leaderboard (10
-      models/page) with period-over-period change indicators.
+      chart, and a paginated Model Leaderboard (10 models/page), one row per
+      model: rank and logo, an own-scale sparkline over the chart's buckets,
+      then the metric, share, cost, cost per million tokens, cache hit rate,
+      the agents that used it, and the change from the previous period.
     - **Agents** (`section:agents`): `All` / `Last 30 days` / `Last 7 days` /
       `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
       `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
@@ -95,32 +97,30 @@ sidebar footer height so their top borders form one continuous line, with a
       signature color on its own scale (drawn with native paths, per-bucket
       hover), then its total, share and recent change (last quarter of the
       window against the span before it), all on one shared time axis;
-      bottom-aligned
-      Master–Detail workspace with uniform-height pagination (6 agents/page
-      matched to the right detail panel, with zero-shift row selection and
-      inline `Composition & Mix` / `Trend & Sessions` switching, 5 items/page
-      per breakdown, and 5 sessions/page), efficiency KPIs (`Tokens / turn`,
-      Cache hit rate, Cost/req), 4-segment **Token Composition** bar (`Input` /
-      `Output` / `Cache write` / `Cache read` + reasoning), Model-stacked
-      mini-trend, clickable Top Projects & Models breakdowns, and recent
-      sessions.
+      then the ranking and detail described under Projects, mirrored.
     - **Projects** (`section:projects`): `All` / `Last 30 days` / `Last 7 days`
       / `Today` period switch, Agent filter dropdown, and `Tokens` / `Cost` /
       `Turns` / `Active` metric switcher; adaptive **Project Activity Trend**
       as a heat matrix (one row per top project, one cell per bucket, five
       steps of the project's own color on a square-root scale, row total and
       share at the end, click a row to select it, the rest folded into one
-      "Other" line); bottom-aligned
-      Master–Detail workspace with uniform-height pagination (6 projects/page
-      on the left matched to the right detail panel, with zero-shift row
-      selection and inline `Breakdown & Trend` / `Sessions` switching, 4
-      items/page per breakdown, and 8 sessions/page so switching items, pages,
-      or sub-views never shifts layout height), canonical project grouping
-      (collapsing git worktrees, `.venv`, `src`, `packages`, `mods`, and
-      home/scratch directories across OSes with inline merged-path badge &
-      tooltip), KPI band (Tokens, Cost, Turns, Active time, Cache hit),
-      Agent-stacked project mini-trend, clickable Agent & Model breakdowns, and
-      Agent-filterable recent sessions.
+      "Other" line), then the ranking and detail.
+    - **Agents and Projects mirror each other** below their trend card, each
+      showing its link to the other: a ranking (6/page, rows of the same
+      height: mark, name, amount and share; a bar; its links — project count,
+      or the agents' icons — with sessions and last activity on the left, and
+      cost · cache hit on the right) beside a detail with the same header
+      (mark tile, name, subtitle of counts and last activity; a project adds
+      its path and merged-path badge), the same five KPIs (Tokens, Cost,
+      Requests/Turns, Active time, Cache hit with tokens per request) and
+      one view at a fixed height, so switching rows or pages never moves the
+      page: the counterpart (an agent's projects, a project's agents) as a
+      ranked list three rows high (bar, amount, share, sessions, cost, last
+      active in days; paged, a row opens it), a divider, then the sessions,
+      5/page, filterable by the counterpart (an agent's top 3 projects, a
+      project's agents). Projects are grouped canonically (collapsing git
+      worktrees, `.venv`, `src`, `packages`, `mods`, and home/scratch
+      directories across OSes).
   - **Self-contained interactive HTML export**: the `Export` button writes a
     single offline `.html` snapshot (`usage-monitor-<timestamp>.html`) bundling
     the static ledger data, frozen Limits cards, inline SVG brand/agent icons,

@@ -29,6 +29,11 @@ function fixture(t) {
   git("config", "user.email", "test@example.com");
   writeFileSync(join(source, "mod.json"), "{}");
   writeFileSync(join(source, "helpers", "github-update.mjs"), "// updater");
+  mkdirSync(join(root, "layouts"));
+  writeFileSync(join(root, "layouts", "coosso-herdr.json"), '{"id":"root","type":"row","children":[]}');
+  mkdirSync(join(root, "mods", "space-sidebar"));
+  writeFileSync(join(root, "mods", "space-sidebar", "mod.json"), "{}");
+  writeFileSync(join(root, "mods", "space-sidebar", "main.js"), "old-sidebar");
   const first = publish("one");
   assert.equal(syncCheckout(home, root, { validate }).status, "ready");
   const update = (check = validate) => updateFromGithub(home, { source: root, validate: check });
@@ -36,12 +41,14 @@ function fixture(t) {
   return { first, git, home, installed, publish, read, root, source, state, update };
 }
 
-test("updates only Usage Monitor and validates the staged copy", (t) => {
-  const { home, installed, publish, read, state, update } = fixture(t);
+test("installs the layout and every bundled mod and validates their staged copies", (t) => {
+  const { home, installed, publish, read, root, state, update } = fixture(t);
   const runtime = '{"node":"custom"}';
   writeFileSync(join(installed, "runtime.json"), runtime);
   mkdirSync(join(home, "mods", "another-mod"));
   writeFileSync(join(home, "data", "usage-monitor", "stats.json"), "usage");
+  writeFileSync(join(root, "layouts", "coosso-herdr.json"), '{"id":"root","type":"row","title":"Updated","children":[]}');
+  writeFileSync(join(root, "mods", "space-sidebar", "main.js"), "new-sidebar");
   const next = publish("two");
   const checked = [];
   const result = update((stage) => {
@@ -50,11 +57,13 @@ test("updates only Usage Monitor and validates the staged copy", (t) => {
   });
   assert.equal(result.status, "updated");
   assert.equal(result.installedRevision, next);
-  assert.deepEqual(checked, ["two"]);
+  assert.deepEqual(checked, ["new-sidebar", "two"]);
+  assert.equal(readFileSync(join(home, "mods", "space-sidebar", "main.js"), "utf8"), "new-sidebar");
+  assert.equal(JSON.parse(readFileSync(join(home, "layouts", "coosso-herdr.json"), "utf8")).title, "Updated");
   assert.equal(read("main.js"), "two");
   assert.equal(read("runtime.json"), runtime);
   assert.equal(readFileSync(join(home, "data", "usage-monitor", "stats.json"), "utf8"), "usage");
-  assert.equal(readFileSync(join(state, "previous", "main.js"), "utf8"), "one");
+  assert.equal(readFileSync(join(state, "previous", "mods", "usage-monitor", "main.js"), "utf8"), "one");
   assert.equal(update().status, "current");
 });
 
@@ -71,6 +80,7 @@ test("serializes checkout sync with updates and rolls back a failed receipt writ
   publish("two");
   const attempts = [];
   const result = update(() => {
+    if (attempts.length) return true;
     attempts.push(update().status, syncCheckout(home, root).status);
     const marker = join(state, "installed.json");
     rmSync(marker);
@@ -102,7 +112,7 @@ test("accepts the existing receipt format with Windows line endings", (t) => {
     digest.update(`${name}\0`).update(createHash("sha256").update(data).digest());
   }
   writeFileSync(join(state, "installed.json"), JSON.stringify({ revision: first, dirty: false, digest: digest.digest("hex") }));
-  assert.equal(update().status, "current");
+  assert.equal(updateFromGithub(home, { source: root, validate: () => true, force: true }).status, "current");
   const second = publish("one\ntwo\n");
   assert.equal(update().status, "updated");
   writeFileSync(join(installed, "main.js"), "one\r\ntwo\r\n");
@@ -131,6 +141,6 @@ test("the one-click update overrides local edits and keeps a backup", (t) => {
   assert.equal(result.status, "updated");
   assert.equal(result.installedRevision, next);
   assert.equal(read("main.js"), "two");
-  assert.equal(readFileSync(join(state, "previous", "main.js"), "utf8"), "edited");
+  assert.equal(readFileSync(join(state, "previous", "mods", "usage-monitor", "main.js"), "utf8"), "edited");
   assert.equal(checkGithub(home, { source: root }).status, "current");
 });

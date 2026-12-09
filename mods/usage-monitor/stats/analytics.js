@@ -778,7 +778,7 @@ export function leaderboard(rows, previousRows, options = {}) {
     const name = displayName(row?.[groupBy], groupBy);
     let group = groups.get(name);
     if (!group) {
-      group = { name, tokens: 0, cost: 0, rows: 0, messages: 0, longestTaskMs: 0, sessions: new Set(), providers: new Map(), models: new Map() };
+      group = { name, tokens: 0, cost: 0, rows: 0, messages: 0, longestTaskMs: 0, input: 0, cacheRead: 0, sessions: new Set(), providers: new Map(), models: new Map(), agents: new Map() };
       groups.set(name, group);
     }
     const tokens = rowTokenTotal(row, includeCache);
@@ -788,6 +788,9 @@ export function leaderboard(rows, previousRows, options = {}) {
     group.rows += 1;
     group.messages += finite(row?.messages);
     group.longestTaskMs = Math.max(group.longestTaskMs, finite(row?.longestTaskMs));
+    group.input += finite(row?.tokens?.input);
+    group.cacheRead += finite(row?.tokens?.cacheRead);
+    if (row?.harness) group.agents.set(row.harness, (group.agents.get(row.harness) ?? 0) + value);
     if (row?.session) {
       group.sessions.add(row.session);
       allSessions.add(row.session);
@@ -836,6 +839,9 @@ export function leaderboard(rows, previousRows, options = {}) {
       rows: group.rows,
       messages: group.messages,
       longestTaskMs: group.longestTaskMs,
+      // Share of prompt tokens served from cache; null when nothing was read.
+      cacheHitRate: group.input + group.cacheRead > 0 ? group.cacheRead / (group.input + group.cacheRead) : null,
+      agents: [...group.agents.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id),
       sessions: group.sessions.size,
       share: totalValue > 0 ? value / totalValue : 0,
       sharePct: totalValue > 0 ? (value / totalValue) * 100 : 0,
@@ -1006,7 +1012,14 @@ export function buildModelSeries(rows, options = {}) {
     weeks.push({ start: slot.start, label: slot.label, tooltipTitle: slot.tooltipTitle, total, segments });
   }
 
+  // Every model's value per slot, top or not, for per-model sparklines.
+  const sparks = {};
+  for (const name of modelTotals.keys()) {
+    sparks[name] = slots.map((slot) => buckets.get(slot.key ?? slot.start)?.get(name) ?? 0);
+  }
+
   return {
+    sparks,
     metric,
     period,
     periodLabel: options.periodLabel ?? null,

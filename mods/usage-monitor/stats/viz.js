@@ -513,13 +513,23 @@ export function breakdownBarCard({
   pageSize = 5,
   rowHeight: optionsRowH = 28,
   onPage = null,
+  bare = false,
+  // Columns after the share: [{ w, head, text(entry), tip?(entry) }].
+  extraCols = [],
+  labelW = 108,
+  // One page only: rows grow (up to 40px) to fill the list's height.
+  fill = false,
 }) {
   const s = tr(lang);
   const maxVal = entries?.[0]?.value ?? 0;
   const paged = paginate(entries ?? [], page, pageSize);
-  const rowH = Number(optionsRowH) || 28;
+  const baseRowH = Number(optionsRowH) || 28;
   const rowGap = 2;
-  const listH = pageSize * rowH + Math.max(0, pageSize - 1) * rowGap;
+  const listH = pageSize * baseRowH + Math.max(0, pageSize - 1) * rowGap;
+  const count = (entries ?? []).length;
+  const rowH = fill && count > 0 && count <= pageSize
+    ? Math.max(baseRowH, Math.min(40, Math.floor((listH + rowGap) / count) - rowGap))
+    : baseRowH;
 
   const row = (entry, idx) => {
     const name = labelFor(entry);
@@ -538,24 +548,28 @@ export function breakdownBarCard({
       .tooltip(tipParts.join("\n"))
       .when(clickable, (el) => el.cursor_pointer().hover((st) => st.bg(c.subtle))
         .on_click((_e, cx) => onClickEntry(entry, cx)))
-      .child(h_flex().w(108).flex_none().min_w(0).items_center().gap(5)
+      .child(h_flex().w(labelW).flex_none().min_w(0).items_center().gap(5)
         .when(Boolean(icon), (el) => el.child(icon))
         .child(div().min_w(0).truncate().text_size(T.body).text_color(c.text).child(name)))
-      .child(h_flex().flex_1().min_w(20).h(6).rounded_full().bg(c.muted).overflow_hidden()
+      .child(h_flex().flex_1().min_w(20).h(rowH >= 36 ? 8 : 6).rounded_full().bg(c.muted).overflow_hidden()
         .when(val > 0, (el) => el.child(div().h_full().flex_grow(val).rounded_full().bg(barColor)))
         .when(rest > 0, (el) => el.child(div().h_full().flex_grow(rest))))
       .child(numCell(52, formatMetricValue(val, metric, lang), c, { strong: true }))
       .child(numCell(32, sharePct(entry.share), c, { color: c.dim }))
+      .children(extraCols.map((col) => numCell(col.w, col.text(entry), c, { color: c.mutedForeground, tooltip: col.tip ? col.tip(entry) : null })))
       .when(clickable, (el) => el.child(div().w(8).flex_none().text_size(11).text_color(c.dim).child("›")));
   };
 
-  return card(c, 10, G.xs).flex_basis(240).flex_grow(1).justify_between()
+  // bare: no card of its own, for a list that already sits inside one.
+  const shell = bare ? v_flex().min_w(0).gap(G.xs) : card(c, 10, G.xs);
+  return shell.flex_basis(240).flex_grow(1).justify_between()
     .child(v_flex().w_full().gap(G.xs)
       .child(h_flex().w_full().items_center().justify_between().gap(6).px(4).pb(2)
         .child(cardHeader(title, subtitle, c))
         .child(h_flex().items_center().gap(6)
           .child(headCell(52, metric === "cost" ? s("metricCost") : metric === "active" ? s("projColTime") : metric === "requests" ? (turnsLabel ? s("projColTurns") : s("metricRequests")) : s("metricTokens"), c))
           .child(headCell(32, s("shareLabel"), c))
+          .children(extraCols.map((col) => headCell(col.w, col.head, c)))
           .when(Boolean(onClickEntry), (el) => el.child(div().w(8).flex_none()))))
       .child(v_flex().w_full().h(listH).flex_none().gap(rowGap)
         .when(!paged.items.length, (el) => el.items_center().justify_center()

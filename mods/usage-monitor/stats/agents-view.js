@@ -13,7 +13,7 @@ import {
   formatInt,
   machineLabel,
 } from "./analytics.js";
-import { G, R, T, card, cardHeader, metaLabel, mutedText, segmented } from "./ui.js";
+import { G, R, T, card, cardHeader, metaLabel, mutedText } from "./ui.js";
 import {
   agentIcon,
   breakdownBarCard,
@@ -21,7 +21,6 @@ import {
   formatMetricValue,
   formatMetricWithUnit,
   headCell,
-  inlineMiniTrend,
   inlineTokenComposition,
   kpiBand,
   numCell,
@@ -34,7 +33,7 @@ import {
   stackedTrendCard,
   stamp,
 } from "./viz.js";
-import { agentTrendRowsCard } from "./trend-forms.js";
+import { agentTrendRowsCard, filterPills } from "./trend-forms.js";
 import {
   OTHER_CHART_COLOR,
   agentColor,
@@ -48,22 +47,32 @@ import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel }
 export const AGENTS_PAGE_SIZE = 6;
 const AGENT_ROW_H = 66;
 const AGENT_ROW_GAP = G.xs;
-const BREAKDOWN_PAGE_SIZE = 5;
-const BREAKDOWN_ROW_H = 28;
 const SESSIONS_PAGE_SIZE = 5;
 const SESSION_ROW_H = 30;
-const DETAIL_BODY_H = 318;
+// The detail body takes exactly this height, as in the project detail, so
+// switching agents or pages never moves the page.
+const DETAIL_BODY_H = 400;
+// Projects per page above the sessions; the project detail lists its agents the same way.
+const LINKS_PAGE_SIZE = 3;
 
-function secondaryAgentLine(agent, metric, lang) {
+// A row's last line, as on a project row: its links (projects), sessions and
+// last activity on the left; cost (or tokens when cost is the metric) and
+// cache hit rate on the right.
+function agentLinksLine(agent, lang) {
   const s = tr(lang);
-  const parts = [];
-  if (metric !== "cost" && agent.cost > 0) parts.push(formatCost(agent.cost));
-  if (metric === "cost") parts.push(`${formatCompact(agent.tokens, lang)} ${s("unitTokens")}`);
-  if (agent.sessions > 0) parts.push(`${formatInt(agent.sessions)} ${s("unitSessions")}`);
-  if (agent.projectCount > 0) parts.push(`${formatInt(agent.projectCount)} ${s("unitProjects")}`);
+  return [
+    agent.projectCount > 0 ? `${formatInt(agent.projectCount)} ${s("unitProjects")}` : null,
+    agent.sessions > 0 ? `${formatInt(agent.sessions)} ${s("unitSessions")}` : null,
+    agent.lastMs ? since(agent.lastMs, lang) : null,
+  ].filter(Boolean).join(" · ") || "—";
+}
+
+function agentValueLine(agent, metric, lang) {
+  const s = tr(lang);
+  const parts = [metric === "cost" ? `${formatCompact(agent.tokens, lang)} ${s("unitTokens")}` : formatCost(agent.cost)];
   const hit = formatHitRate(agent.input, agent.cacheRead);
   if (hit !== "—") parts.push(`${s("hitShort")} ${hit}`);
-  return parts.join(" · ") || "—";
+  return parts.join(" · ");
 }
 
 function agentRow(agent, {
@@ -109,8 +118,11 @@ function agentRow(agent, {
       .child(h_flex().w_full().h(4).rounded_full().bg(selected ? c.card : c.muted).overflow_hidden()
         .when(val > 0, (el) => el.child(div().h_full().flex_grow(val).rounded_full().bg(color)))
         .when(rest > 0, (el) => el.child(div().h_full().flex_grow(rest))))
-      .child(div().w_full().truncate().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
-        .child(secondaryAgentLine(agent, metric, lang))));
+      .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
+        .child(div().flex_1().min_w(0).truncate().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
+          .child(agentLinksLine(agent, lang)))
+        .child(div().flex_none().text_size(T.label).text_color(selected ? c.mutedForeground : c.dim)
+          .child(agentValueLine(agent, metric, lang)))));
 }
 
 function agentDirectoryCard(agents, colorMap, ctx) {
@@ -155,11 +167,17 @@ function agentDirectoryCard(agents, colorMap, ctx) {
     }));
 }
 
-function agentActivityContent(detail, modelColors, ctx) {
-  const { c, lang, metric, logo, openProject, sessionsPage, setSessionsPage } = ctx;
+// The sessions under the projects: filter by project (its top three), 5/page.
+function agentSessionsBlock(detail, ctx) {
+  const { c, lang, metric, logo, openProject, sessionsPage, setSessionsPage, sessionProjectFilter, setSessionProjectFilter } = ctx;
   const s = tr(lang);
   const allSessions = detail.sessionList ?? [];
-  const paged = paginate(allSessions, sessionsPage, SESSIONS_PAGE_SIZE);
+  // Filter by project, as a project's sessions filter by agent: its top three.
+  const sessionProjects = (detail.projects ?? [])
+    .filter((p) => allSessions.some((session) => session.projectKey === p.key)).slice(0, 3);
+  const activeProject = sessionProjectFilter && sessionProjects.some((p) => p.key === sessionProjectFilter) ? sessionProjectFilter : "all";
+  const shown = activeProject === "all" ? allSessions : allSessions.filter((session) => session.projectKey === activeProject);
+  const paged = paginate(shown, sessionsPage, SESSIONS_PAGE_SIZE);
   const listH = SESSIONS_PAGE_SIZE * SESSION_ROW_H;
   const hasMultipleMachines = new Set(allSessions.map((session) => session.machine ?? null)).size > 1;
 
@@ -208,20 +226,18 @@ function agentActivityContent(detail, modelColors, ctx) {
       .child(numCell(66, since(session.lastMs, lang), c, { tooltip: stamp(session.lastMs, lang) }));
   };
 
-  return v_flex().w_full().flex_1().min_h(DETAIL_BODY_H).gap(G.sm).justify_between()
-    .child(inlineMiniTrend({
-      title: s("agentActivityByModel"),
-      subtitle: formatMetricWithUnit(detail.trend?.windowTotal ?? 0, metric, lang),
-      series: detail.trend,
-      colorMap: modelColors,
-      labelFor: (item) => modelDisplayName(item.name, lang),
-      metric,
-      lang,
-      c,
-      height: 76,
-      emptyText: s("agentNone"),
-    }))
-    .child(v_flex().w_full().gap(2)
+  return v_flex().w_full().flex_none()
+    .child(v_flex().w_full().gap(G.xs)
+      .child(h_flex().w_full().h(20).items_center().justify_between().gap(G.sm)
+        .child(metaLabel(s("recentSessions"), c))
+        .when(sessionProjects.length > 1, (el) => el.child(filterPills({
+          id: "ins-agent-ses",
+          options: sessionProjects.map((p) => ({ key: p.key, label: projectDisplayLabel(p, lang) })),
+          active: activeProject,
+          onPick: (key, cx) => setSessionProjectFilter(key, cx),
+          c,
+          lang,
+        }))))
       .child(header)
       .child(v_flex().w_full().h(listH).flex_none()
         .when(!paged.items.length, (el) => el.items_center().justify_center()
@@ -233,7 +249,7 @@ function agentActivityContent(detail, modelColors, ctx) {
         onPage: setSessionsPage,
         c,
         lang,
-        totalLabel: detail.sessionCount,
+        totalLabel: activeProject === "all" ? detail.sessionCount : shown.length,
       })));
 }
 
@@ -245,8 +261,6 @@ function agentDetailPane(detail, ctx) {
     logo,
     openProject,
     width,
-    detailView,
-    setDetailView,
     projectsPage,
     setProjectsPage,
     modelsPage,
@@ -292,63 +306,51 @@ function agentDetailPane(detail, ctx) {
       tooltip: `${formatTooltipNumber(detail.requests, lang)} ${s("unitRequests")} · ${formatInt(detail.sessions)} ${s("unitSessions")}`,
     },
     {
-      label: s("agentAvgTokensTurn"),
-      value: detail.avgTokensPerReq > 0 ? formatCompact(detail.avgTokensPerReq, lang) : "—",
-      note: `${s("hitShort")} ${hitRate}`,
-      tooltip: detail.avgTokensPerReq > 0
-        ? `${formatTooltipNumber(detail.avgTokensPerReq, lang)} ${s("unitTokens")} ${s("perReq")}`
-        : "—",
-    },
-    {
       label: s("projColTime"),
       value: formatDuration(detail.busyMs, lang),
       note: detail.firstMs ? `${s("projFirst")} ${since(detail.firstMs, lang)}` : "—",
       tooltip: `${s("projTimeTip")}${detail.firstMs ? `\n${s("projFirst")}: ${stamp(detail.firstMs, lang)}` : ""}${detail.lastMs ? `\n${s("projColLast")}: ${stamp(detail.lastMs, lang)}` : ""}`,
     },
+    // The same five as the project detail, in the same order.
+    {
+      label: s("cacheHit"),
+      value: hitRate,
+      note: detail.avgTokensPerReq > 0 ? `${s("agentAvgTokensTurn")} ${formatCompact(detail.avgTokensPerReq, lang)}` : "—",
+      tooltip: `${formatTooltipNumber(detail.cacheRead, lang)} / ${formatTooltipNumber(detail.input + detail.cacheRead, lang)}`,
+    },
   ];
 
-  const modelColors = modelColorMap(detail.trend?.keys ?? detail.models.map((m) => m.name));
   const projColors = projectColorMap(detail.projects.map((p) => p.key));
-  const mode = detailView === "activity" ? "activity" : "overview";
 
-  const overviewBody = v_flex().w_full().flex_1().min_h(DETAIL_BODY_H).gap(G.sm).justify_between()
-    .child(inlineTokenComposition(detail.composition, c, lang))
-    .child(h_flex().w_full().flex_wrap().items_stretch().gap(G.sm)
-      .child(breakdownBarCard({
-        idPrefix: "ins-agent-proj",
-        title: s("agentProjectsTitle"),
-        entries: detail.projects,
-        metric,
-        colorFor: (entry) => projColors.get(entry.key) ?? c.accent,
-        iconFor: (entry) => div().size(7).flex_none().rounded_full().bg(projColors.get(entry.key) ?? c.accent),
-        labelFor: (entry) => projectDisplayLabel(entry, lang),
-        tooltipFor: (entry) => `${projectDisplayLabel(entry, lang)} · ${formatMetricTooltip(entry.value, metric, lang)} (${sharePct(entry.share)})\n${formatInt(entry.sessions)} ${s("unitSessions")} · ${formatCost(entry.cost)} · ${formatDuration(entry.busyMs, lang)}`,
-        lang,
-        c,
-        onClickEntry: openProject ? (entry, cx) => openProject(entry.key, cx) : null,
-        clickTip: s("projClickProjectTip"),
-        emptyText: s("agentNoProjectSessions"),
-        page: projectsPage,
-        pageSize: BREAKDOWN_PAGE_SIZE,
-        rowHeight: BREAKDOWN_ROW_H,
-        onPage: setProjectsPage,
-      }))
-      .child(breakdownBarCard({
-        idPrefix: "ins-agent-model",
-        title: s("agentModelsTitle"),
-        entries: detail.models,
-        metric,
-        colorFor: (entry) => modelColors.get(entry.name) ?? OTHER_CHART_COLOR,
-        iconFor: (entry) => logo(entry.name),
-        labelFor: (entry) => modelDisplayName(entry.name, lang),
-        tooltipFor: (entry) => `${modelDisplayName(entry.name, lang)} · ${formatMetricTooltip(entry.value, metric, lang)} (${sharePct(entry.share)})\n${formatInt(entry.requests)} ${s("unitRequests")} · ${formatCost(entry.cost)}`,
-        lang,
-        c,
-        page: modelsPage,
-        pageSize: BREAKDOWN_PAGE_SIZE,
-        rowHeight: BREAKDOWN_ROW_H,
-        onPage: setModelsPage,
-      })));
+  // One view, as the project detail: the projects this agent worked in
+  // (3/page, with what the trend card above doesn't carry: sessions, cost,
+  // last active), then its sessions.
+  const body = v_flex().w_full().h(DETAIL_BODY_H).flex_none().justify_between()
+    // A row, so the list's flex basis sets its width, not its height.
+    .child(h_flex().w_full().flex_none().child(breakdownBarCard({
+      idPrefix: "ins-agent-proj",
+      title: s("agentProjectsTitle"),
+      entries: detail.projects,
+      metric,
+      colorFor: (entry) => projColors.get(entry.key) ?? c.accent,
+      iconFor: (entry) => div().size(7).flex_none().rounded_full().bg(projColors.get(entry.key) ?? c.accent),
+      labelFor: (entry) => projectDisplayLabel(entry, lang),
+      tooltipFor: (entry) => `${projectDisplayLabel(entry, lang)} · ${formatMetricTooltip(entry.value, metric, lang)} (${sharePct(entry.share)})\n${formatInt(entry.sessions)} ${s("unitSessions")} · ${formatCost(entry.cost)} · ${formatDuration(entry.busyMs, lang)}`,
+      lang,
+      c,
+      onClickEntry: openProject ? (entry, cx) => openProject(entry.key, cx) : null,
+      clickTip: s("projClickProjectTip"),
+      emptyText: s("agentNoProjectSessions"),
+      page: projectsPage,
+      pageSize: LINKS_PAGE_SIZE,
+      rowHeight: 28,
+      onPage: setProjectsPage,
+      bare: true,
+      labelW: 150,
+      extraCols: distributionCols(metric, lang, s),
+    })))
+    .child(div().w_full().h(1).flex_none().bg(c.border))
+    .child(agentSessionsBlock(detail, ctx));
 
   return v_flex().w_full().flex_1().gap(G.md)
     .child(card(c, G.md, G.md)
@@ -366,13 +368,28 @@ function agentDetailPane(detail, ctx) {
           ))
           .children(machineTags.map((tag) => smallTag(tag, c)))))
       .child(kpiBand(kpis, c, { compact: compactKpi })))
-    .child(card(c, G.md, G.sm).flex_1()
-      .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
-        .child(segmented("ins-agent-detail-view", [
-          { key: "overview", label: s("agentSubOverview") },
-          { key: "activity", label: `${s("agentSubActivity")} (${formatInt(detail.sessionCount)})` },
-        ], mode, setDetailView, c)))
-      .child(mode === "activity" ? agentActivityContent(detail, modelColors, ctx) : overviewBody));
+    .child(card(c, G.md, G.sm).flex_1().child(body));
+}
+
+// "3 小时前" for the last day, then whole days ("12 天前"), so the column
+// never falls back to a long date.
+function lastActive(ms, lang) {
+  if (!ms) return "—";
+  const days = Math.floor((Date.now() - ms) / 864e5);
+  if (days < 1) return since(ms, lang);
+  return lang === "zh" ? `${days} 天前` : `${days}d ago`;
+}
+
+// Columns the trend card above doesn't carry: sessions, cost (tokens when
+// cost is the metric) and last activity.
+function distributionCols(metric, lang, s) {
+  return [
+    { w: 44, head: s("colSessions"), text: (e) => formatInt(e.sessions ?? 0) },
+    metric === "cost"
+      ? { w: 58, head: s("projColTokens"), text: (e) => formatCompact(e.tokens ?? 0, lang) }
+      : { w: 58, head: s("projColCost"), text: (e) => formatCost(e.cost ?? 0) },
+    { w: 64, head: s("projColLast"), text: (e) => lastActive(e.lastMs, lang), tip: (e) => (e.lastMs ? stamp(e.lastMs, lang) : null) },
+  ];
 }
 
 /** Full Agents section body (below its toolbar). */
@@ -414,7 +431,7 @@ export function agentsBody(agents, ctx) {
   });
 
   const wide = width >= 860;
-  const masterWidth = width >= 1060 ? 356 : 316;
+  const masterWidth = width >= 1060 ? 364 : 324;
   const master = agentDirectoryCard(agents, colorMap, fullCtx);
   const detail = agents.detail ? agentDetailPane(agents.detail, fullCtx) : null;
 
