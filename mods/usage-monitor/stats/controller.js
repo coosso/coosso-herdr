@@ -119,7 +119,7 @@ function exportStamp(date) {
   return `${dayKey(date)}-${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
 }
 
-/** One Usage Monitor tab per space: focus it if it exists, otherwise create it. */
+/** A fresh Usage Monitor tab at the right end of the shown space; the old one closes. */
 function showStats() {
   return openUnifiedTab("dashboard");
 }

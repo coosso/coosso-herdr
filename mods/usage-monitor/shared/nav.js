@@ -6,25 +6,22 @@ export const KEY_NAV = "usage-monitor.nav";
 export const TAB_NAME = "Usage Monitor";
 
 /**
- * Opens or focuses the single unified Usage Monitor tab and switches it to
- * the requested view ("dashboard" or "settings").
+ * Opens a fresh Usage Monitor tab at the right end of the shown space, on the
+ * requested view ("dashboard" or "settings"), and closes any it had open
+ * before, wherever they were: a click never jumps to another tab or space.
  */
 export function openUnifiedTab(view = "dashboard") {
   const targetView = view === "settings" ? "settings" : "dashboard";
   setShared(KEY_NAV, { view: targetView, seq: Date.now() });
 
-  const allTabIds = new Set();
-  for (const space of spaces() ?? []) {
-    for (const tab of space.tabs ?? []) allTabIds.add(tab.id);
+  const allSpaces = spaces() ?? [];
+  const shown = allSpaces.find((space) => space.active) ?? null;
+  const tabOf = new Map();
+  for (const space of allSpaces) {
+    for (const tab of space.tabs ?? []) tabOf.set(tab.id, { space, tab });
   }
-  const existing = (panes() ?? []).find((p) => p.mod === MOD && allTabIds.has(p.tab));
-  if (existing) {
-    const zoomed = (panes() ?? []).find((p) => p.tab === existing.tab && p.zoomed);
-    if (zoomed && zoomed.pane !== existing.pane) run("pane.zoom", { pane: zoomed.pane });
-    run("tab.select", { id: existing.tab });
-    run("pane.focus", { pane: existing.pane });
-    return;
-  }
+  // Taken before the new tab exists, so it is never one of them.
+  const old = (panes() ?? []).filter((p) => p.mod === MOD && tabOf.has(p.tab));
 
   const savedPrefs = shared("usage-monitor.prefs") ?? shared("usage-limits.prefs");
   const lang = savedPrefs?.language === "zh" ? "zh" : "en";
@@ -32,5 +29,26 @@ export function openUnifiedTab(view = "dashboard") {
     name: tr(lang)("appTitle"),
     mod: MOD,
     props: { mode: "tab", view: targetView },
+    ...(shown ? { space: shown.id } : {}),
   });
+
+  // A tab that holds only the monitor goes; in a split, only its pane does.
+  // Opening first means the shown space never loses its last tab; a space
+  // elsewhere that held nothing but the monitor closes with it.
+  let closedHere = 0;
+  const closedTabs = new Set();
+  for (const p of old) {
+    const { space, tab } = tabOf.get(p.tab);
+    if (tab.panes > 1) {
+      run("pane.close", { pane: p.pane });
+      continue;
+    }
+    if (closedTabs.has(tab.id)) continue;
+    closedTabs.add(tab.id);
+    if (space.id === shown?.id) closedHere += 1;
+    run("tab.close", { id: tab.id, confirmed: true });
+  }
+
+  // The new tab is the selected one; put it last in the shown space.
+  if (shown) run("tab.move", { index: (shown.tabs?.length ?? 0) + 1 - closedHere });
 }

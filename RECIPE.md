@@ -55,8 +55,10 @@ sidebar footer height so their top borders form one continuous line, with a
 - **Unified Usage Monitor tab**: opened from the popover (`Open Usage Monitor`
   / gear button) or command palette (`usage-monitor` with
   `props: { mode: "tab", view: "dashboard" | "settings" }`). One single tab
-  houses both views — clicking `Settings` or `← Back` (or the gear / open-tab
-  buttons from the bottom bar) flips in place without spawning a second tab:
+  houses both views — clicking `Settings` or `← Back` flips in place. Opening
+  it from the bottom bar (gear / open-tab buttons) always makes a fresh tab
+  at the right end of the shown space and closes the earlier one, wherever
+  it was (only its pane, when it shares a tab with others):
   - **Single-page foldable Dashboard sections** (`Limits` · `Overview` · `Models`
     · `Agents` · `Projects`): each analytical angle is its own independently
     foldable section (persisted in prefs) with its own right-aligned machine
@@ -138,8 +140,11 @@ sidebar footer height so their top borders form one continuous line, with a
   terminals, when available. Codex titles are read from the local session and do not
   require changing Codex settings. Other supported agents publish display
   text as a Herdr core terminal label. The pane header, forked from
-  `sheet-pane` at the same release, shows the message preview beside the
-  agent and caps the width of the path and branch on the right.
+  `sheet-pane` at the same release, shows the agent, its status and the
+  message preview on the left. On the right, one slot shows the path and
+  branch (capped in width) and, while the pointer is over the header, swaps
+  them for the split, zoom and close buttons. Tabs show no working spinner;
+  the pane header and the Agents list carry it.
 - The independent Session Fork mod provides a Tab context menu for Space
   Sidebar and a command palette action for the selected Tab in any layout.
   The macOS profile binds the same action to `Cmd+Shift+F`, and

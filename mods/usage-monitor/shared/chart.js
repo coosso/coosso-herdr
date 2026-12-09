@@ -9,8 +9,8 @@ import { dayLabel, parseDay } from "../stats/analytics.js";
 export const VENDOR_CHART_PALETTES = [
   { id: "anthropic", re: /claude|opus|sonnet|haiku|fable/i, base: "#df7a57", strongerLighter: false },
   { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, base: "#aab0d2", strongerLighter: true },
-  { id: "google", re: /gemini|gemma/i, base: "#38be84", strongerLighter: false },
-  { id: "deepseek", re: /deepseek/i, base: "#5b8cf5", strongerLighter: false },
+  { id: "google", re: /gemini|gemma/i, base: "#848cf3", strongerLighter: false },
+  { id: "deepseek", re: /deepseek/i, base: "#0089f4", strongerLighter: true },
   { id: "zhipu", re: /glm|zhipu|chatglm/i, base: "#30b8c5", strongerLighter: false },
   { id: "qwen", re: /qwen|qwq/i, base: "#9d7ae8", strongerLighter: false },
   { id: "moonshot", re: /kimi|moonshot/i, base: "#e06c99", strongerLighter: false },
@@ -117,9 +117,8 @@ export function modelStrengthProfile(vendorId, name) {
     else if (/flash-lite|\b(?:lite|nano)\b/.test(s)) tier = -2;
     else if (/\b(?:hydrogen|flash)\b/.test(s)) tier = -1;
   } else if (vendorId === "deepseek") {
-    if (/\b(?:pro|r1|reasoner|speciale)\b/.test(s)) tier = 1;
-    else if (/\b(?:lite|distill)\b/.test(s)) tier = -2;
-    else if (/\bflash\b/.test(s)) tier = -1;
+    // DeepSeek ships two models now: pro on the base color, flash one step off.
+    if (/\bflash\b/.test(s)) tier = -1;
   } else {
     if (/\b(?:ultra|max|pro|large|heavy|reasoner|405b)\b/.test(s)) tier = 1;
     else if (/\b(?:mini|nano|lite|tiny|8b)\b/.test(s)) tier = -2;
@@ -145,20 +144,21 @@ function compareStrengthDesc(a, b) {
 
 /**
  * Signature color, label, and shipped icon metadata for each coding agent.
- * Agent colors are kept separate from model vendor colors where appropriate
- * (e.g. Antigravity keeps its blue accent `#4f8ef7`, while Google/Gemini models
- * use green `#38be84`).
+ * Agents share their vendor's model color: Antigravity, Gemini CLI and Gemini
+ * models take Gemini's blue-violet (the middle of its blue-to-purple mark);
+ * DSH and DeepSeek models DeepSeek's blue `#0089f4` (pro), flash a
+ * step darker, so the two never blur.
  */
 export const AGENT_META = {
   claude: { label: "Claude Code", color: "#df7a57", icon: "icons/claude.svg", mono: false },
   codex: { label: "Codex", color: "#aab0d2", icon: "icons/codex.svg", mono: false },
-  antigravity: { label: "Antigravity", color: "#4f8ef7", icon: "icons/antigravity.svg", mono: false },
+  antigravity: { label: "Antigravity", color: "#848cf3", icon: "icons/antigravity.svg", mono: false },
   pi: { label: "Pi", color: "#c07be3", icon: "icons/pi.svg", mono: true },
-  dsh: { label: "DSH", color: "#5b8cf5", icon: "icons/dsh-tui.svg", mono: true },
+  dsh: { label: "DSH", color: "#0089f4", icon: "icons/dsh-tui.svg", mono: true },
   opencode: { label: "OpenCode", color: "#30b8c5", icon: "icons/opencode.svg", mono: true },
   copilot: { label: "Copilot", color: "#8a72ec", icon: "icons/copilot.svg", mono: true },
   cursor: { label: "Cursor", color: "#e59b3c", icon: "icons/cursor.svg", mono: true },
-  gemini: { label: "Gemini CLI", color: "#4cc88f", icon: "icons/gemini.svg", mono: true },
+  gemini: { label: "Gemini CLI", color: "#848cf3", icon: "icons/gemini.svg", mono: true },
   workbuddy: { label: "WorkBuddy", color: "#42a0e8", icon: "icons/agent.svg", mono: true },
 };
 

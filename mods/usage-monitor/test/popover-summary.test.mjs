@@ -89,10 +89,10 @@ describe("unified popover summary & shared chart helpers", () => {
     assert.equal(colors.get("gpt-6.2-sol"), "#aab0d2");
     assert.notEqual(colors.get("gpt-6.1-sol"), colors.get("gpt-6.2-sol"));
     assert.notEqual(colors.get("gpt-6.1-terra"), colors.get("gpt-6.1-sol"));
-    assert.equal(colors.get("deepseek-v4-pro"), "#5b8cf5");
+    assert.equal(colors.get("deepseek-v4-pro"), "#0089f4");
     assert.notEqual(colors.get("deepseek-v4-pro"), colors.get("deepseek-flash"));
-    assert.equal(colors.get("gemini-4-neon"), "#38be84");
-    assert.equal(agentColor("antigravity"), "#4f8ef7");
+    assert.equal(colors.get("gemini-4-neon"), "#848cf3");
+    assert.equal(agentColor("antigravity"), "#848cf3");
     assert.equal(colors.get("Other"), "#505b6d");
     // Order-independent: swapping input order keeps every model's color stable.
     const reversed = modelColorMap(["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.1-sol"]);
