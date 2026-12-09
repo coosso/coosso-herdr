@@ -13,7 +13,7 @@ cd "$dir" || exit "$NO_REPLY"
 end=$(($(date +%s) + DEADLINE_S))
 
 ask() {
-  "$AGY" "$@" </dev/null >out 2>err &
+  MSYS2_ARG_CONV_EXCL="/usage" "$AGY" "$@" </dev/null >out 2>err &
   pid=$!
   while [ "$(date +%s)" -lt "$end" ] && kill -0 "$pid" 2>/dev/null; do
     sleep 0.2
