@@ -27,11 +27,15 @@ node .\sync.mjs --profile
 herdr-app do layout.switch --name coosso-herdr
 ```
 
-The Windows profile keeps Herdr's standard navigation:
+The Windows profile maps the repository's custom `Shift+Cmd` shortcuts to
+`Shift+Alt`. It is generated from `profile/keys.json` when you run
+`node .\sync.mjs --profile` or `.\sync.ps1 -Profile`.
 
-- Previous or next Tab: `Ctrl+Page Up` / `Ctrl+Page Down`
-- Previous or next Space: `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down`
-- Close Space with confirmation: `Ctrl+Shift+Backspace`
+- Previous or next Tab: `Shift+Alt+Left` / `Shift+Alt+Right`
+- Previous or next Space: `Shift+Alt+Up` / `Shift+Alt+Down`
+- Close Space with confirmation: `Shift+Alt+Backspace`
+- Mod Manager: `Shift+Alt+,`
+- Fork conversation / fork and send draft: `Shift+Alt+F` / `Shift+Alt+G`
 
 ## What sync copies
 

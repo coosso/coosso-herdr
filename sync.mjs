@@ -12,7 +12,12 @@ import { isSupportedNodeVersion } from "./mods/usage-monitor/stats/runtime.mjs";
 
 const SCRIPT = fileURLToPath(import.meta.url);
 const ROOT = dirname(SCRIPT);
-const KEY_PROFILES = { darwin: "keys.json", win32: "keys.windows.json" };
+const LEGACY_WINDOWS_SHORTCUTS = {
+  "ctrl-shift:backspace": "space.close",
+  "ctrl-shift:,": "mod.open:mod-manager",
+  "ctrl-shift:<": "mod.open:mod-manager",
+  "ctrl:<": "mod.open:mod-manager",
+};
 
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -49,6 +54,16 @@ function chord(key) {
   return `${[...new Set(parts)].sort().join("-")}:${final}`;
 }
 
+function windowsShortcuts(profile) {
+  return Object.fromEntries(Object.entries(profile).map(([section, bindings]) => [
+    section,
+    Object.fromEntries(Object.entries(bindings).flatMap(([key, action]) => {
+      const match = /^(?:cmd-shift|shift-cmd)-([^\s-]+|-)$/u.exec(key);
+      return match ? [["alt-shift-" + match[1], action]] : [];
+    })),
+  ]));
+}
+
 function writeConfig(path, value) {
   const contents = `${JSON.stringify(value, null, 2)}\n`;
   const existing = statSync(path, { throwIfNoEntry: false });
@@ -64,17 +79,23 @@ function writeConfig(path, value) {
 
 function applyProfile(home, root, platform) {
   const files = [["settings.json", "settings.json"]];
-  if (KEY_PROFILES[platform]) {
+  if (platform === "darwin" || platform === "win32") {
     if (!statSync(join(home, "keys.json"), { throwIfNoEntry: false })?.isFile()) {
       throw new Error("Open Herdr once so it can create its default key bindings.");
     }
-    files.push(["keys.json", KEY_PROFILES[platform]]);
+    files.push(["keys.json", "keys.json"]);
   }
   const updates = files.map(([name, profile]) => {
     const path = join(home, name);
     const current = stat(path) ? readConfig(path) : {};
-    const values = readConfig(join(root, "profile", profile));
+    const saved = readConfig(join(root, "profile", profile));
+    const values = name === "keys.json" && platform === "win32" ? windowsShortcuts(saved) : saved;
     if (name === "keys.json") {
+      if (platform === "win32") {
+        for (const [key, action] of Object.entries(current.global ?? {})) {
+          if (LEGACY_WINDOWS_SHORTCUTS[chord(key)] === action) delete current.global[key];
+        }
+      }
       const wanted = new Set(Object.keys(values.global).map(chord));
       for (const section of ["global", "terminal", "layout:coosso-herdr"]) {
         for (const key of Object.keys(current[section] ?? {})) {

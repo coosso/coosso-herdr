@@ -137,7 +137,7 @@ sidebar footer height so their top borders form one continuous line, with a
     immutable monthly shards under `v2/machines/<machine_id>/`, with monotonic
     anti-wipe protection and read-only legacy v1 peer support), Local Sources,
     and Configuration JSON.
-- **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Ctrl+Shift+,` on
+- **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Alt+Shift+,` on
   Windows (`mod.open:mod-manager`) to enable/disable installed mods, browse
   herdr.dev/mods, and manage updates.
 - **Vendor-anchored colors & calendar X-axis**: both the full tab and popover
@@ -164,8 +164,9 @@ sidebar footer height so their top borders form one continuous line, with a
   the pane header and the Agents list carry it.
 - The independent Session Fork mod provides a Tab context menu for Space
   Sidebar and a command palette action for the selected Tab in any layout.
-  The macOS profile binds the same action to `Cmd+Shift+F`, and
-  `Cmd+Shift+G` to the `session-fork-send` entry, which also submits the
+  The profile binds the same action to `Cmd+Shift+F` on macOS or
+  `Alt+Shift+F` on Windows. `Cmd+Shift+G` on macOS and `Alt+Shift+G` on
+  Windows invoke the `session-fork-send` entry, which also submits the
   draft. Both run silently in a focusless `window` overlay (`frame: "none"`)
   so the active Tab never dims, blocks input, or loses keyboard focus. It uses
   the focused or first agent pane, opens the forked Tab immediately to the
@@ -181,7 +182,7 @@ sidebar footer height so their top borders form one continuous line, with a
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`
-  (macOS) / `Ctrl+Shift+,` (Windows) in `profile/keys*.json`.
+  (macOS) / `Alt+Shift+,` (Windows), derived from `profile/keys.json`.
 - `mods/space-sidebar/`: fork of Herdr's [`defaults/mods/sheet-side`](https://github.com/herdrdev/herdr-app/tree/4db83ff8e282aa4fb2fbfb35b7b3b9b302dd525e/defaults/mods/sheet-side)
   at v0.1.20 (`4db83ff`, Apache-2.0), used for the Spaces block.
 - `mods/usage-monitor/`: unified self-contained **Usage Monitor** mod combining

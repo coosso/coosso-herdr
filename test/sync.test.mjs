@@ -16,17 +16,27 @@ test("the shared installer copies the layout, prunes obsolete files and merges e
   write(join(root, "mods", "sidebar", "mod.json"), { name: "sidebar" });
   write(join(root, "layouts", "coosso-herdr.json"), { id: "root", type: "row", children: [] });
   write(join(root, "profile", "settings.json"), { layout: { theme: "dark" } });
-  write(join(root, "profile", "keys.json"), { global: { "cmd-shift-up": "mac" } });
-  write(join(root, "profile", "keys.windows.json"), { global: { "ctrl-shift-up": "win" } });
+  write(join(root, "profile", "keys.json"), { global: {
+    "cmd-shift-up": "space.prev",
+    "shift-cmd-,": "mod.open:mod-manager",
+    "cmd-shift-f": "mod.open:session-fork",
+  } });
 
-  for (const [platform, prefix, command] of [["win32", "ctrl", "win"], ["darwin", "cmd", "mac"]]) {
+  for (const [platform, prefix] of [["win32", "alt"], ["darwin", "cmd"]]) {
     const home = join(scratch, platform);
     const mod = join(home, "mods", "sidebar");
     mkdirSync(mod, { recursive: true });
     write(join(mod, "obsolete.js"), "old");
     write(join(mod, "jsconfig.json"), "generated");
     write(join(home, "settings.json"), { layout: { fontSize: 13 } });
-    write(join(home, "keys.json"), { global: { "alt-down": "keep" }, terminal: { [`shift-${prefix}-up`]: "replace" } });
+    const legacy = platform === "win32" ? {
+      "shift-ctrl-,": "mod.open:mod-manager",
+      "ctrl-shift-<": "mod.open:mod-manager",
+      "ctrl-<": "mod.open:mod-manager",
+      "ctrl-shift-backspace": "other.action",
+      "ctrl-pagedown": "tab.next",
+    } : {};
+    write(join(home, "keys.json"), { global: { "alt-down": "keep", ...legacy }, terminal: { [`shift-${prefix}-up`]: "replace" } });
 
     const checked = [];
     syncInstallation(home, { root, platform, profile: true, check: (path) => { checked.push(path); return true; } });
@@ -37,8 +47,11 @@ test("the shared installer copies the layout, prunes obsolete files and merges e
     assert.ok(existsSync(join(mod, "jsconfig.json")));
     assert.ok(!existsSync(join(mod, "obsolete.js")));
     assert.deepEqual(JSON.parse(readFileSync(join(home, "settings.json"), "utf8")), { layout: { fontSize: 13, theme: "dark" } });
+    const expected = platform === "win32"
+      ? { "ctrl-shift-backspace": "other.action", "ctrl-pagedown": "tab.next", "alt-shift-,": "mod.open:mod-manager" }
+      : { "shift-cmd-,": "mod.open:mod-manager" };
     assert.deepEqual(JSON.parse(readFileSync(join(home, "keys.json"), "utf8")), {
-      global: { "alt-down": "keep", [`${prefix}-shift-up`]: command }, terminal: {},
+      global: { "alt-down": "keep", ...expected, [`${prefix}-shift-up`]: "space.prev", [`${prefix}-shift-f`]: "mod.open:session-fork" }, terminal: {},
     });
   }
 });
