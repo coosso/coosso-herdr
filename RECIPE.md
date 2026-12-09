@@ -91,8 +91,11 @@ sidebar footer height so their top borders form one continuous line, with a
       `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
       `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
       session events and historical daily rollups, annotated cleanly via inline
-      badge); **Agent Usage Trend** stacked chart with signature agent colors,
-      share comparison ribbon & read-only legend annotations; bottom-aligned
+      badge); **Agent Usage Trend** as one row per agent: a sparkline in its
+      signature color on its own scale (drawn with native paths, per-bucket
+      hover), then its total, share and recent change (last quarter of the
+      window against the span before it), all on one shared time axis;
+      bottom-aligned
       Master–Detail workspace with uniform-height pagination (6 agents/page
       matched to the right detail panel, with zero-shift row selection and
       inline `Composition & Mix` / `Trend & Sessions` switching, 5 items/page
@@ -104,7 +107,10 @@ sidebar footer height so their top borders form one continuous line, with a
     - **Projects** (`section:projects`): `All` / `Last 30 days` / `Last 7 days`
       / `Today` period switch, Agent filter dropdown, and `Tokens` / `Cost` /
       `Turns` / `Active` metric switcher; adaptive **Project Activity Trend**
-      stacked chart with interactive proportional share ribbon; bottom-aligned
+      as a heat matrix (one row per top project, one cell per bucket, five
+      steps of the project's own color on a square-root scale, row total and
+      share at the end, click a row to select it, the rest folded into one
+      "Other" line); bottom-aligned
       Master–Detail workspace with uniform-height pagination (6 projects/page
       on the left matched to the right detail panel, with zero-shift row
       selection and inline `Breakdown & Trend` / `Sessions` switching, 4

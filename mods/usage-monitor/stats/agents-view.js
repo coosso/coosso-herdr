@@ -34,6 +34,7 @@ import {
   stackedTrendCard,
   stamp,
 } from "./viz.js";
+import { agentTrendRowsCard } from "./trend-forms.js";
 import {
   OTHER_CHART_COLOR,
   agentColor,
@@ -399,7 +400,7 @@ export function agentsBody(agents, ctx) {
     metric === "tokens" ? (agents.includeCache ? s("cacheIncluded") : s("cacheExcluded")) : null,
   ].filter(Boolean).join(" · ");
 
-  const trend = stackedTrendCard({
+  const trend = agentTrendRowsCard({
     id: "ins-agents-trend",
     title: s("agentTrendTitle"),
     subtitle: trendSubtitle,
@@ -409,8 +410,6 @@ export function agentsBody(agents, ctx) {
     metric,
     lang,
     c,
-    height: 112,
-    showShareRibbon: true,
     emptyText: s("agentNone"),
   });
 

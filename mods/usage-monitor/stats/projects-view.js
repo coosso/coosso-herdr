@@ -33,6 +33,7 @@ import {
   stackedTrendCard,
   stamp,
 } from "./viz.js";
+import { activityMatrixCard } from "./trend-forms.js";
 import {
   OTHER_CHART_COLOR,
   agentColor,
@@ -429,7 +430,7 @@ export function projectsBody(projects, ctx) {
   ].filter(Boolean).join(" · ");
 
   const activeKey = ctx.selectedKey && byKey.has(ctx.selectedKey) ? ctx.selectedKey : projects.selected;
-  const trend = stackedTrendCard({
+  const trend = activityMatrixCard({
     id: "ins-projects-trend",
     title: s("projTrendTitle"),
     subtitle: trendSubtitle,
@@ -441,10 +442,8 @@ export function projectsBody(projects, ctx) {
     metric,
     lang,
     c,
-    height: 112,
     selectedKey: activeKey,
     onSelect: ctx.select,
-    showShareRibbon: true,
     turnsLabel: true,
     emptyText: s("projNone"),
   });
