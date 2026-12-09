@@ -287,25 +287,16 @@
           },
           "children": [
             {
-              "id": "layout-update-sidebar",
-              "type": "block",
-              "size": {
-                "px": 32
-              },
-              "content": {
-                "mod": "layout-updater"
-              }
-            },
-            {
               "id": "sidebar-footer",
               "type": "block",
               "size": {
                 "weight": 1
               },
               "content": {
-                "mod": "sheet-side",
+                "mod": "space-sidebar",
                 "props": {
-                  "part": "foot"
+                  "part": "foot",
+                  "layoutUpdater": true
                 }
               }
             }
@@ -468,11 +459,10 @@
           },
           "children": [
             {
-              "id": "layout-update-work",
+              "id": "layout-update-worker",
               "type": "block",
-              "hidden": true,
               "size": {
-                "px": 32
+                "px": 0
               },
               "content": {
                 "mod": "layout-updater"

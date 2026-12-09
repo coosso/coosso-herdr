@@ -254,12 +254,12 @@ sidebar footer height so their top borders form one continuous line, with a
 ## Watch out
 
 The independent Layout Updater checks this repository’s main branch every
-15 minutes. Its permanent bottom-left button opens the update panel even when
-the sidebar is hidden. The panel shows installed and upstream revisions,
-changed components, progress, and the last installation result. Automatic
-updates skip local edits and diverged installs. Manual updates prompt before
-replacing local edits, save a backup, and install the matching layouts and mods
-from the same revision on macOS and Windows. The installer saves replaced
+15 minutes. Hovering over the Space Sidebar footer reveals a check icon
+next to **This computer** for an immediate check. An install icon stays visible
+when a newer bundle is available or while installing it. Clicking that icon
+installs the matching layouts and mods from the same revision on macOS and
+Windows. The icon spins while installing, disappears after success, and stays
+available for retry if installation fails. The installer saves replaced
 files in `data/usage-monitor/github-update/previous`. It checks each staged
 mod with `herdr-app check`, validates layout structure before installing, and
 preserves disabled mods, unrelated mods, local settings, and usage data. The

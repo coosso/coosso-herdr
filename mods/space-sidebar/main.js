@@ -1,6 +1,6 @@
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";
+import { agents, checking, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -80,6 +80,28 @@ export default class SpaceSidebar extends View {
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
+  updateButton(t, narrow) {
+    if (!props()?.layoutUpdater) return null;
+    const update = shared("layout-updater.indicator");
+    const requested = shared("layout-updater.request");
+    const installing = update?.installing || Boolean(update?.revision && requested === update.revision);
+    const checking = update?.checking || requested === "check";
+    const busy = installing || checking;
+    if (!update && !busy && !this.footerHovered) return null;
+    const locale = settings().language ?? shared("usage-monitor.prefs")?.language ?? shared("usage-limits.prefs")?.language;
+    const zh = String(locale).startsWith("zh");
+    const label = installing ? (zh ? "正在更新" : "Updating…")
+      : checking ? (zh ? "正在检查更新" : "Checking for updates…")
+      : update?.revision ? (zh ? "更新布局与 Mod" : "Update layout and mods")
+      : (zh ? "检查更新" : "Check for updates");
+    return h_flex().id("layout-update-button").w(narrow ? 16 : 24).h(24).flex_none()
+      .items_center().justify_center().rounded(6).accessibility_label(label).tooltip(label)
+      .when(!busy, el => el.cursor_pointer().hover(st => st.bg(t.hover))
+        .on_click(() => setShared("layout-updater.request", update?.revision ?? "check")))
+      .child(svg("mods/layout-updater/" + (busy || !update?.revision ? "refresh" : "update") + ".svg")
+        .size(narrow ? 12 : 15).text_color(update?.revision || busy ? t.accent : t.dim).when(busy, el => el.spin(900)));
+  }
+
   footer(t, narrow) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
     const label = machine ?? "This computer";
@@ -87,16 +109,29 @@ export default class SpaceSidebar extends View {
       props: { menu: "machines" } });
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(updates().app.ready), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
-    if (narrow) return h_flex().size_full().items_center().justify_center()
-      .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))
-      .child(settings.w(22));
+    const update = this.updateButton(t, narrow);
+    const controls = h_flex().id("sidebar-foot-controls").size_full().items_center()
+      .on_hover((hovered, cx) => {
+        if (!props()?.layoutUpdater || this.footerHovered === hovered) return;
+        this.footerHovered = hovered;
+        cx.notify();
+      });
+    if (narrow) {
+      const width = update ? 14 : 22;
+      return controls.justify_center()
+        .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(width))
+        .when(Boolean(update), el => el.child(update))
+        .child(settings.w(width));
+    }
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
-    return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
-      .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
-        .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
-        .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
+    return controls.px(8).justify_between().border_t(1).border_color(t.border)
+      .child(h_flex().min_w(0).gap(2).items_center()
+        .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
+          .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
+          .child(icon(machine ? "server" : "monitor", 15))
+          .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
+        .when(Boolean(update), el => el.child(update)))
       .child(settings);
   }
 

@@ -50,10 +50,12 @@ sources. Usage readings depend on the agents and data available on that machine.
 
 ### Update the layout and mods together
 
-Open **Layout and mod updates** from the permanent button at the bottom left.
-The panel shows both revisions and the changed components. **Install update**
-installs the layout and bundled mods from the same GitHub main commit. It keeps the prior bundle files under
-`data/usage-monitor/github-update/previous`. Automatic updates skip local edits.
+Herdr checks GitHub automatically. Hover over **This computer** and click the
+check icon to check immediately. An install icon stays visible when a new
+bundle is available. Click it to install the layout and mods from the
+same GitHub main commit. The icon spins during installation and disappears after
+the success notification. Replaced files are backed up to
+`data/usage-monitor/github-update/previous`.
 Disabled mods stay disabled, and personal settings, keys, and Usage Monitor data
 stay on the machine. macOS and Windows use the same Node.js and Git updater.
 
