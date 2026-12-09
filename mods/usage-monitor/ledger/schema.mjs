@@ -411,6 +411,12 @@ export function createEventWriter(db) {
   `);
 
   const existsStmt = db.prepare("SELECT 1 FROM usage_events WHERE event_id = ?");
+  const findAliasStmt = db.prepare(`
+    SELECT event_id FROM usage_events
+    WHERE event_id = ?
+       OR (machine_id = ? AND external_ref = ?)
+    LIMIT 1
+  `);
 
   function upsert(ev, { matchCrossSource = false, matchWindowMs = 15_000 } = {}) {
     const tsMs = nonNegInt(ev.tsMs);
@@ -437,18 +443,21 @@ export function createEventWriter(db) {
     const nowMs = nonNegInt(ev.updatedMs) || Date.now();
 
     const existedById = Boolean(existsStmt.get(ev.eventId));
-    if (!existedById && matchCrossSource && sessionId) {
-      const matched = findMatchStmt.get(
-        ev.machineId,
-        harness,
-        sessionId,
-        tsMs - matchWindowMs,
-        tsMs + matchWindowMs,
-        input,
-        output,
-        cacheRead,
-        cacheWrite,
-      );
+    if (!existedById && matchCrossSource) {
+      const alias = findAliasStmt.get(`ccswitch:${ev.eventId}`, ev.machineId, ev.eventId);
+      const matched = alias ?? (sessionId
+        ? findMatchStmt.get(
+          ev.machineId,
+          harness,
+          sessionId,
+          tsMs - matchWindowMs,
+          tsMs + matchWindowMs,
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+        )
+        : null);
       if (matched) {
         enrichMatchedStmt.run(
           project, project, project,

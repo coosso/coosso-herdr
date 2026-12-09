@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const THREAD_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const LOCK = new RegExp(`^(${THREAD_ID})(?:\\.lock)?$`);
-const ROLLOUT = new RegExp(`^rollout-.*-(${THREAD_ID})\\.jsonl$`);
+const ROLLOUT = new RegExp(`^rollout-.*-(${THREAD_ID})(?:_${THREAD_ID})?\\.jsonl$`);
 
 export function codexThread(paths) {
   const opens = new Map();

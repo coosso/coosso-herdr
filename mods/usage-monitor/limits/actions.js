@@ -1,11 +1,12 @@
-import { setShared, shared } from "herdr";
+import { checking, setShared, shared } from "herdr";
+import { setStatsTimeZone } from "./io/helpers.js";
+import { rememberZone } from "../shared/zone.js";
 import { PANEL, hoveredAfter } from "./lib/view.js";
 import { KEY_BINDINGS } from "./lib/session-binding.js";
 import { openUnifiedTab } from "../shared/nav.js";
 import { spendBarOn } from "./lib/settings.js";
 import {
   setBarAlign,
-  setDayStartHour,
   setLanguage,
   setStatsMetric,
   setStatsPeriod,
@@ -158,10 +159,15 @@ function prefsActions(view) {
       save((p) => setStatsMetric(p, metric));
       if (cx) cx.notify();
     },
-    setDayStartHour: (hour, cx) => {
-      save((p) => setDayStartHour(p, hour));
-      if (typeof view.readStats === "function") view.readStats(cx, true);
-      if (cx) cx.notify();
+    // "" follows the system clock. Every view re-buckets once the helper
+    // reports the new zone (shared/zone.js).
+    setTimeZone: (timeZone, cx) => {
+      if (!cx || checking()) return;
+      cx.spawn(async (later) => {
+        const result = await setStatsTimeZone(timeZone);
+        if (result?.zone) rememberZone(result.zone);
+        later.notify();
+      });
     },
     setLanguage: (language, cx) => {
       save((p) => setLanguage(p, language));

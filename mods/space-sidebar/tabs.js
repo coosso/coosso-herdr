@@ -4,16 +4,24 @@ import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { appHome, exec, home, spaces, panes, terminals, checking, readTextFile, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
 import { readdir } from "fs/promises";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { CODEX_PROMPTS, displayedTabTitle, latestTabPrompts } from "./prompt-title.mjs";
+import { CODEX_PROMPTS, displayedTabTitle, latestTabPrompts, pendingForkApp } from "./prompt-title.mjs";
+
+const FORK_APP_NAMES = {
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  pi: "Pi",
+  antigravity: "Antigravity",
+};
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
 
-function label(tab, lead, prompt) {
+function label(tab, lead, prompt, pendingApp) {
   const title = displayedTabTitle(tab, prompt);
   if (title !== null) return title;
+  if (pendingApp && FORK_APP_NAMES[pendingApp]) return FORK_APP_NAMES[pendingApp];
   const prog = lead?.program?.name;
   const base = prog ?? "Terminal";
   if (!lead?.program?.agent) return base;
@@ -209,7 +217,9 @@ export default class Tabs {
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
-    const prompts = latestTabPrompts(allPanes, terminals(), shared(CODEX_PROMPTS) ?? {});
+    const allTerminals = terminals();
+    const terminalsByAddress = new Map(allTerminals.map(terminal => [terminal.address, terminal]));
+    const prompts = latestTabPrompts(allPanes, allTerminals, shared(CODEX_PROMPTS) ?? {});
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -257,8 +267,9 @@ export default class Tabs {
     const foot = side => svg(`mods/space-sidebar/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
+      const pendingApp = lead ? pendingForkApp(lead, terminalsByAddress.get(lead.terminal)) : null;
       const program = lead?.program;
-      const name = label(c, lead, prompts.get(c.id)?.title);
+      const name = label(c, lead, prompts.get(c.id)?.title, pendingApp);
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;

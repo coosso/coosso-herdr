@@ -4,7 +4,6 @@
 import {
   PERIODS,
   addDays,
-  clampDayStartHour,
   dayLabel,
   isDay,
   parseDay,
@@ -61,7 +60,6 @@ export function buildGroupedSeries(rows, options = {}) {
   const period = PERIODS.includes(options.period) ? options.period : "all";
   const includeCache = options.includeCache !== false;
   const weekStartsOn = options.weekStartsOn === 1 ? 1 : 0;
-  const startHour = clampDayStartHour(options.dayStartHour);
   const limit = Math.max(1, Math.floor(Number(options.limit) || 6));
   const maxWeeks = Math.max(1, Math.floor(Number(options.maxWeeks) || 26));
   const endDay = isDay(options.endDay)
@@ -82,7 +80,7 @@ export function buildGroupedSeries(rows, options = {}) {
     if (hasHourly) {
       granularity = "hour";
       for (let i = 0; i < 24; i += 1) {
-        const h = (startHour + i) % 24;
+        const h = i;
         const hh = String(h).padStart(2, "0");
         slots.push({
           key: hh,
@@ -189,7 +187,7 @@ export function buildGroupedSeries(rows, options = {}) {
     }
     const value = metricOfRow(row, metric, includeCache);
     if (value <= 0) continue;
-    const bKey = granularity === "hour" ? String(startHour).padStart(2, "0") : bucketKey(row.day);
+    const bKey = granularity === "hour" ? "00" : bucketKey(row.day);
     addToBucket(bKey, gKey, value);
   }
 

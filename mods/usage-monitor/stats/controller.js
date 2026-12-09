@@ -61,6 +61,7 @@ import { PROJECTS_PAGE_SIZE, projectsBody } from "./projects-view.js";
 import { AGENTS_PAGE_SIZE, agentsBody } from "./agents-view.js";
 import { agentIcon, pagerBar, paginate, projectDisplayLabel, sharePct } from "./viz.js";
 import { MOD } from "../shared/mod.js";
+import { rememberZone, useZone } from "../shared/zone.js";
 import { KEY_NAV, openUnifiedTab } from "../shared/nav.js";
 import {
   OTHER_CHART_COLOR,
@@ -264,7 +265,7 @@ export function machineStatusText(machine, live = {}) {
     return status + warnings;
   }
   if (!machine?.fetchedAt) return error ? `Unavailable: ${error}` : "Waiting for first sync";
-  const synced = formatTimestamp(machine.fetchedAt);
+  const synced = ago(new Date(machine.fetchedAt).getTime() / 1000, nowS());
   return (error ? `Offline · last synced ${synced}` : `Synced ${synced}`) + warnings;
 }
 
@@ -273,6 +274,8 @@ function machineTone(machine, live, c) {
   if (!machine?.fetchedAt) return c.destructive;
   return live.error ?? machine?.error ? c.dim : c.done;
 }
+
+const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
 
 // A section header is as tall as the machine switch it may carry (control + its frame).
 const SECTION_HEADER_H = H.control + 8;
@@ -434,7 +437,16 @@ function sourceStatusColor(status, c) {
   return c.dim;
 }
 
-function sourceStatusLabel(status) {
+function sourceStatusLabel(status, lang = "en") {
+  if (lang === "zh") {
+    if (status === "ok") return "正常";
+    if (status === "disabled") return "已禁用";
+    if (status === "empty") return "暂无文件";
+    if (status === "error") return "错误";
+    if (status === "missing") return "路径不存在";
+    if (status === "enabled") return "已启用";
+    return "未知";
+  }
   if (!status) return "unknown";
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
@@ -451,13 +463,19 @@ function statBytes(value) {
   return Number.isFinite(number) ? formatBytes(number) : "—";
 }
 
-function sourceStatsText(entry) {
+function sourceStatsText(entry, lang = "en") {
   const stats = entry?.stats;
   if (!stats || typeof stats !== "object") return "";
   const parts = [];
-  if (stats.files !== undefined) parts.push(`${statCount(stats.files)} files`);
-  if (stats.filesRead !== undefined) parts.push(`${statCount(stats.filesRead)} read`);
-  if (stats.errors) parts.push(`${statCount(stats.errors)} errors`);
+  if (stats.files !== undefined) {
+    parts.push(lang === "zh" ? `${statCount(stats.files)} 个文件` : `${statCount(stats.files)} files`);
+  }
+  if (stats.filesRead !== undefined) {
+    parts.push(lang === "zh" ? `读取 ${statCount(stats.filesRead)}` : `${statCount(stats.filesRead)} read`);
+  }
+  if (stats.errors) {
+    parts.push(lang === "zh" ? `${statCount(stats.errors)} 个错误` : `${statCount(stats.errors)} errors`);
+  }
   if (stats.bytesRead) parts.push(statBytes(stats.bytesRead));
   if (entry.error) parts.push(sanitizeError(entry.error));
   return parts.join(" · ");
@@ -586,7 +604,7 @@ export default class StatsController {
     this.remoteAppliedRequest = 0;
     this.bundlePromise = null;
     this.period = "all";
-    this.year = Number(todayKey().slice(0, 4));
+    this.year = Number(this.today().slice(0, 4));
     this.heatmapMode = "daily";
     this.hoveredHeatCell = null;
     this.modelMetric = "tokens";
@@ -610,7 +628,7 @@ export default class StatsController {
     this.agentProjectsPage = 0;
     this.agentModelsPage = 0;
     this.agentSessionsPage = 0;
-    this.selectedDay = todayKey();
+    this.selectedDay = this.today();
     this.showSettings = p?.view === "settings" || p?.mode === "settings";
     // "providers" and "api" were the two tabs merged into "subscriptions".
     const section = p?.section === "providers" || p?.section === "api" ? "subscriptions" : p?.section;
@@ -678,7 +696,7 @@ export default class StatsController {
     this.dashboardWatchdog = null;
     this.refreshWatchdog = null;
     this.saveWatchdog = null;
-    this.years = [Number(todayKey().slice(0, 4))];
+    this.years = [Number(this.today().slice(0, 4))];
     this.scrollHandle = checking() ? null : ScrollHandle.new();
     this.sectionIndices = new Map();
     this.scrollTimer = null;
@@ -1173,7 +1191,7 @@ export default class StatsController {
       agentProject: this.agentProjectFilter,
       agent: this.agent,
       selectedDay: this.selectedDay,
-      today: todayKey(),
+      today: this.today(),
     };
     if (this.remoteRevision) options.remoteRevision = this.remoteRevision;
     return options;
@@ -1416,6 +1434,7 @@ export default class StatsController {
         if (!payload.dashboard) throw new Error("The presentation helper returned no dashboard.");
         if (!this.snapshot || presentationKey(this.snapshot, this.dashboardOptions()) !== key) return;
         if (!this.applyRemoteContext(payload.snapshot, prepareCx, remoteRequest, true)) return;
+        this.takeZone(payload.zone);
         this.dashboard = payload.dashboard;
         this.dashboardKey = key;
         if (Array.isArray(payload.dashboard.years) && payload.dashboard.years.length) this.years = payload.dashboard.years;
@@ -1577,7 +1596,7 @@ export default class StatsController {
             dark,
             includeCache: this.dashboard?.includeCache ?? (this.snapshot?.config?.includeCache !== false),
             folded,
-            today: this.dashboard?.today ?? todayKey(),
+            today: this.dashboard?.today ?? this.today(),
             selectedDay: this.selectedDay,
             period: this.period,
             heatmapMode: this.heatmapMode,
@@ -1679,11 +1698,12 @@ export default class StatsController {
     if (!isPresentation(payload)) throw new Error("The presentation helper returned an unexpected dashboard payload.");
     const snapshot = payload.snapshot;
     this.cancelDashboardWork();
+    this.takeZone(payload.zone);
     this.snapshot = snapshot;
     const currentRemoteSettings = !this.remoteSettingsTask && remoteSettingsGeneration === this.remoteSettingsGeneration;
     const currentRemoteContext = this.applyRemoteContext(snapshot, cx, remoteRequest, currentRemoteSettings);
     const savedConfig = normalizeConfig(snapshot.config);
-    const today = todayKey();
+    const today = this.today();
     const years = Array.isArray(payload.dashboard?.years) && payload.dashboard.years.length
       ? payload.dashboard.years
       : [Number(today.slice(0, 4))];
@@ -2308,16 +2328,30 @@ export default class StatsController {
     cx.notify();
   }
 
+  // "Today" is the statistics time zone's day (see shared/zone.js).
+  today() {
+    useZone();
+    return todayKey();
+  }
+
+  // A helper reported the zone. When it moved, a selected "today" follows.
+  takeZone(zone) {
+    const before = this.today();
+    if (!rememberZone(zone)) return;
+    this.seenZoneKey = zoneKey(zone);
+    if (this.selectedDay === before) this.selectedDay = this.today();
+  }
+
   setPeriod(period, cx) {
     this.period = ["day", "week", "month", "all"].includes(period) ? period : "all";
     const config = normalizeConfig(this.snapshot?.config ?? {});
-    const today = todayKey(new Date(), config.dayStartHour);
+    const today = this.today();
     this.selectedDay = periodRange(this.period, { today, weekStartsOn: config.weekStartsOn }).end;
     this.scheduleDashboard(cx, { force: true });
   }
 
   setYear(delta, cx) {
-    const today = todayKey();
+    const today = this.today();
     const years = this.years?.length ? this.years : [Number(today.slice(0, 4))];
     const current = Math.max(0, years.indexOf(this.year));
     const next = Math.min(years.length - 1, Math.max(0, current + delta));
@@ -2329,6 +2363,13 @@ export default class StatsController {
 
   render(cx) {
     if (this.toolbarMode) return this.toolbar();
+    // Another view changed the statistics time zone: re-bucket everything.
+    const zone = useZone();
+    if (zone && this.seenZoneKey !== zoneKey(zone)) {
+      const first = this.seenZoneKey === undefined;
+      this.seenZoneKey = zoneKey(zone);
+      if (!first && this.snapshot) this.refreshAll(cx);
+    }
     const nav = shared(KEY_NAV);
     if (nav?.seq && nav.seq !== this.seenNavSeq) {
       this.seenNavSeq = nav.seq;
@@ -3740,7 +3781,10 @@ export default class StatsController {
           .when(Boolean(this.snapshot), (el) => {
             const entry = sourceStatEntry(this.snapshot, source);
             const status = entry?.status || (source?.enabled === false ? "disabled" : "enabled");
-            const detail = [sourceStatusLabel(status), sourceStatsText(entry)].filter(Boolean).join(" · ");
+            const detail = [
+              sourceStatusLabel(status, prefs.language),
+              status === "disabled" ? "" : sourceStatsText(entry, prefs.language),
+            ].filter(Boolean).join(" · ");
             return el.child(div().size(6).flex_none().rounded_full().bg(sourceStatusColor(status, c)).tooltip(detail));
           })
           .child(div().min_w(0).truncate().child(fieldLabel(name, c))))

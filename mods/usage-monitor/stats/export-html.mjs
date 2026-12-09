@@ -242,7 +242,7 @@ function compactRowForExport(row) {
 }
 
 export async function buildDashboardHtml(
-  { snapshot, limits = null, initial = {}, exportedAt = new Date().toISOString() },
+  { snapshot, limits = null, initial = {}, exportedAt = new Date().toISOString(), zone = null },
   { modDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), appHome = null } = {},
 ) {
   const extraPaths = [];
@@ -276,6 +276,8 @@ export async function buildDashboardHtml(
     exportedAt,
     snapshot: staticSnapshot,
     limits: limits && Array.isArray(limits.sections) ? limits : null,
+    // The page shows dates in the statistics time zone, not the reader's.
+    zone: zone && Array.isArray(zone.table) ? { id: zone.id, table: zone.table } : null,
     initial,
     assets,
   };

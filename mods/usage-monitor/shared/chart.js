@@ -1,6 +1,6 @@
 // Shared visual helpers for both the full Insights tab and the popover panel:
 // vendor-anchored model colors, Sunday-aligned X-axis labels, and hour formatting.
-import { clampDayStartHour, dayLabel, parseDay } from "../stats/analytics.js";
+import { dayLabel, parseDay } from "../stats/analytics.js";
 
 // Vendor-anchored categorical palettes balanced in OKLCH (L ≈ 0.65–0.77, C ≤ 0.165)
 // for high contrast on dark canvases without neon bloom, aligned with 2025–2026 brand identities:
@@ -332,6 +332,3 @@ export function chartBucketTitle(bucket, granularity, lang = "en") {
     || (granularity === "week" ? `Week of ${dayLabel(bucket.start)}` : dayLabel(bucket.start, { weekday: true }));
 }
 
-export function formatHour(hour) {
-  return `${String(clampDayStartHour(hour)).padStart(2, "0")}:00`;
-}

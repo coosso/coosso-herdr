@@ -22,7 +22,9 @@ import { apiOnBar, byOrder, inPanel, isOnBar, sectionOrder } from "../limits/lib
 import { settingsRows } from "../limits/lib/settings.js";
 import { API_QUOTA_GROUPS, isApiQuota } from "../limits/lib/quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "../limits/lib/api-accounts.js";
-import { formatHour } from "./chart.js";
+import { shared } from "herdr";
+import { KEY_ZONE } from "./zone.js";
+import { ago } from "../limits/lib/format.js";
 import { LANGUAGES, localizeLimitStatus, localizeWindowLabel, tr } from "./i18n.js";
 
 function settingRow({ title, desc, control, divided = false }, c) {
@@ -34,13 +36,53 @@ function settingRow({ title, desc, control, divided = false }, c) {
     .child(control);
 }
 
-function hourStepper({ id, value, onPick }, c) {
-  const step = (delta, cx) => onPick((value + delta + 24) % 24, cx);
-  return h_flex().id(id).flex_none().gap(2).items_center().p(2).rounded(R.card)
-    .bg(c.secondary).border_1().border_color(c.border)
-    .child(button(`${id}-dec`, "−", (_e, cx) => step(-1, cx), c, { variant: "ghost", square: true, padding: 0 }))
-    .child(div().w(48).flex().justify_center().text_size(T.body).font_medium().text_color(c.text).child(formatHour(value)))
-    .child(button(`${id}-inc`, "+", (_e, cx) => step(1, cx), c, { variant: "ghost", square: true, padding: 0 }));
+// Zones offered in the picker; any other zone set elsewhere (another
+// machine, the CLI) is listed too while it is in use.
+const TIME_ZONES = [
+  ["America/Los_Angeles", "洛杉矶"],
+  ["America/Denver", "丹佛"],
+  ["America/Chicago", "芝加哥"],
+  ["America/New_York", "纽约"],
+  ["Europe/London", "伦敦"],
+  ["Europe/Berlin", "柏林"],
+  ["Asia/Shanghai", "上海"],
+  ["Asia/Hong_Kong", "香港"],
+  ["Asia/Tokyo", "东京"],
+  ["Asia/Singapore", "新加坡"],
+  ["Australia/Sydney", "悉尼"],
+  ["UTC", "UTC"],
+];
+
+const zoneName = (id, lang) => {
+  const known = TIME_ZONES.find(([zone]) => zone === id);
+  return lang === "zh" && known && known[1] !== id ? `${known[1]} · ${id}` : id;
+};
+
+function timeZonePicker(ctx) {
+  const { c, s, lang, limitsAct } = ctx;
+  const zone = shared(KEY_ZONE);
+  const setting = zone?.setting ?? "";
+  const system = zone?.system ?? zone?.id ?? "";
+  const label = setting ? zoneName(setting, lang) : `${s("timeZoneSystem")}${system ? ` (${system})` : ""}`;
+  const ids = TIME_ZONES.map(([id]) => id);
+  if (setting && !ids.includes(setting)) ids.push(setting);
+  const choices = [{ id: "", label: `${s("timeZoneSystem")}${system ? ` (${system})` : ""}` }, ...ids.map((id) => ({ id, label: zoneName(id, lang) }))];
+  const content = () => v_flex().id("ui-zone-list").w(300).max_h(360).overflow_y_scroll().p(G.xs).gap(2)
+    .rounded(R.card).bg(c.popover).border_1().border_color(c.border)
+    .children(choices.map((choice) => {
+      const on = choice.id === setting;
+      return Button.new(`ui-zone-${choice.id || "system"}`)
+        .w_full().h(30).px(8).items_center().justify_start().rounded(R.control).cursor_pointer()
+        .accessibility_label(choice.label)
+        .when(on, (el) => el.bg(c.subtle))
+        .hover((st) => st.bg(c.subtle))
+        .on_click((_e, cx) => {
+          ctx.setApiPopover(null, cx);
+          if (!on) limitsAct.setTimeZone(choice.id, cx);
+        })
+        .child(div().text_size(T.body).text_color(c.text).when(on, (el) => el.font_medium()).child(choice.label));
+    }));
+  return apiPopover("zone", popTrigger("ui-zone-pick", label, c), content, ctx);
 }
 
 function textField(label, state, c, action = null, readOnly = false) {
@@ -198,18 +240,24 @@ function formatSyncStatus(status, busy, savedNote, lang, s, c) {
   if (!status) return { text: s("notSyncedYet"), color: c.dim };
   if (!status.ok) return { text: status.error || s("syncFailed"), color: c.destructive };
   const machines = Array.isArray(status.machines) ? status.machines.length : 1;
-  const time = status.at ? new Date(status.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  // Relative age ("5 min ago") reads faster than a clock time and stays
+  // meaningful across days.
+  const atMs = status.at ? new Date(status.at).getTime() : NaN;
+  const syncedLabel = Number.isFinite(atMs)
+    ? localizeLimitStatus(`synced ${ago(atMs / 1000, Date.now() / 1000)}`, lang)
+    : s("syncedAt");
+  const label = lang === "zh" ? syncedLabel : syncedLabel.charAt(0).toUpperCase() + syncedLabel.slice(1);
   const pushed = status.pushedShards > 0 ? status.pushedShards : 0;
   const pulled = status.pulledShards > 0 ? status.pulledShards : 0;
   if (lang === "zh") {
-    const parts = [`${s("syncedAt")}${time ? ` ${time}` : ""}`, `共 ${machines} 台设备`];
+    const parts = [label, `共 ${machines} 台设备`];
     if (pushed > 0) parts.push(`上传 ${pushed} 分片`);
     if (pulled > 0) parts.push(`拉取 ${pulled} 分片`);
     if (status.insertedCalls > 0) parts.push(`新增 ${status.insertedCalls} 条`);
     if (pushed === 0 && pulled === 0 && !status.insertedCalls) parts.push("已是最新");
     return { text: parts.join(" · "), color: c.done };
   }
-  const parts = [`${s("syncedAt")}${time ? ` at ${time}` : ""}`, `${machines} machine${machines === 1 ? "" : "s"}`];
+  const parts = [label, `${machines} machine${machines === 1 ? "" : "s"}`];
   if (pushed > 0) parts.push(`↑${pushed} shard${pushed === 1 ? "" : "s"}`);
   if (pulled > 0) parts.push(`↓${pulled} shard${pulled === 1 ? "" : "s"}`);
   if (status.insertedCalls > 0) parts.push(`+${status.insertedCalls} events`);
@@ -217,8 +265,8 @@ function formatSyncStatus(status, busy, savedNote, lang, s, c) {
   return { text: parts.join(" · "), color: c.done };
 }
 
-function generalTab({ c, s, prefs, limitsAct, config, refreshInput, statsAct }) {
-  const dayStart = prefs.dayStartHour ?? config.dayStartHour ?? 0;
+function generalTab(ctx) {
+  const { c, s, prefs, limitsAct, config, refreshInput, statsAct } = ctx;
 
   const barCard = card(c).gap(4)
     .child(cardHeader(s("cardBarTitle"), s("cardBarDesc"), c))
@@ -277,17 +325,10 @@ function generalTab({ c, s, prefs, limitsAct, config, refreshInput, statsAct }) 
         ], String(config.weekStartsOn), (k, cx) => statsAct.setPref((draft) => { draft.weekStartsOn = Number(k); }, cx), c),
       }, c))
       .child(settingRow({
-        title: s("todayStartsAt"),
-        desc: s("todayStartsAtDesc"),
+        title: s("timeZone"),
+        desc: s("timeZoneDesc"),
         divided: true,
-        control: hourStepper({
-          id: "ui-set-day-start",
-          value: dayStart,
-          onPick: (h, cx) => {
-            limitsAct.setDayStartHour(h, cx);
-            statsAct.setPref((draft) => { draft.dayStartHour = h; }, cx);
-          },
-        }, c),
+        control: timeZonePicker(ctx),
       }, c))
       .child(settingRow({
         title: s("includeCache"),
@@ -532,6 +573,7 @@ function githubUpdateCard(c, lang, s, { auto, busy, result }, act) {
   const label = {
     ready: "githubUpdateReady",
     current: "githubUpdateCurrent",
+    available: "githubUpdateAvailable",
     updated: "githubUpdateUpdated",
     busy: "githubUpdateBusy",
     diverged: "githubUpdateDiverged",

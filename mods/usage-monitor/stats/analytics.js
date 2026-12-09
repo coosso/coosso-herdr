@@ -109,15 +109,73 @@ export function parseDay(value) {
   return new Date(year, month - 1, day, 12);
 }
 
-export function clampDayStartHour(value) {
-  const number = Math.floor(Number(value));
-  if (!Number.isFinite(number)) return 0;
-  return Math.max(0, Math.min(23, number));
+// The statistics time zone. Node helpers run with TZ set to it (see
+// ledger/time-zone.mjs), so plain local time is already right there. The
+// mod's QuickJS runtime has no Intl and the exported page runs in the
+// reader's zone; both get the zone's offset table instead:
+// [[fromMs, offsetMinutes], ...], ascending.
+let zoneTable = null;
+
+const validZoneEntry = (entry) => Array.isArray(entry) && entry.length === 2
+  && Number.isFinite(entry[0]) && Number.isInteger(entry[1]) && Math.abs(entry[1]) <= 18 * 60;
+
+export function setZoneTable(table) {
+  if (table === zoneTable) return;
+  zoneTable = Array.isArray(table) && table.length > 0 && table.every(validZoneEntry) ? table : null;
 }
 
-export function todayKey(now = new Date(), dayStartHour = 0) {
-  const shift = clampDayStartHour(dayStartHour) * 3600 * 1000;
-  return dayKey(new Date(now.getTime() - shift));
+/** Minutes east of UTC in the statistics time zone at `ms`. */
+export function zoneOffsetMinutes(ms) {
+  if (!zoneTable) return -new Date(ms).getTimezoneOffset();
+  let lo = 0;
+  let hi = zoneTable.length - 1;
+  if (ms < zoneTable[0][0]) return zoneTable[0][1];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (zoneTable[mid][0] <= ms) lo = mid;
+    else hi = mid - 1;
+  }
+  return zoneTable[lo][1];
+}
+
+/** The wall clock at `ms` in the statistics time zone. */
+export function zonedParts(value) {
+  const ms = value instanceof Date ? value.getTime() : Number(value);
+  const d = new Date(ms + zoneOffsetMinutes(ms) * 60 * 1000);
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth() + 1,
+    day: d.getUTCDate(),
+    hours: d.getUTCHours(),
+    minutes: d.getUTCMinutes(),
+    weekday: d.getUTCDay(),
+  };
+}
+
+/** The statistics-zone day key of an instant. */
+export function dayKeyAt(value) {
+  const p = zonedParts(value);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+/** `HH:MM` of an instant in the statistics time zone. */
+export function clockAt(value) {
+  const p = zonedParts(value);
+  return `${pad2(p.hours)}:${pad2(p.minutes)}`;
+}
+
+/** The instant the statistics-zone day holding `ms` began. */
+export function startOfZonedDayMs(ms) {
+  const p = zonedParts(ms);
+  const wallMidnight = Date.UTC(p.year, p.month - 1, p.day);
+  let start = wallMidnight - zoneOffsetMinutes(wallMidnight) * 60 * 1000;
+  // Across a DST change the offset at midnight differs from the guess.
+  start = wallMidnight - zoneOffsetMinutes(start) * 60 * 1000;
+  return start;
+}
+
+export function todayKey(now = new Date()) {
+  return dayKeyAt(now.getTime());
 }
 
 export function addDays(day, count) {
@@ -190,16 +248,17 @@ export function formatTimestamp(iso, options = {}) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const today = isDay(options.today) ? options.today : todayKey();
-  const key = dayKey(date);
-  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const key = dayKeyAt(date);
+  const time = clockAt(date);
+  const p = zonedParts(date);
   if (options.lang === "zh") {
     if (key === today) return `今天 ${time}`;
     if (key === addDays(today, -1)) return `昨天 ${time}`;
-    return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+    return `${p.month}月${p.day}日 ${time}`;
   }
   if (key === today) return `Today ${time}`;
   if (key === addDays(today, -1)) return `Yesterday ${time}`;
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${time}`;
+  return `${MONTHS[p.month - 1]} ${p.day}, ${time}`;
 }
 
 export function formatInt(value) {
@@ -355,7 +414,6 @@ export function normalizeConfig(config) {
     palette: PALETTES.includes(source.palette) ? source.palette : "blue",
     includeCache: source.includeCache !== false,
     weekStartsOn: source.weekStartsOn === 1 ? 1 : 0,
-    dayStartHour: clampDayStartHour(source.dayStartHour),
     refreshSeconds: clampRefreshSeconds(source.refreshSeconds),
     sources: Array.isArray(source.sources)
       ? source.sources
@@ -825,7 +883,6 @@ export function buildModelSeries(rows, options = {}) {
       ? options.today
       : todayKey();
 
-  const startHour = clampDayStartHour(options.dayStartHour);
   let granularity = "week";
   let startDay;
   let bucketKey;
@@ -838,7 +895,7 @@ export function buildModelSeries(rows, options = {}) {
     if (hasHourly) {
       granularity = "hour";
       for (let i = 0; i < 24; i += 1) {
-        const h = (startHour + i) % 24;
+        const h = i;
         const hh = String(h).padStart(2, "0");
         slots.push({
           key: hh,
@@ -910,7 +967,7 @@ export function buildModelSeries(rows, options = {}) {
     }
     const value = rowMetricValue(row, metric, includeCache);
     if (value <= 0) continue;
-    const key = granularity === "hour" ? String(startHour).padStart(2, "0") : bucketKey ? bucketKey(row.day) : row.day;
+    const key = granularity === "hour" ? "00" : bucketKey ? bucketKey(row.day) : row.day;
     addToBucket(key, name, value);
   }
 
@@ -1126,7 +1183,7 @@ export function deriveDashboard(snapshot, options = {}) {
   const config = normalizeConfig(snapshot?.config ?? {});
   const settings = resolvedDashboardOptions({
     ...options,
-    today: isDay(options.today) ? options.today : todayKey(new Date(), config.dayStartHour),
+    today: isDay(options.today) ? options.today : todayKey(),
   });
   // Unlike the facet filters, the machine filter selects which usage exists at
   // all, so lifetime totals, streaks, and the heatmap follow it too.
@@ -1165,7 +1222,6 @@ export function deriveDashboard(snapshot, options = {}) {
     endDay: range.end,
     periodLabel: range.label,
     weekStartsOn: config.weekStartsOn,
-    dayStartHour: config.dayStartHour,
     metric: modelMetric,
     includeCache,
   });
@@ -1334,7 +1390,7 @@ export function machineLabel(value, lang = "en") {
  */
 export function dashboardMarkdown(dashboard, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
-  const generated = Number.isNaN(now.getTime()) ? "" : `${dayKey(now)} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const generated = Number.isNaN(now.getTime()) ? "" : `${dayKeyAt(now)} ${clockAt(now)}`;
   const includeCache = dashboard.includeCache !== false;
   const range = dashboard.range ?? {};
   const lifetime = dashboard.lifetime ?? {};
@@ -1489,7 +1545,7 @@ export function isPresentation(value) {
   );
 }
 
-function derivePopoverPeriods(rows, { today, dayStartHour, includeCache }) {
+function derivePopoverPeriods(rows, { today, includeCache }) {
   const periods = {};
   for (const period of PERIODS) {
     const range = periodRange(period, { today, weekStartsOn: 0 });
@@ -1503,7 +1559,6 @@ function derivePopoverPeriods(rows, { today, dayStartHour, includeCache }) {
         endDay: range.end,
         periodLabel: range.label,
         weekStartsOn: 0,
-        dayStartHour,
         metric,
         includeCache,
       });
@@ -1515,12 +1570,11 @@ function derivePopoverPeriods(rows, { today, dayStartHour, includeCache }) {
 
 export function derivePopoverSummary(snapshot, options = {}) {
   const config = normalizeConfig(snapshot?.config ?? {});
-  const dayStartHour = clampDayStartHour(options.dayStartHour ?? config.dayStartHour);
-  const today = isDay(options.today) ? options.today : todayKey(new Date(), dayStartHour);
+  const today = isDay(options.today) ? options.today : todayKey();
   const rows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
   const includeCache = config.includeCache;
 
-  const periods = derivePopoverPeriods(rows, { today, dayStartHour, includeCache });
+  const periods = derivePopoverPeriods(rows, { today, includeCache });
   const remoteNames = [...new Set(rows.map((row) => row?.machine).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
   const machines = remoteNames.length > 0 ? [THIS_COMPUTER, ...remoteNames.map(machineFilterValue)] : [];
@@ -1528,13 +1582,13 @@ export function derivePopoverSummary(snapshot, options = {}) {
   if (remoteNames.length > 0) {
     byMachine[THIS_COMPUTER] = derivePopoverPeriods(
       filterRowsByMachine(rows, THIS_COMPUTER),
-      { today, dayStartHour, includeCache },
+      { today, includeCache },
     );
     for (const name of remoteNames) {
       const key = machineFilterValue(name);
       byMachine[key] = derivePopoverPeriods(
         filterRowsByMachine(rows, key),
-        { today, dayStartHour, includeCache },
+        { today, includeCache },
       );
     }
   }
@@ -1542,7 +1596,6 @@ export function derivePopoverSummary(snapshot, options = {}) {
   return {
     generatedAt: Date.now(),
     source: snapshot?.dataSource ?? "store",
-    dayStartHour,
     today,
     periods,
     machines,

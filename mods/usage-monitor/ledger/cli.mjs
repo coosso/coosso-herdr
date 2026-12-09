@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Unified CLI for Herdr's standalone usage ledger & v2 WebDAV monthly shard sync.
-import { realpath } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bridgeCcSwitchLogs, migrateCcSwitchRollupsOnce } from "./ccswitch-bridge.mjs";
+import { bridgeCcSwitchLogs, ccSwitchDbPath, migrateCcSwitchRollupsOnce } from "./ccswitch-bridge.mjs";
 import { DEFAULT_NATIVE_SOURCES, ingestNativeLogs } from "./native-ingest.mjs";
 import {
   defaultDataDir,
@@ -13,11 +13,51 @@ import {
   openLedger,
 } from "./schema.mjs";
 import { readSyncConfig, runConfiguredWebdavSync, writeSyncConfig } from "./sync.mjs";
+import { applyTimeZone, syncTimeZoneSetting, timeZoneInfo, writeTimeZoneSetting } from "./time-zone.mjs";
+import { createWebdavTransport } from "./transport.mjs";
+
+function expandHomePath(raw, home) {
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return path.join(home, value.slice(2));
+  return value;
+}
+
+async function resolveCcSwitchSource(sources, home) {
+  const entry = Array.isArray(sources)
+    ? sources.find((s) => s && (s.adapter === "ccswitch" || s.id === "ccswitch"))
+    : null;
+  if (!entry) return { enabled: true, dbFile: ccSwitchDbPath(home) };
+  if (entry.enabled === false) return { enabled: false, dbFile: null };
+  const roots = Array.isArray(entry.roots) ? entry.roots : [];
+  if (roots.length === 0) return { enabled: true, dbFile: ccSwitchDbPath(home) };
+  let fallback = null;
+  for (const raw of roots) {
+    const expanded = expandHomePath(raw, home);
+    if (!expanded) continue;
+    let candidate = expanded;
+    try {
+      const info = await stat(expanded);
+      if (info.isDirectory()) candidate = path.join(expanded, "cc-switch.db");
+    } catch {
+      // Path may not exist yet; keep as configured.
+    }
+    if (!fallback) fallback = candidate;
+    try {
+      await access(candidate);
+      return { enabled: true, dbFile: candidate };
+    } catch {
+      // Try next configured root.
+    }
+  }
+  return { enabled: true, dbFile: fallback ?? ccSwitchDbPath(home) };
+}
 
 /**
  * Runs a full local ingestion pass into ledger.db:
  * 1. One-time sealed historical rollup migration + pricing sync from CC Switch (read-only).
- * 2. Incremental native log ingestion (Claude, Codex, Antigravity, Pi, OpenCode).
+ * 2. Incremental native log ingestion (Claude, Codex, Antigravity, Pi, DSH, Copilot, OpenCode).
  * 3. Incremental read-only CC Switch proxy/pruned-transcript backfill & cost enrichment.
  */
 export async function refreshLocalLedger(db, {
@@ -29,9 +69,14 @@ export async function refreshLocalLedger(db, {
   forceBridge = false,
 } = {}) {
   const local = ensureLocalMachine(db, { machineId, displayName });
-  const rollups = await migrateCcSwitchRollupsOnce(db, { home, machineId: local.machineId });
+  const ccCfg = await resolveCcSwitchSource(sources, home);
+  const rollups = ccCfg.enabled
+    ? await migrateCcSwitchRollupsOnce(db, { home, machineId: local.machineId, dbFile: ccCfg.dbFile })
+    : { available: false, migrated: false, disabled: true, rollupsImported: 0, pricingSynced: 0 };
   const native = await ingestNativeLogs(db, { home, machineId: local.machineId, sources, budgetMs });
-  const bridge = await bridgeCcSwitchLogs(db, { home, machineId: local.machineId, force: forceBridge });
+  const bridge = ccCfg.enabled
+    ? await bridgeCcSwitchLogs(db, { home, machineId: local.machineId, dbFile: ccCfg.dbFile, force: forceBridge })
+    : { available: false, skipped: true, disabled: true, inserted: 0, merged: 0, pricingSynced: 0 };
   return { local, rollups, native, bridge };
 }
 
@@ -51,6 +96,7 @@ async function main() {
   let dataDir = null;
   let force = false;
   let configJson = null;
+  let zone = null;
 
   for (let i = 0; i < rest.length; i += 1) {
     if (rest[i] === "--home" && rest[i + 1]) {
@@ -61,6 +107,9 @@ async function main() {
       i += 1;
     } else if (rest[i] === "--force") {
       force = true;
+    } else if (rest[i] === "--zone" && rest[i + 1] !== undefined) {
+      zone = rest[i + 1];
+      i += 1;
     } else if (rest[i] === "--config" && rest[i + 1]) {
       configJson = rest[i + 1];
       i += 1;
@@ -132,7 +181,34 @@ async function main() {
       db.close();
     }
     const result = await runConfiguredWebdavSync({ dataDir: resolvedDataDir, home, ledgerPath: ledgerFile, force });
+    if (result?.timeZone) result.zone = timeZoneInfo(applyTimeZone(resolvedDataDir));
     process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
+
+  if (cmd === "set-time-zone") {
+    // "" follows the system clock. Shared right away when WebDAV is set up;
+    // the regular sync retries otherwise.
+    const setting = writeTimeZoneSetting(resolvedDataDir, { timeZone: zone ?? "" });
+    let shared = false;
+    try {
+      const cfg = await readSyncConfig({ dataDir: resolvedDataDir, home });
+      if (cfg.enabled && cfg.url) {
+        const transport = createWebdavTransport({ url: cfg.url, username: cfg.username, password: cfg.password });
+        await syncTimeZoneSetting(transport, resolvedDataDir);
+        shared = true;
+      }
+    } catch {
+      shared = false;
+    }
+    applyTimeZone(resolvedDataDir);
+    process.stdout.write(`${JSON.stringify({ ok: true, shared, zone: timeZoneInfo(setting) })}\n`);
+    return;
+  }
+
+  if (cmd === "time-zone") {
+    const setting = applyTimeZone(resolvedDataDir);
+    process.stdout.write(`${JSON.stringify({ ok: true, zone: timeZoneInfo(setting) })}\n`);
     return;
   }
 

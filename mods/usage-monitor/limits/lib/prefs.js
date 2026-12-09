@@ -13,10 +13,6 @@ const sectionOrderOf = (list) => {
   const known = (Array.isArray(list) ? list : []).filter((id, i, all) => SUB_SECTIONS.includes(id) && all.indexOf(id) === i);
   return [...known, ...SUB_SECTIONS.filter((id) => !known.includes(id))];
 };
-const clampHour = (v) => {
-  const n = Math.floor(Number(v));
-  return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
-};
 
 const normalize = (p) => ({
   hidden: listOf(p, "hidden"),
@@ -33,7 +29,6 @@ const normalize = (p) => ({
   spendOnBar: { ...(p?.spendOnBar ?? {}) },
   statsPeriod: STATS_PERIODS.includes(p?.statsPeriod ?? p?.insightsPeriod) ? (p?.statsPeriod ?? p?.insightsPeriod) : DEFAULT_STATS_PERIOD,
   statsMetric: STATS_METRICS.includes(p?.statsMetric ?? p?.insightsMetric) ? (p?.statsMetric ?? p?.insightsMetric) : DEFAULT_STATS_METRIC,
-  dayStartHour: clampHour(p?.dayStartHour),
   language: LANGUAGES.includes(p?.language) ? p.language : DEFAULT_LANGUAGE,
 });
 
@@ -98,11 +93,6 @@ export function setStatsPeriod(prefs, period) {
 export function setStatsMetric(prefs, metric) {
   const n = normalize(prefs);
   return { ...n, statsMetric: STATS_METRICS.includes(metric) ? metric : n.statsMetric };
-}
-
-export function setDayStartHour(prefs, hour) {
-  const n = normalize(prefs);
-  return { ...n, dayStartHour: clampHour(hour) };
 }
 
 export function setLanguage(prefs, language) {

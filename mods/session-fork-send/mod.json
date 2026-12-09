@@ -1,0 +1,8 @@
+{
+  "title": "Session Fork and Send",
+  "place": "none",
+  "overlay": { "kind": "window", "frame": "none" },
+  "palette": [
+    { "title": "Fork conversation and send draft", "command": "mod.open", "args": { "name": "session-fork-send" }, "words": "branch duplicate agent session submit" }
+  ]
+}

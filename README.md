@@ -57,12 +57,18 @@ Double-click a tab to set a fixed name, or clear that name to use automatic titl
 
 ### Session Fork
 
-Right-click a Tab and choose **Fork conversation** to inherit the agent's saved
-conversation in an independent Tab immediately to the right. In other layouts,
-use **Fork conversation** from Herdr's command palette to fork the selected
-Tab. When a Tab has multiple agents, Herdr uses its focused agent or the first
-agent pane. The Space Sidebar uses Herdr's standard Tab menu when Session Fork
-is disabled.
+Right-click a Tab and choose **Fork conversation** to branch the agent's saved
+conversation in the background. The forked Tab appears immediately to the right
+of the source Tab with its custom name and latest prompt title while the forked
+agent finishes loading inside it, and the source Tab stays focused,
+uninterrupted, and keeps its unsent draft without losing focus or dimming the
+window. The macOS profile binds `Cmd+Shift+F` to fork the selected Tab and
+`Cmd+Shift+G` to fork it and then send its draft once the fork has finished
+loading the conversation. You can also use **Fork conversation** from Herdr's
+command palette in any layout. An agent in the middle of a turn can't be forked.
+When a Tab has multiple agents, Herdr uses its focused agent or the first agent
+pane. The Space Sidebar uses Herdr's standard Tab menu when Session Fork is
+disabled.
 
 Session Fork supports local Claude Code and Pi sessions, and local Codex and
 Antigravity CLI sessions on macOS and Linux. For Pi, run

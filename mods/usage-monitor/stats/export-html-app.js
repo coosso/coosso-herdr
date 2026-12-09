@@ -69,7 +69,9 @@
   const INIT = DATA.initial || {};
   const BASE_CONFIG = normalizeConfig(SNAPSHOT.config || {});
   const ANCHOR_NOW_MS = Date.parse(DATA.exportedAt) || Date.now();
-  const ANCHOR_TODAY = INIT.today || todayKey(new Date(ANCHOR_NOW_MS), BASE_CONFIG.dayStartHour);
+  // Dates read in the statistics time zone, wherever the page is opened.
+  if (DATA.zone && Array.isArray(DATA.zone.table)) analytics.setZoneTable(DATA.zone.table);
+  const ANCHOR_TODAY = INIT.today || todayKey(new Date(ANCHOR_NOW_MS));
 
   const AGENTS_PAGE_SIZE = 6;
   const PROJECTS_PAGE_SIZE = 6;
@@ -311,13 +313,11 @@
   });
 
   // --- Helpers matching viz.js & controller.js ---
-  const pad2 = (v) => String(v).padStart(2, "0");
+
 
   function stamp(ms, lang) {
     if (!ms) return "—";
-    const d = new Date(ms);
-    const day = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    return `${dayLabel(day, { lang })} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    return `${dayLabel(analytics.dayKeyAt(ms), { lang })} ${analytics.clockAt(ms)}`;
   }
 
   function since(ms, lang) {
@@ -330,8 +330,7 @@
     if (hours < 24) return zh ? `${hours} 小时前` : `${hours}h ago`;
     const days = Math.round(hours / 24);
     if (days <= 7) return zh ? `${days} 天前` : `${days}d ago`;
-    const d = new Date(ms);
-    return dayLabel(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`, { lang });
+    return dayLabel(analytics.dayKeyAt(ms), { lang });
   }
 
   function sharePct(share) {
@@ -573,7 +572,6 @@
       selected: state.agent,
       includeCache: dashboard.includeCache,
       weekStartsOn: effectiveConfig.weekStartsOn,
-      dayStartHour: effectiveConfig.dayStartHour,
     });
     dashboard.projects = deriveProjects(projectRows, {
       today: dashboard.today,
@@ -583,7 +581,6 @@
       selected: state.project,
       includeCache: dashboard.includeCache,
       weekStartsOn: effectiveConfig.weekStartsOn,
-      dayStartHour: effectiveConfig.dayStartHour,
     });
     dashboard.overviewQuick = deriveOverviewQuick(dashboard.rows, dashboard.includeCache);
     return dashboard;

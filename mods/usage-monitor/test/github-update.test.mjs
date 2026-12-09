@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { syncCheckout, updateFromGithub } from "../helpers/github-update.mjs";
+import { checkGithub, syncCheckout, updateFromGithub } from "../helpers/github-update.mjs";
 
 function fixture(t) {
   const work = mkdtempSync(join(tmpdir(), "herdr-update-"));
@@ -108,4 +108,29 @@ test("accepts the existing receipt format with Windows line endings", (t) => {
   writeFileSync(join(installed, "main.js"), "one\r\ntwo\r\n");
   assert.equal(update().installedRevision, second);
   assert.equal(update().status, "current");
+});
+
+test("check reports a newer GitHub revision without installing it", (t) => {
+  const { first, home, publish, read, root } = fixture(t);
+  assert.equal(checkGithub(home, { source: root }).status, "current");
+  const next = publish("two");
+  const result = checkGithub(home, { source: root });
+  assert.equal(result.status, "available");
+  assert.equal(result.installedRevision, first);
+  assert.equal(result.remoteRevision, next);
+  assert.equal(read("main.js"), "one");
+});
+
+test("the one-click update overrides local edits and keeps a backup", (t) => {
+  const { home, installed, publish, read, root, state } = fixture(t);
+  writeFileSync(join(installed, "main.js"), "edited");
+  writeFileSync(join(installed, "stale.js"), "gone upstream");
+  const next = publish("two");
+  assert.equal(updateFromGithub(home, { source: root, validate: () => true }).status, "local-changes");
+  const result = updateFromGithub(home, { source: root, validate: () => true, force: true });
+  assert.equal(result.status, "updated");
+  assert.equal(result.installedRevision, next);
+  assert.equal(read("main.js"), "two");
+  assert.equal(readFileSync(join(state, "previous", "main.js"), "utf8"), "edited");
+  assert.equal(checkGithub(home, { source: root }).status, "current");
 });

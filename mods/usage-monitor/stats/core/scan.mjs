@@ -185,6 +185,7 @@ export async function discoverFiles(config, home, sink, sourceState) {
     const source = config.sources[sourceIndex];
     const state = sourceState[source.id];
     if (!source.enabled) continue;
+    if (["ccswitch", "dsh", "copilot"].includes(source.adapter)) continue;
     for (let rootIndex = 0; rootIndex < source.roots.length; rootIndex += 1) {
       const root = expandHome(source.roots[rootIndex], home);
       if (!root) continue;

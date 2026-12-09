@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import * as zlib from "node:zlib";
 import { THIS_COMPUTER, deriveDashboard, derivePopoverSummary } from "../stats/analytics.js";
 import { mergeSnapshots } from "../stats/merge.mjs";
 import { run as runPresenter } from "../stats/presenter.mjs";
@@ -330,11 +331,11 @@ describe("standalone usage ledger", () => {
       assert.equal(migratedCfg.url, "https://example.com/webdav/tokens");
       assert.equal(migratedCfg.machine, "Mac-Pro");
 
-      // Sync two machines and verify presenter + analytics projection (with dayStartHour = 4)
+      // Sync two machines and verify presenter + analytics projection, bucketed in the statistics time zone
       const transport = createFolderTransport(path.join(dir, "remote"));
       const dbA = openLedger(path.join(dataDir, "ledger.db"));
       const mA = ensureLocalMachine(dbA, { machineId: "m_a1", displayName: "Mac-Pro" });
-      // 2026-12-05 02:30 UTC -> with dayStartHour=4, belongs to 2026-12-04!
+      // 2026-12-05 02:30 UTC -> still 2026-12-04 in Los Angeles.
       const wA = createEventWriter(dbA);
       wA.upsert({
         eventId: "claude:late-night",
@@ -371,12 +372,20 @@ describe("standalone usage ledger", () => {
 
       await runLedgerSync(dbA, transport, { machineId: mA.machineId, displayName: "Mac-Pro" });
 
-      const rowsH0 = rowsFromLedger(dbA, { dayStartHour: 0 });
-      assert.equal(rowsH0.find((r) => r.session === "claude:s-late").day, "2026-12-05");
-      const rowsH4 = rowsFromLedger(dbA, { dayStartHour: 4 });
-      assert.equal(rowsH4.find((r) => r.session === "claude:s-late").day, "2026-12-04");
+      const savedTz = process.env.TZ;
+      try {
+        process.env.TZ = "UTC";
+        assert.equal(rowsFromLedger(dbA).find((r) => r.session === "claude:s-late").day, "2026-12-05");
+        process.env.TZ = "America/Los_Angeles";
+        const la = rowsFromLedger(dbA).find((r) => r.session === "claude:s-late");
+        assert.equal(la.day, "2026-12-04");
+        assert.deepEqual(Object.keys(la.hourly), ["18"]);
+      } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+      }
 
-      const snap = mergeSnapshots(snapshotFromLedger(dbA, { config: {} }, { dayStartHour: 0 }), []);
+      const snap = mergeSnapshots(snapshotFromLedger(dbA, { config: {} }), []);
       const dashAll = deriveDashboard(snap, { today: "2026-12-05", period: "all" });
       const dashLocal = deriveDashboard(snap, { today: "2026-12-05", period: "all", filters: { machine: THIS_COMPUTER } });
       const dashWin = deriveDashboard(snap, { today: "2026-12-05", period: "all", filters: { machine: "Win-Rig" } });
@@ -425,6 +434,177 @@ describe("standalone usage ledger", () => {
       assert.equal(newDb.prepare("SELECT COUNT(*) AS n FROM usage_events").get().n, 1);
       assert.equal(ensureLocalMachine(newDb).machineId, "m_leg9999");
       newDb.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("auto-detects DSH, Copilot, and CC Switch in Local Sources, ingests natively with project attribution, and deduplicates legacy CC Switch rows", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-ledger-detect-"));
+    try {
+      const home = path.join(dir, "home");
+      const dataDir = path.join(dir, "data");
+      mkdirSync(dataDir, { recursive: true });
+
+      // Multi-frame zstd DSH session + a forked copy sharing the same message ID
+      const dshDir1 = path.join(home, ".dsh", "sessions", "proj-a", "session-dsh-1");
+      const dshDir2 = path.join(home, ".dsh", "sessions", "proj-a", "session-dsh-fork");
+      mkdirSync(dshDir1, { recursive: true });
+      mkdirSync(dshDir2, { recursive: true });
+      const dshFrame1 = zlib.zstdCompressSync(Buffer.from(
+        `${JSON.stringify({ type: "session", version: 4, id: "session-dsh-1", cwd: "/repo/dsh-app" })}\n`,
+      ));
+      const dshMsg = JSON.stringify({
+        type: "assistant/message",
+        time: Date.UTC(2026, 11, 5, 14, 0, 0),
+        data: {
+          message: { id: "dsh-msg-1", source: { model: "deepseek-flash" } },
+          usage: { inputTokens: 1500, outputTokens: 300, cacheReadTokens: 8000, cacheWriteTokens: 0, reasoningTokens: 40 },
+        },
+      });
+      const dshFrame2 = zlib.zstdCompressSync(Buffer.from(`${dshMsg}\n`));
+      writeFileSync(path.join(dshDir1, "session.v4.jsonl.zstd"), Buffer.concat([dshFrame1, dshFrame2]));
+      writeFileSync(path.join(dshDir2, "session.v4.jsonl.zstd"), Buffer.concat([
+        zlib.zstdCompressSync(Buffer.from(`${JSON.stringify({ type: "session", version: 4, id: "session-dsh-fork", cwd: "/repo/dsh-app" })}\n`)),
+        dshFrame2,
+      ]));
+
+      // Copilot session with workspace.yaml cwd, cached input tokens, and non-USD credit cost
+      const copDir = path.join(home, ".copilot", "session-state", "cop-s1");
+      mkdirSync(copDir, { recursive: true });
+      writeFileSync(path.join(copDir, "workspace.yaml"), "id: cop-s1\ncwd: /repo/cop-app\n");
+      writeFileSync(path.join(copDir, "events.jsonl"), [
+        JSON.stringify({ type: "session.start", data: { sessionId: "cop-s1" } }),
+        JSON.stringify({
+          type: "session.usage_record",
+          id: "cop-ev-1",
+          timestamp: "2026-12-05T15:00:00.000Z",
+          data: {
+            usage: {
+              model: "deepseek-flash",
+              inputTokens: 16858,
+              outputTokens: 284,
+              cacheReadTokens: 5632,
+              cacheWriteTokens: 0,
+              reasoningTokens: 39,
+              cost: 1,
+              duration: 1800,
+            },
+          },
+        }),
+      ].join("\n") + "\n");
+
+      // CC Switch DB containing the same DSH & Copilot events with exact USD costs
+      const ccDir = path.join(home, ".cc-switch");
+      mkdirSync(ccDir, { recursive: true });
+      const cc = createFakeCcSwitchDb(path.join(ccDir, "cc-switch.db"));
+      cc.prepare(`
+        INSERT INTO proxy_request_logs
+          (request_id, provider_id, app_type, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd, session_id, created_at, data_source, input_token_semantics)
+        VALUES
+          ('dsh:dsh-msg-1', '_dsh_session', 'dsh', 'deepseek-flash', 1500, 300, 8000, 0, '0.0099', 'session-dsh-1', ?, 'dsh_session', 0),
+          ('copilot:cop-s1:cop-ev-1', '_copilot_session', 'copilot', 'deepseek-flash', 11226, 284, 5632, 0, '0.0123', 'cop-s1', ?, 'copilot_session', 2)
+      `).run(
+        Math.floor(Date.UTC(2026, 11, 5, 14, 0, 0) / 1000),
+        Math.floor(Date.UTC(2026, 11, 5, 15, 0, 0) / 1000),
+      );
+      cc.close();
+
+      // Seed a legacy pre-existing ccswitch:* row in ledger.db to confirm zero duplicates on upgrade!
+      const ledgerFile = path.join(dataDir, "ledger.db");
+      const seedDb = openLedger(ledgerFile);
+      const local = ensureLocalMachine(seedDb, { displayName: "mac-detect" });
+      createEventWriter(seedDb).upsert({
+        eventId: "ccswitch:dsh:dsh-msg-1",
+        machineId: local.machineId,
+        tsMs: Date.UTC(2026, 11, 5, 14, 0, 0),
+        harness: "dsh",
+        provider: "deepseek",
+        model: "deepseek-flash",
+        sessionId: "session-dsh-1",
+        project: "unknown",
+        inputTokens: 1500,
+        outputTokens: 300,
+        cacheReadTokens: 8000,
+        costUsd: 0.0099,
+        costSource: "ccswitch",
+        source: "ccswitch",
+        externalRef: "dsh:dsh-msg-1",
+      });
+      seedDb.close();
+
+      // Saved legacy 5-source stats.json (without dsh / copilot / ccswitch)
+      const storePath = path.join(dataDir, "stats.json");
+      const legacyConfig = {
+        profile: { name: "Developer", handle: "", avatar: "" },
+        palette: "blue",
+        includeCache: true,
+        weekStartsOn: 0,
+        dayStartHour: 0,
+        refreshSeconds: 60,
+        sources: [
+          { id: "pi", label: "Pi", adapter: "pi", enabled: true, roots: ["~/.pi/agent/sessions"] },
+          { id: "codex", label: "Codex", adapter: "codex", enabled: true, roots: ["~/.codex/sessions"] },
+          { id: "opencode", label: "OpenCode", adapter: "opencode", enabled: false, roots: ["~/.local/share/opencode"] },
+          { id: "claude", label: "Claude Code", adapter: "claude", enabled: true, roots: ["~/.claude/projects"] },
+          { id: "antigravity", label: "Antigravity", adapter: "antigravity", enabled: true, roots: ["~/.gemini/antigravity/conversations"] },
+        ],
+      };
+      const cfgRes = await runPresenter(["configure", "--store", storePath, "--home", home, "--config", JSON.stringify(legacyConfig)]);
+      assert.equal(cfgRes.exitCode, 0);
+
+      // Snapshot must auto-detect dsh, copilot, and ccswitch while keeping opencode disabled
+      const snapRes = await runPresenter(["snapshot", "--store", storePath, "--home", home]);
+      assert.equal(snapRes.exitCode, 0);
+      const snap = JSON.parse(snapRes.stdout).snapshot;
+      const sourceIds = snap.config.sources.map((s) => s.id);
+      assert.ok(sourceIds.includes("dsh"));
+      assert.ok(sourceIds.includes("copilot"));
+      assert.ok(sourceIds.includes("ccswitch"));
+      assert.equal(snap.config.sources.find((s) => s.id === "opencode").enabled, false);
+      assert.equal(snap.sourceStats.dsh.status, "ok");
+      assert.equal(snap.sourceStats.dsh.files, 2);
+      assert.equal(snap.sourceStats.copilot.status, "ok");
+      assert.equal(snap.sourceStats.copilot.files, 1);
+      assert.equal(snap.sourceStats.ccswitch.status, "ok");
+      assert.equal(snap.sourceStats.ccswitch.files, 1);
+      assert.equal(snap.sourceStats.opencode.status, "disabled");
+
+      // Prepare must surface cached sourceStats & file totals immediately
+      const prepRes = await runPresenter(["prepare", "--store", storePath, "--home", home]);
+      assert.equal(prepRes.exitCode, 0);
+      const prep = JSON.parse(prepRes.stdout).snapshot;
+      assert.equal(prep.sourceStats.dsh.files, 2);
+      assert.equal(prep.sourceStats.ccswitch.status, "ok");
+      assert.equal(prep.stats.files, 4);
+
+      // Disabling ccswitch via configure persists disabled state and skips CC Switch bridge
+      const disabledConfig = {
+        ...snap.config,
+        sources: snap.config.sources.map((s) => (s.id === "ccswitch" ? { ...s, enabled: false } : s)),
+      };
+      const disRes = await runPresenter(["configure", "--store", storePath, "--home", home, "--config", JSON.stringify(disabledConfig)]);
+      assert.equal(disRes.exitCode, 0);
+      const disSnap = JSON.parse(disRes.stdout).snapshot;
+      assert.equal(disSnap.config.sources.find((s) => s.id === "ccswitch").enabled, false);
+      assert.equal(disSnap.sourceStats.ccswitch.status, "disabled");
+
+      // Verify zero duplicate events, real project attribution, deducted Copilot cache, and CC Switch cost
+      const verifyDb = openLedger(ledgerFile);
+      const dshRows = verifyDb.prepare("SELECT * FROM usage_events WHERE harness = 'dsh'").all();
+      assert.equal(dshRows.length, 1);
+      assert.equal(dshRows[0].project, "/repo/dsh-app");
+      assert.equal(dshRows[0].cost_usd, 0.0099);
+      assert.equal(dshRows[0].reasoning_tokens, 40);
+
+      const copRows = verifyDb.prepare("SELECT * FROM usage_events WHERE harness = 'copilot'").all();
+      assert.equal(copRows.length, 1);
+      assert.equal(copRows[0].input_tokens, 11226);
+      assert.equal(copRows[0].cache_read_tokens, 5632);
+      assert.equal(copRows[0].project, "/repo/cop-app");
+      assert.equal(copRows[0].cost_usd, 0.0123);
+      assert.equal(copRows[0].active_ms, 1800);
+      verifyDb.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

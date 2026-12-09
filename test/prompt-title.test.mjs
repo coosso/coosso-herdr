@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { LABEL, displayedTabTitle, latestTabPrompts, promptFromHook, promptReading } from "../mods/space-sidebar/prompt-title.mjs";
+import { FORK_APP_LABEL, LABEL, displayedTabTitle, latestTabPrompts, pendingForkApp, promptFromHook, promptReading } from "../mods/space-sidebar/prompt-title.mjs";
 
 test("tab titles retain the latest submitted text, including short follow-ups", () => {
   const submitted = (input, app) => promptReading(promptFromHook(input, app), 100);
@@ -36,6 +36,26 @@ test("the same title choice preserves manual names and short numeric prompts", (
   assert.equal(displayedTabTitle({ named: true, name: "Codex" }, "新消息"), "Codex");
   assert.equal(displayedTabTitle({ named: false, name: "1" }, "2"), "2");
   assert.equal(displayedTabTitle({ named: false, name: "1" }, undefined), null);
+});
+
+test("newly forked tabs display their copied prompt title before the agent reports app", () => {
+  const panes = [
+    { tab: "forking", terminal: "t5", app: null },
+    { tab: "exited", terminal: "t6", app: null },
+    { tab: "returned", terminal: "t7", app: null },
+  ];
+  const terminals = [
+    { address: "t5", state: "live", turn: 0, labels: { [FORK_APP_LABEL]: "antigravity", [LABEL]: JSON.stringify({ app: "antigravity", title: "Forked title", at: 500 }) } },
+    { address: "t6", state: "finished", turn: 0, labels: { [FORK_APP_LABEL]: "antigravity", [LABEL]: JSON.stringify({ app: "antigravity", title: "Gone", at: 500 }) } },
+    { address: "t7", state: "live", turn: 1, labels: { [FORK_APP_LABEL]: "antigravity", [LABEL]: JSON.stringify({ app: "antigravity", title: "Back to shell", at: 500 }) } },
+  ];
+  assert.equal(pendingForkApp(panes[0], terminals[0]), "antigravity");
+  assert.equal(pendingForkApp(panes[1], terminals[1]), null);
+  assert.equal(pendingForkApp(panes[2], terminals[2]), null);
+  const shown = latestTabPrompts(panes, terminals);
+  assert.equal(shown.get("forking")?.title, "Forked title");
+  assert.equal(shown.has("exited"), false);
+  assert.equal(shown.has("returned"), false);
 });
 
 test("the message preview returns to the top pane header", () => {

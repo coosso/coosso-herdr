@@ -16,7 +16,7 @@ function sampleSnapshot() {
     version: 1,
     generatedAt: "2026-12-08T00:50:00.000Z",
     lastScanAt: "2026-12-08T00:50:00.000Z",
-    config: { includeCache: true, weekStartsOn: 0, dayStartHour: 0, palette: "blue" },
+    config: { includeCache: true, weekStartsOn: 0, palette: "blue" },
     machines: [{ name: null }, { name: "MF-ThinkPad" }],
     rows: [
       {

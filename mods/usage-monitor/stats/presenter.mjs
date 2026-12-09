@@ -6,7 +6,7 @@
 // populated by incremental native log ingestors + an optional strict read-only
 // CC Switch bridge + v2 WebDAV monthly shard sync.
 import { realpathSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ import { readCommittedSnapshot } from "./collector.mjs";
 import { buildDashboardHtml } from "./export-html.mjs";
 import { deriveProjects, isRollupSession, projectList } from "./projects.js";
 import { agentList, deriveAgents } from "./agents.js";
-import { defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
+import { DETECTABLE_SOURCES, defaultConfig, migrateLoadedConfig, normalizeConfig } from "./core/config.mjs";
 import { buildRemoteBundle, loadMachineRecords, publishRemoteFile } from "./core/machines.mjs";
 import { loadStore, saveStore } from "./core/store.mjs";
 import { withStoreLock } from "./core/util.mjs";
@@ -30,8 +30,9 @@ import { mergeSnapshots } from "./merge.mjs";
 import { timeZoneStoreKey } from "./remote.mjs";
 import { refreshLocalLedger } from "../ledger/cli.mjs";
 import { snapshotFromLedger } from "../ledger/query.mjs";
-import { ledgerPathForStore, openLedger } from "../ledger/schema.mjs";
+import { getMeta, ledgerPathForStore, openLedger, setMeta } from "../ledger/schema.mjs";
 import { readSyncConfig } from "../ledger/sync.mjs";
+import { applyTimeZone, timeZoneInfo } from "../ledger/time-zone.mjs";
 
 function usage() {
   return [
@@ -168,12 +169,13 @@ async function withMachines(snapshot, storePath) {
   return merged;
 }
 
-function presentation(command, snapshot, options, dashboard, error) {
+function presentation(command, snapshot, options, dashboard, error, zone = null) {
   return {
     version: PRESENTATION_VERSION,
     kind: "insights-presentation",
     command,
     options,
+    zone,
     snapshot: compactSnapshot(snapshot),
     dashboard: dashboard ? compactDashboard(dashboard) : null,
     error: error ? String(error.message ?? error) : null,
@@ -244,7 +246,6 @@ function derive(snapshot, options) {
       selected: options?.project,
       includeCache: dashboard.includeCache,
       weekStartsOn: dashboard.config?.weekStartsOn,
-      dayStartHour: dashboard.config?.dayStartHour,
     });
     dashboard.agents = deriveAgents(agentRows, {
       today: dashboard.today,
@@ -254,7 +255,6 @@ function derive(snapshot, options) {
       selected: options?.agent,
       includeCache: dashboard.includeCache,
       weekStartsOn: dashboard.config?.weekStartsOn,
-      dayStartHour: dashboard.config?.dayStartHour,
     });
     dashboard.overviewQuick = deriveOverviewQuick(dashboard.rows, dashboard.includeCache);
     return { dashboard, error: null };
@@ -263,16 +263,67 @@ function derive(snapshot, options) {
   }
 }
 
-async function loadSavedConfig(storePath) {
+function expandHomeRoot(raw, home) {
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) return path.join(home, value.slice(2));
+  return value;
+}
+
+async function anyRootExists(roots, home) {
+  for (const raw of roots ?? []) {
+    const resolved = expandHomeRoot(raw, home);
+    if (!resolved) continue;
+    try {
+      await access(resolved);
+      return true;
+    } catch {
+      // Not present on disk.
+    }
+  }
+  return false;
+}
+
+/**
+ * Ensures any built-in local data source detected on disk (such as DSH, Copilot,
+ * or CC Switch) is shown and enabled by default unless already configured.
+ */
+export async function mergeDetectedLocalSources(config, home) {
+  const existing = Array.isArray(config?.sources) ? config.sources : [];
+  const presentIds = new Set(existing.map((s) => s?.id).filter(Boolean));
+  const presentAdapters = new Set(existing.map((s) => s?.adapter).filter(Boolean));
+  const additions = [];
+  for (const candidate of DETECTABLE_SOURCES) {
+    if (presentIds.has(candidate.id) || presentAdapters.has(candidate.adapter)) continue;
+    if (await anyRootExists(candidate.roots, home)) {
+      additions.push({
+        id: candidate.id,
+        label: candidate.label,
+        adapter: candidate.adapter,
+        enabled: true,
+        roots: [...candidate.roots],
+      });
+    }
+  }
+  if (additions.length === 0) return config;
+  return {
+    ...config,
+    sources: [...existing, ...additions],
+  };
+}
+
+async function loadSavedConfig(storePath, home) {
+  let config = defaultConfig();
   try {
     const cached = await readCommittedSnapshot(storePath);
     if (cached?.config && typeof cached.config === "object") {
-      return migrateLoadedConfig(normalizeConfig(cached.config)).config;
+      config = migrateLoadedConfig(normalizeConfig(cached.config)).config;
     }
   } catch {
     // Fall back to defaults when no store exists yet.
   }
-  return defaultConfig();
+  return mergeDetectedLocalSources(config, home);
 }
 
 async function persistConfig(storePath, rawConfig) {
@@ -299,6 +350,22 @@ function buildSourceStats(ingestResult, config) {
   const out = {};
   const bySource = ingestResult?.native?.bySource ?? {};
   for (const src of config?.sources ?? []) {
+    if (src?.enabled === false) {
+      out[src.id] = { status: "disabled", files: 0, filesRead: 0, unchangedFiles: 0, errors: 0 };
+      continue;
+    }
+    if (src?.adapter === "ccswitch") {
+      const available = Boolean(ingestResult?.bridge?.available || ingestResult?.rollups?.available);
+      const skipped = ingestResult?.bridge?.skipped !== false;
+      out[src.id] = {
+        status: available ? "ok" : "empty",
+        files: available ? 1 : 0,
+        filesRead: available && !skipped ? 1 : 0,
+        unchangedFiles: available && skipped ? 1 : 0,
+        errors: 0,
+      };
+      continue;
+    }
     const entry = bySource[src.id];
     if (!entry) continue;
     out[src.id] = {
@@ -312,14 +379,51 @@ function buildSourceStats(ingestResult, config) {
   return out;
 }
 
+function buildAggregateStats(ingestResult, config) {
+  const ccEnabled = (config?.sources ?? []).some((s) => (s.adapter === "ccswitch" || s.id === "ccswitch") && s.enabled !== false);
+  const ccAvail = ccEnabled && Boolean(ingestResult?.bridge?.available || ingestResult?.rollups?.available);
+  const ccSkipped = ingestResult?.bridge?.skipped !== false;
+  return {
+    files: (ingestResult?.native?.filesTotal ?? 0) + (ccAvail ? 1 : 0),
+    filesRead: (ingestResult?.native?.filesRead ?? 0) + (ccAvail && !ccSkipped ? 1 : 0),
+    unchangedFiles: (ingestResult?.native?.filesSkipped ?? 0) + (ccAvail && ccSkipped ? 1 : 0),
+    bytesRead: 0,
+    decompressedBytes: 0,
+    errors: ingestResult?.native?.errors ?? 0,
+  };
+}
+
+function readCachedIngestStats(db, config) {
+  try {
+    const raw = getMeta(db, "last_ingest_stats");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const cachedSources = parsed.sourceStats && typeof parsed.sourceStats === "object" ? parsed.sourceStats : {};
+    const reconciled = {};
+    for (const src of config?.sources ?? []) {
+      if (src?.enabled === false) {
+        reconciled[src.id] = { status: "disabled", files: 0, filesRead: 0, unchangedFiles: 0, errors: 0 };
+      } else if (cachedSources[src.id]) {
+        reconciled[src.id] = cachedSources[src.id];
+      }
+    }
+    return {
+      stats: parsed.stats && typeof parsed.stats === "object" ? parsed.stats : null,
+      sourceStats: Object.keys(reconciled).length > 0 ? reconciled : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function loadLedgerSnapshot(storePath, home, {
   config = null,
   ingest = false,
-  dayStartHour = undefined,
   touchTimestamps = false,
   budgetMs = 10_000,
 } = {}) {
-  const effectiveConfig = config ?? await loadSavedConfig(storePath);
+  const effectiveConfig = config ?? await loadSavedConfig(storePath, home);
   const dataDir = path.dirname(storePath);
   const ledgerFile = ledgerPathForStore(storePath);
   const syncCfg = await readSyncConfig({ dataDir, home });
@@ -340,37 +444,51 @@ async function loadLedgerSnapshot(storePath, home, {
         budgetMs,
       });
     }
-    const effectiveHour = dayStartHour ?? effectiveConfig.dayStartHour ?? 0;
+    let stats;
+    let sourceStats;
+    if (ingestResult) {
+      stats = buildAggregateStats(ingestResult, effectiveConfig);
+      sourceStats = buildSourceStats(ingestResult, effectiveConfig);
+      try {
+        setMeta(db, "last_ingest_stats", JSON.stringify({ stats, sourceStats, at: new Date().toISOString() }));
+      } catch {
+        // Best-effort cache for subsequent `prepare` reads.
+      }
+    } else {
+      const cached = readCachedIngestStats(db, effectiveConfig);
+      stats = cached?.stats ?? {
+        files: 0,
+        filesRead: 0,
+        unchangedFiles: 0,
+        bytesRead: 0,
+        decompressedBytes: 0,
+        errors: 0,
+      };
+      sourceStats = cached?.sourceStats;
+    }
     const baseSnapshot = {
       config: effectiveConfig,
       warnings: [],
       warningCount: 0,
-      stats: {
-        files: ingestResult?.native?.filesTotal ?? 0,
-        filesRead: ingestResult?.native?.filesRead ?? 0,
-        unchangedFiles: ingestResult?.native?.filesSkipped ?? 0,
-        bytesRead: 0,
-        decompressedBytes: 0,
-        errors: ingestResult?.native?.errors ?? 0,
-      },
-      sourceStats: ingestResult ? buildSourceStats(ingestResult, effectiveConfig) : undefined,
+      stats,
+      sourceStats,
       scan: {
         status: "complete",
         generation: 1,
-        processed: ingestResult?.native?.filesTotal ?? 0,
-        total: ingestResult?.native?.filesTotal ?? 0,
-        files: ingestResult?.native?.filesTotal ?? 0,
-        filesRead: ingestResult?.native?.filesRead ?? 0,
+        processed: stats.files ?? 0,
+        total: stats.files ?? 0,
+        files: stats.files ?? 0,
+        filesRead: stats.filesRead ?? 0,
         bytesRead: 0,
         decompressedBytes: 0,
-        errors: ingestResult?.native?.errors ?? 0,
+        errors: stats.errors ?? 0,
         currentFile: null,
         pendingFile: null,
         workerPid: null,
         error: null,
       },
     };
-    return snapshotFromLedger(db, baseSnapshot, { dayStartHour: effectiveHour, touchTimestamps });
+    return snapshotFromLedger(db, baseSnapshot, { touchTimestamps });
   } finally {
     db.close();
   }
@@ -407,6 +525,9 @@ export async function run(argv, environment = {}) {
   const storePath = path.resolve(options.store);
   const home = path.resolve(options.home ?? environment.home ?? os.homedir());
   const dashboardOptions = parseOptions(options.options);
+  // Before any date is read: every day and hour below follows the
+  // statistics time zone.
+  const zone = timeZoneInfo(applyTimeZone(path.dirname(storePath)));
 
   if (command === "export-html") {
     const base = await loadLedgerSnapshot(storePath, home, { ingest: false });
@@ -421,6 +542,7 @@ export async function run(argv, environment = {}) {
       limits: dashboardOptions.limits ?? null,
       initial: dashboardOptions.initial ?? {},
       exportedAt: dashboardOptions.exportedAt ?? new Date().toISOString(),
+      zone,
     }, { modDir, appHome });
     await writeFile(outPath, html, "utf8");
     return {
@@ -431,10 +553,9 @@ export async function run(argv, environment = {}) {
   }
 
   if (command === "popover") {
-    const dayStartHour = dashboardOptions.dayStartHour;
-    const base = await loadLedgerSnapshot(storePath, home, { ingest: true, dayStartHour });
+    const base = await loadLedgerSnapshot(storePath, home, { ingest: true });
     const snapshot = await withMachines(base, storePath);
-    const summary = derivePopoverSummary(snapshot, { dayStartHour });
+    const summary = { ...derivePopoverSummary(snapshot), zone };
     return { exitCode: 0, stdout: `${JSON.stringify(summary)}\n`, stderr: "" };
   }
 
@@ -444,7 +565,7 @@ export async function run(argv, environment = {}) {
     const derived = derive(snapshot, dashboardOptions);
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error))}\n`,
+      stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,
       stderr: "",
     };
   }
@@ -456,7 +577,7 @@ export async function run(argv, environment = {}) {
     const derived = derive(snapshot, dashboardOptions);
     return {
       exitCode: 0,
-      stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error))}\n`,
+      stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,
       stderr: "",
     };
   }
@@ -467,7 +588,7 @@ export async function run(argv, environment = {}) {
   const derived = derive(snapshot, dashboardOptions);
   return {
     exitCode: 0,
-    stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error))}\n`,
+    stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,
     stderr: "",
   };
 }

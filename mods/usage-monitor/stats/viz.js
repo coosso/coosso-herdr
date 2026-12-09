@@ -3,6 +3,8 @@
 import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import {
+  clockAt,
+  dayKeyAt,
   dayLabel,
   formatCompact,
   formatCost,
@@ -21,13 +23,11 @@ import {
 } from "../shared/chart.js";
 import { formatTooltipNumber, tr } from "../shared/i18n.js";
 
-const pad = (value) => String(value).padStart(2, "0");
+
 
 export function stamp(ms, lang = "en") {
   if (!ms) return "—";
-  const date = new Date(ms);
-  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return `${dayLabel(day, { lang })} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${dayLabel(dayKeyAt(ms), { lang })} ${clockAt(ms)}`;
 }
 
 export function since(ms, lang = "en") {
@@ -40,8 +40,7 @@ export function since(ms, lang = "en") {
   if (hours < 24) return zh ? `${hours} 小时前` : `${hours}h ago`;
   const days = Math.round(hours / 24);
   if (days <= 7) return zh ? `${days} 天前` : `${days}d ago`;
-  const date = new Date(ms);
-  return dayLabel(`${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`, { lang });
+  return dayLabel(dayKeyAt(ms), { lang });
 }
 
 export function sharePct(share) {

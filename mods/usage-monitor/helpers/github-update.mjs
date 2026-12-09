@@ -164,7 +164,34 @@ export function checkMod(stage, { log = false } = {}) {
   return result.status === 0;
 }
 
+// Windows refuses to rename a folder while any file in it is open (an
+// antivirus scan, the app reading an icon). Copy the files over instead and
+// drop the ones the new version no longer has.
+const LOCKED = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+
+function copyInPlace(installed, stage) {
+  const fresh = new Set(modFiles(stage));
+  for (const path of modFiles(installed)) {
+    if (!fresh.has(path)) rmSync(join(installed, path), { force: true });
+  }
+  cpSync(stage, installed, { recursive: true, force: true });
+}
+
 function installMod(installed, stage, directory, info) {
+  try {
+    renameInstall(installed, stage, directory, info);
+  } catch (error) {
+    if (!LOCKED.has(error.code) || !stat(installed)?.isDirectory()) throw error;
+    const runtime = join(installed, "runtime.json");
+    if (statSync(runtime, { throwIfNoEntry: false })?.isFile() && !stat(join(stage, "runtime.json"))) {
+      copyFileSync(runtime, join(stage, "runtime.json"));
+    }
+    copyInPlace(installed, stage);
+    writeJson(join(directory, "installed.json"), info);
+  }
+}
+
+function renameInstall(installed, stage, directory, info) {
   const previous = join(directory, "previous");
   const runtime = join(installed, "runtime.json");
   if (statSync(runtime, { throwIfNoEntry: false })?.isFile()) copyFileSync(runtime, join(stage, "runtime.json"));
@@ -220,7 +247,38 @@ export function syncCheckout(home, root, { validate = (stage) => checkMod(stage,
   }
 }
 
-export function updateFromGithub(home, { source = SOURCE, validate = checkMod } = {}) {
+function remoteRevision(directory, source) {
+  return gitText(directory, "ls-remote", "--exit-code", source, BRANCH).split(/\s+/)[0];
+}
+
+// Only asks GitHub for the newest revision; installs nothing. The result is
+// what lights the one-click update button.
+export function checkGithub(home, { source = SOURCE } = {}) {
+  const directory = stateDir(home);
+  mkdirSync(directory, { recursive: true });
+  const info = readJson(join(directory, "installed.json"));
+  const base = info.revision ?? null;
+  let revision = null;
+  function finish(status) {
+    const result = { status, installedRevision: base, remoteRevision: revision, checkedAt: Date.now() };
+    writeJson(join(directory, "status.json"), result);
+    return result;
+  }
+  try {
+    if (!gitAvailable()) return finish("missing-git");
+    const remote = remoteRevision(directory, source);
+    if (!REVISION.test(remote)) return finish("failed");
+    revision = remote;
+    return finish(revision === base ? "current" : "available");
+  } catch (error) {
+    return finish(error.code === "ETIMEDOUT" ? "timeout" : "failed");
+  }
+}
+
+// `force` is the one-click button: the user asked for GitHub's version, so
+// local edits, a missing receipt, or a diverged install no longer block it.
+// The replaced copy stays in github-update/previous.
+export function updateFromGithub(home, { source = SOURCE, validate = checkMod, force = false } = {}) {
   const directory = stateDir(home);
   const installed = join(home, MOD);
   const release = acquireLock(directory);
@@ -239,15 +297,15 @@ export function updateFromGithub(home, { source = SOURCE, validate = checkMod } 
   try {
     if (!stat(installed)?.isDirectory()) return finish("unknown-install");
     if (!gitAvailable()) return finish("missing-git");
-    let actual;
+    let actual = null;
     try { actual = digestTree(installed); }
-    catch { return finish("local-changes"); }
-    if (info.digest && info.digest !== actual) return finish("local-changes");
+    catch { if (!force) return finish("local-changes"); }
+    if (!force && info.digest && info.digest !== actual) return finish("local-changes");
 
-    const remote = gitText(directory, "ls-remote", "--exit-code", source, BRANCH).split(/\s+/)[0];
+    const remote = remoteRevision(directory, source);
     if (!REVISION.test(remote)) return finish("failed");
     revision = remote;
-    if (revision === base && !info.dirty) return finish("current");
+    if (revision === base && !info.dirty && (!force || info.digest === actual)) return finish("current");
 
     const cache = join(directory, "repository.git");
     if (!stat(join(cache, "HEAD"))?.isFile()) git(directory, ["init", "--bare", cache]);
@@ -257,15 +315,17 @@ export function updateFromGithub(home, { source = SOURCE, validate = checkMod } 
     const forward = REVISION.test(base) && git(cache, ["merge-base", "--is-ancestor", base, revision], { check: false }).status === 0;
     work = mkdtempSync(join(directory, "staged-"));
     const stage = join(work, MOD);
-    if (!stageFromGit(cache, revision, stage)) return finish(base && !forward ? "diverged" : "incompatible");
+    if (!stageFromGit(cache, revision, stage)) return finish(base && !forward && !force ? "diverged" : "incompatible");
     const digest = digestTree(stage);
     const next = { revision, digest, dirty: false };
     if (digest !== actual) {
-      if (!base || !info.digest) return finish("unknown-install");
-      if (!forward) return finish("diverged");
-      if (info.dirty) return finish("local-changes");
+      if (!force) {
+        if (!base || !info.digest) return finish("unknown-install");
+        if (!forward) return finish("diverged");
+        if (info.dirty) return finish("local-changes");
+      }
       if (!validate(stage)) return finish("validation-failed");
-      if (digestTree(installed) !== actual) return finish("local-changes");
+      if (actual !== null && digestTree(installed) !== actual) return finish("local-changes");
       installMod(installed, stage, directory, next);
     } else {
       writeJson(marker, next);
@@ -284,8 +344,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [, , action, home] = process.argv;
   try {
     if (!isSupportedNodeVersion(process.version)) throw new Error("Usage Monitor requires Node.js 22.15 or later.");
-    if (action === "update" && home) console.log(JSON.stringify(updateFromGithub(resolve(home))));
-    else throw new Error("Expected update <Herdr home>.");
+    const force = process.argv.includes("--force");
+    if (action === "update" && home) console.log(JSON.stringify(updateFromGithub(resolve(home), { force })));
+    else if (action === "check" && home) console.log(JSON.stringify(checkGithub(resolve(home))));
+    else throw new Error("Expected update|check <Herdr home> [--force].");
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

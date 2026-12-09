@@ -29,7 +29,10 @@ import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
 import { limitsPanel, statsPanel } from "./ui/panel.js";
-import { checkGithubUpdate, loadGithubUpdateStatus } from "../shared/github-update.js";
+import { checkGithubUpdate, loadGithubUpdateStatus, syncUpdateBlock } from "../shared/github-update.js";
+import { rememberZone, useZone } from "../shared/zone.js";
+
+const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
 
 const KEY_LAST_AGENT = "usage-monitor.lastAgent";
 const FETCH_EVERY_S = 5 * 60;
@@ -57,7 +60,6 @@ export default class LimitsController {
     this.sessionWas = sessionWanted(this.prefs());
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
     this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
-    this.seenDayStartHour = this.prefs().dayStartHour;
     loadGithubUpdateStatus(cx);
     this.tick(cx, true);
     cx.timer.every(TICK_MS, (next) => this.tick(next, false));
@@ -98,6 +100,7 @@ export default class LimitsController {
       this.syncBusy = false;
       if (result && !result.skipped) {
         setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
+        if (result.zone) rememberZone(result.zone);
         if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0)) {
           this.readStats(later, true);
         }
@@ -108,16 +111,18 @@ export default class LimitsController {
 
   readStats(cx, force = false) {
     if (checking() || this.statsBusy) return;
-    const dayStartHour = this.prefs().dayStartHour;
     const cached = statsState();
-    const staleHour = cached != null && cached.dayStartHour !== dayStartHour;
-    if (!force && !staleHour && cached != null && Date.now() - this.statsReadAtMs < STATS_COOLDOWN_MS) return;
+    if (!force && cached != null && Date.now() - this.statsReadAtMs < STATS_COOLDOWN_MS) return;
     this.statsBusy = true;
     this.statsReadAtMs = Date.now();
     cx.spawn(async (later) => {
-      const data = await readStatsUsage(dayStartHour);
+      const data = await readStatsUsage();
       this.statsBusy = false;
-      if (data) setShared(KEY_STATS, data);
+      if (data) {
+        // Seen first here: the other views pick the zone up from shared state.
+        if (rememberZone(data.zone)) this.seenZoneKey = zoneKey(data.zone);
+        setShared(KEY_STATS, data);
+      }
       later.notify();
     });
   }
@@ -228,9 +233,18 @@ export default class LimitsController {
   render(cx) {
     const prefs = this.prefs();
     const t = theme();
-    if (prefs.dayStartHour !== this.seenDayStartHour) {
-      this.seenDayStartHour = prefs.dayStartHour;
-      this.readStats(cx, true);
+    syncUpdateBlock();
+    // The statistics time zone moved (Settings or another machine via
+    // WebDAV): today's totals and Pi's day window are re-read in it.
+    const zone = useZone();
+    if (zone && this.seenZoneKey !== zoneKey(zone)) {
+      const first = this.seenZoneKey === undefined;
+      this.seenZoneKey = zoneKey(zone);
+      if (!first) {
+        this.readStats(cx, true);
+        const pi = this.providers.find((p) => p.id === "pi");
+        if (pi && wanted(prefs, pi, states(), this.providers)) this.fetch(pi, cx);
+      }
     }
     this.followFocus(cx, prefs);
     // Current tab's agent, or keep the last seen agent on tabs without one.

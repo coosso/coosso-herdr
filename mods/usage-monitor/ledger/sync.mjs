@@ -33,6 +33,7 @@ import {
   syncConfigPathForDir,
   upsertMachine,
 } from "./schema.mjs";
+import { syncTimeZoneSetting } from "./time-zone.mjs";
 import { createWebdavTransport } from "./transport.mjs";
 
 export const SYNC_PROTOCOL_VERSION = 2;
@@ -684,10 +685,20 @@ export async function runConfiguredWebdavSync({
       password: cfg.password,
       fetchImpl,
     });
-    return await runLedgerSync(db, transport, {
+    const result = await runLedgerSync(db, transport, {
       machineId: local.machineId,
       displayName: local.displayName,
     });
+    // The statistics time zone travels with the data, so every machine
+    // buckets days the same way.
+    try {
+      const zone = await syncTimeZoneSetting(transport, dataDir);
+      result.timeZone = zone.setting;
+      result.timeZoneChanged = zone.changed;
+    } catch {
+      // Usage sync succeeded; the zone tries again next time.
+    }
+    return result;
   } finally {
     db.close();
   }

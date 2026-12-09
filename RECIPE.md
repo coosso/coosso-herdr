@@ -9,7 +9,10 @@ bar combining live provider **Limits** and standalone SQLite **Stats**
 
 ## What you see
 
-Herdr's `main` layout: a 268px sidebar (top bar, Spaces, Agents, footer),
+Herdr's `main` layout: a 268px sidebar (top bar, Spaces, Agents, footer;
+the footer row starts with a hidden 36px `usage-monitor` block, `part: "update"`,
+that holds the one-click update button and is shown only while GitHub has a
+newer Usage Monitor),
 then the tab bar (46px) above the shown tab's panes, with the Files and
 Changes panel on the right, hidden until opened. Below the panes, as the last
 row of the right-hand column, a 32px bar from `usage-monitor` (matching the
@@ -108,7 +111,7 @@ sidebar footer height so their top borders form one continuous line, with a
   - **Unified 4-section Settings view** (`General` · `Providers & Session` ·
     `Sync & Sources` · `Advanced`): manages language, Quota display (`Used` /
     `Remaining`), Bar alignment (`Left` / `Center` / `Right`), Heatmap palette,
-    Week start, shared `Today starts at` hour, Cache toggle, Popover defaults,
+    Week start, Statistics time zone (shared over WebDAV), Cache toggle, Popover defaults,
     Refresh interval, Providers & Quotas (with `Always show` pins and window
     chips), Current Session metrics, **Token Ledger Sync (WebDAV v2)** (syncs
     Usage Monitor's standalone `ledger.db` across machines every 5 minutes via
@@ -139,11 +142,20 @@ sidebar footer height so their top borders form one continuous line, with a
   agent and caps the width of the path and branch on the right.
 - The independent Session Fork mod provides a Tab context menu for Space
   Sidebar and a command palette action for the selected Tab in any layout.
-  It uses the focused or first agent pane and selects the native fork
-  immediately to the right in the same Space. Its separate Pi extension
-  publishes the saved session reference. Codex and Antigravity use local
-  process lookups on macOS and Linux. Space Sidebar uses the standard Herdr
-  Tab menu when Session Fork is disabled.
+  The macOS profile binds the same action to `Cmd+Shift+F`, and
+  `Cmd+Shift+G` to the `session-fork-send` entry, which also submits the
+  draft. Both run silently in a focusless `window` overlay (`frame: "none"`)
+  so the active Tab never dims, blocks input, or loses keyboard focus. It uses
+  the focused or first agent pane, opens the forked Tab immediately to the
+  right of the source (copying any custom Tab name, `coosso.latest-prompt`,
+  and `coosso.fork-app` labels so Space Sidebar shows the title immediately
+  before the agent finishes starting), and keeps the source focused. Antigravity
+  runs its ACP `session/fork` inside the new Tab before `exec`ing `agy`. For
+  fork-and-send, it waits in the background until the fork has loaded the
+  conversation and only presses Enter if the source agent is still idle. Its
+  separate Pi extension publishes the saved session reference. Codex and
+  Antigravity use local process lookups on macOS and Linux. Space Sidebar uses
+  the standard Herdr Tab menu when Session Fork is disabled.
 - `mods/mod-manager/`: fork of [werlang/herdr-mod-manager](https://github.com/werlang/herdr-mod-manager/tree/a3ae6ef04068fe5418fcc31e7e7ea0cd3c329855/mods/mod-manager)
   at `a3ae6ef` (MIT, `mods/mod-manager/LICENSE` kept intact), bundled in this
   repo with its unit tests (`mods/mod-manager/test/`) and bound to `Cmd+Shift+,`
@@ -159,16 +171,19 @@ sidebar footer height so their top borders form one continuous line, with a
     `stats/series.js`, canonical project analytics (`stats/projects.js` +
     `stats/projects-view.js`), dedicated agent analytics (`stats/agents.js` +
     `stats/agents-view.js`), shared visualization primitives (`stats/viz.js`),
-    `Today` 24-hour bucketing with configurable `dayStartHour`,
+    midnight-to-midnight days in one statistics time zone on every machine
+    (`ledger/time-zone.mjs`: Node helpers run with `TZ` set; the QuickJS views
+    and HTML exports use its offset table, `shared/zone.js`),
     `Tokens` / `Requests` / `Cost` / `Active` switching, rolling 7d/30d
     periods, and tuned heatmap palettes.
   - **Standalone Ledger & Sync v2** (`ledger/` subsystem): Usage Monitor's
     `node:sqlite` `ledger.db` in `ledger/schema.mjs`, built-in + read-only CC
     Switch synced rate card in `ledger/pricing.mjs`, incremental native log
-    ingestors for Claude Code, Codex, Antigravity, Pi, and OpenCode in
-    `ledger/native-ingest.mjs`, strict read-only CC Switch historical rollup
-    migration + proxy backfill in `ledger/ccswitch-bridge.mjs`, pluggable
-    transports with automatic 5xx retry in `ledger/transport.mjs`, and
+    ingestors for Claude Code, Codex, Antigravity, Pi, DSH, Copilot, and
+    OpenCode in `ledger/native-ingest.mjs`, strict read-only CC Switch
+    historical rollup migration + proxy backfill in `ledger/ccswitch-bridge.mjs`
+    (all auto-detected and shown in Local Sources when present on disk),
+    pluggable transports with automatic 5xx retry in `ledger/transport.mjs`, and
     immutable monthly shard sync v2 with monotonic anti-wipe guard in
     `ledger/sync.mjs`.
   - **Limits** (`limits/` subsystem, forked from [nozikov/herdr-usage-limits](https://github.com/nozikov/herdr-usage-limits/tree/326dceb5f45c98e1215f990d90d9a16ef16832bd/mods/usage-limits)
@@ -217,8 +232,14 @@ sidebar footer height so their top borders form one continuous line, with a
 
 Usage Monitor has a GitHub update control under **Settings → Sync & Sources**.
 It updates the installed `usage-monitor` mod from this repository’s `main`
-branch. Automatic checks run every 15 minutes while the mod is running when
-enabled. The updater uses Usage Monitor’s Node.js 22.15+ runtime and Git on
+branch. The bottom bar checks GitHub every 15 minutes; when `main` is newer,
+an update button appears in the bottom-left corner (left of the sidebar
+footer). One click installs it, the same as **Check and update**, overriding
+local edits and diverged installs (the replaced copy stays in
+`data/usage-monitor/github-update/previous`). On Windows, when the mod folder
+is locked and can't be renamed, the files are copied over in place. With
+automatic updates enabled, the 15-minute check installs instead of only
+looking, but it still keeps local edits. The updater uses Usage Monitor’s Node.js 22.15+ runtime and Git on
 Herdr’s PATH. It validates the candidate with `herdr-app check`, retains the previous mod copy,
 and protects locally edited or diverged installations. The repository sync
 script records the installed version. Usage data and API keys stay in Herdr’s

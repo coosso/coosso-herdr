@@ -231,6 +231,8 @@ const DICT = {
     secSync: "Sync & Sources",
     githubUpdateTitle: "Usage Monitor updates",
     githubUpdateNow: "Check and update",
+    githubUpdateButton: "Update Usage Monitor from GitHub",
+    githubUpdateAvailable: "A new version is available on GitHub.",
     githubUpdateAuto: "Automatic updates",
     githubUpdateAutoDesc: "Check GitHub every 15 minutes while Usage Monitor is running.",
     githubUpdateReady: "Ready to check for updates.",
@@ -274,8 +276,9 @@ const DICT = {
     weekStartsOnDesc: "First weekday column in the Tokens History calendar.",
     optSunday: "Sunday",
     optMonday: "Monday",
-    todayStartsAt: "Today starts at",
-    todayStartsAtDesc: "Hour when Today resets across the bottom bar, popover, and Stats dashboard.",
+    timeZone: "Statistics time zone",
+    timeZoneDesc: "Days run midnight to midnight in this zone on every machine: bottom bar, popover, Stats, and exports. Shared over WebDAV sync.",
+    timeZoneSystem: "Follow system",
     includeCache: "Include cache tokens",
     includeCacheDesc: "Count cache read and cache creation tokens in totals and charts.",
     popoverRange: "Popover default range",
@@ -357,7 +360,7 @@ const DICT = {
     noRemoteMachines: "No other machines are connected to Herdr.",
     notCollected: "Not collected",
     cardSourcesTitle: "Local Sources",
-    cardSourcesDesc: "Native agent log directories ingested incrementally into Herdr's ledger (supplemented read-only by CC Switch if installed).",
+    cardSourcesDesc: "Auto-detected local agent logs and databases ingested incrementally into Herdr's ledger.",
     noSources: "No sources in this configuration. Add one in the Advanced JSON editor.",
     noRoots: "No roots configured",
 
@@ -593,6 +596,8 @@ const DICT = {
     secSync: "同步与数据源",
     githubUpdateTitle: "Usage Monitor 更新",
     githubUpdateNow: "检查并更新",
+    githubUpdateButton: "从 GitHub 更新 Usage Monitor",
+    githubUpdateAvailable: "GitHub 上有新版本。",
     githubUpdateAuto: "自动更新",
     githubUpdateAutoDesc: "Usage Monitor 运行时，每 15 分钟检查一次 GitHub。",
     githubUpdateReady: "可检查 GitHub 上的新版本。",
@@ -636,8 +641,9 @@ const DICT = {
     weekStartsOnDesc: "Token 历史日历每周第一列对应的星期。",
     optSunday: "周日",
     optMonday: "周一",
-    todayStartsAt: "今日重置时间",
-    todayStartsAtDesc: "设定「今天」的起始小时（如 04:00 可把凌晨编程计入当天），底栏、浮板与统计页面同步生效。",
+    timeZone: "统计时区",
+    timeZoneDesc: "所有电脑都按这个时区的 0 点到 24 点划分每一天，底栏、浮板、统计页和导出统一生效；开启 WebDAV 同步后自动同步到其他电脑。",
+    timeZoneSystem: "跟随系统",
     includeCache: "计入缓存 Token",
     includeCacheDesc: "在总计和统计图中包含缓存读取与缓存写入 Token。",
     popoverRange: "浮板默认时间范围",
@@ -719,7 +725,7 @@ const DICT = {
     noRemoteMachines: "当前未连接其他 Herdr 远程机器。",
     notCollected: "未采集",
     cardSourcesTitle: "本地数据源",
-    cardSourcesDesc: "增量直采本地 Agent 会话日志写入 Herdr 独立账本（若本机装有 CC Switch 会额外只读补齐历史与代理流量）。",
+    cardSourcesDesc: "自动检测并增量采集本机 Agent 日志与数据库写入 Herdr 独立账本。",
     noSources: "当前未配置数据源，可在「高级」JSON 编辑器中添加。",
     noRoots: "未配置路径",
 
@@ -792,6 +798,8 @@ export function localizeLimitStatus(status, lang = "en") {
   if (status === "reset, waiting for a new reading") return "已重置，等待新数据";
   if (status === "updated just now") return "刚刚更新";
   if (status.startsWith("updated ")) return `${localizeAgoPhrase(status.slice(8))}更新`;
+  if (status === "synced just now") return "刚刚同步";
+  if (status.startsWith("synced ")) return `${localizeAgoPhrase(status.slice(7))}同步`;
   if (status.startsWith("Last reading ")) return `上次数据：${localizeAgoPhrase(status.slice(13))}`;
   return status;
 }

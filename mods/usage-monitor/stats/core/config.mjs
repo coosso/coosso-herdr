@@ -68,18 +68,58 @@ const ANTIGRAVITY_SOURCE = Object.freeze({
     "~/.gemini/antigravity/brain",
   ]),
 });
+const DSH_SOURCE = Object.freeze({
+  id: "dsh",
+  label: "DSH",
+  adapter: "dsh",
+  enabled: true,
+  roots: Object.freeze(["~/.dsh/sessions"]),
+});
+const COPILOT_SOURCE = Object.freeze({
+  id: "copilot",
+  label: "Copilot",
+  adapter: "copilot",
+  enabled: true,
+  roots: Object.freeze(["~/.copilot/session-state"]),
+});
+const CCSWITCH_SOURCE = Object.freeze({
+  id: "ccswitch",
+  label: "CC Switch",
+  adapter: "ccswitch",
+  enabled: true,
+  roots: Object.freeze(["~/.cc-switch/cc-switch.db"]),
+});
+
+export const DETECTABLE_SOURCES = Object.freeze([
+  PI_SOURCE,
+  CODEX_SOURCE,
+  OPENCODE_SOURCE,
+  CLAUDE_SOURCE,
+  ANTIGRAVITY_SOURCE,
+  DSH_SOURCE,
+  COPILOT_SOURCE,
+  CCSWITCH_SOURCE,
+]);
 
 export const DEFAULT_CONFIG = Object.freeze({
   profile: { name: "Developer", handle: "", avatar: "" },
   palette: "blue",
   includeCache: true,
   weekStartsOn: 0,
-  dayStartHour: 0,
   refreshSeconds: 60,
   sources: Object.freeze([PI_SOURCE, CODEX_SOURCE, OPENCODE_SOURCE, CLAUDE_SOURCE, ANTIGRAVITY_SOURCE]),
 });
 
-export const BUILTIN_ADAPTERS = new Set(["pi", "claude", "codex", "opencode", "antigravity"]);
+export const BUILTIN_ADAPTERS = new Set([
+  "pi",
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "dsh",
+  "copilot",
+  "ccswitch",
+]);
 export const ADAPTERS = new Set([...BUILTIN_ADAPTERS, "custom"]);
 
 const TOP_KEYS = new Set([
@@ -87,6 +127,8 @@ const TOP_KEYS = new Set([
   "palette",
   "includeCache",
   "weekStartsOn",
+  // Retired: days now follow the statistics time zone. Still accepted so
+  // saved configs load; the value is dropped.
   "dayStartHour",
   "refreshSeconds",
   "sources",
@@ -342,11 +384,6 @@ export function normalizeConfig(input) {
   if (weekStartsOn !== 0 && weekStartsOn !== 1) {
     fail("weekStartsOn must be 0 (Sunday) or 1 (Monday)");
   }
-  const dayStartHour =
-    input.dayStartHour === undefined ? DEFAULT_CONFIG.dayStartHour : input.dayStartHour;
-  if (!Number.isInteger(dayStartHour) || dayStartHour < 0 || dayStartHour > 23) {
-    fail("dayStartHour must be an integer from 0 to 23");
-  }
   const refreshSeconds =
     input.refreshSeconds === undefined
       ? DEFAULT_CONFIG.refreshSeconds
@@ -374,7 +411,6 @@ export function normalizeConfig(input) {
     palette,
     includeCache,
     weekStartsOn,
-    dayStartHour,
     refreshSeconds,
     sources,
   };

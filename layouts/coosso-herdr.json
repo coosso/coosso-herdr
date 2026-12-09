@@ -280,17 +280,40 @@
           ]
         },
         {
-          "id": "sidebar-footer",
-          "type": "block",
+          "id": "sidebar-footer-row",
+          "type": "row",
           "size": {
             "px": 32
           },
-          "content": {
-            "mod": "sheet-side",
-            "props": {
-              "part": "foot"
+          "children": [
+            {
+              "id": "usage-monitor-update",
+              "type": "block",
+              "hidden": true,
+              "size": {
+                "px": 36
+              },
+              "content": {
+                "mod": "usage-monitor",
+                "props": {
+                  "part": "update"
+                }
+              }
+            },
+            {
+              "id": "sidebar-footer",
+              "type": "block",
+              "size": {
+                "weight": 1
+              },
+              "content": {
+                "mod": "sheet-side",
+                "props": {
+                  "part": "foot"
+                }
+              }
             }
-          }
+          ]
         }
       ]
     },

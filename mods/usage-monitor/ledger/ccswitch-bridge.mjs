@@ -66,6 +66,12 @@ export function canonicalCcSwitchEventId(appType, requestId) {
     const m = /^agy:([^:]+):(\d+)$/.exec(raw);
     if (m) return `antigravity:${m[1]}:${m[2]}`;
   }
+  if (harness === "dsh" && raw.startsWith("dsh:")) {
+    return raw;
+  }
+  if (harness === "copilot" && raw.startsWith("copilot:")) {
+    return raw;
+  }
   return `ccswitch:${raw}`;
 }
 

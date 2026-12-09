@@ -277,7 +277,6 @@ export function agentDetail(rows, agentId, includeCache = true, options = {}) {
       endDay: options.range?.end ?? options.today,
       today: options.today,
       weekStartsOn: options.weekStartsOn,
-      dayStartHour: options.dayStartHour,
       metric,
       includeCache,
       limit: 6,
@@ -365,7 +364,6 @@ export function deriveAgents(rows, options = {}) {
     endDay: range.end,
     today,
     weekStartsOn: options.weekStartsOn,
-    dayStartHour: options.dayStartHour,
     metric,
     includeCache,
     limit: 6,
@@ -401,7 +399,6 @@ export function deriveAgents(rows, options = {}) {
         range,
         today,
         weekStartsOn: options.weekStartsOn,
-        dayStartHour: options.dayStartHour,
       })
       : null,
   };

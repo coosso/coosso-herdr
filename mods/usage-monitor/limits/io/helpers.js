@@ -100,7 +100,7 @@ async function resolveNodeBinary() {
   return cachedNodeBinary;
 }
 
-export async function runGithubUpdater(timeout) {
+export async function runGithubUpdater(timeout, { action = "update", force = false } = {}) {
   let node;
   try {
     node = await resolveNodeBinary();
@@ -109,7 +109,9 @@ export async function runGithubUpdater(timeout) {
   } catch {
     return { status: "missing-node" };
   }
-  const result = await exec(node, [helperPath("helpers/github-update.mjs"), "update", appHome()], { timeout });
+  const args = [helperPath("helpers/github-update.mjs"), action, appHome()];
+  if (force) args.push("--force");
+  const result = await exec(node, args, { timeout });
   return result.code === 0 ? JSON.parse(result.stdout) : { status: "failed" };
 }
 
@@ -117,7 +119,23 @@ function ledgerDataDir() {
   return `${appHome()}/data/usage-monitor`;
 }
 
-export async function readStatsUsage(dayStartHour = 0) {
+// Sets the statistics time zone ("" follows the system clock) and shares it
+// over WebDAV when that is set up. Resolves to { ok, shared, zone } or null.
+export async function setStatsTimeZone(timeZone) {
+  try {
+    const nodeBin = await resolveNodeBinary();
+    const res = await exec(
+      nodeBin,
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "set-time-zone", "--data-dir", ledgerDataDir(), "--home", home(), "--zone", timeZone],
+      { timeout: 20000 },
+    );
+    return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readStatsUsage() {
   try {
     const nodeBin = await resolveNodeBinary();
     const store = `${ledgerDataDir()}/stats.json`;
@@ -131,8 +149,6 @@ export async function readStatsUsage(dayStartHour = 0) {
         store,
         "--home",
         home(),
-        "--options",
-        JSON.stringify({ dayStartHour }),
       ],
       { timeout: STATS_HELPER_DEADLINE_MS },
     );

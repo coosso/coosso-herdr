@@ -11,7 +11,7 @@ import {
   monthLabel,
   weekdayLabels,
 } from "../stats/analytics.js";
-import { agentColor, chartBucketTitle, chartXLabel, formatHour, modelColorMap } from "../shared/chart.js";
+import { agentColor, chartBucketTitle, chartXLabel, modelColorMap } from "../shared/chart.js";
 import {
   formatTooltipNumber,
   localizeLimitStatus,
@@ -24,10 +24,10 @@ import {
   weeksSpanLabel,
   windowTotalLabel,
 } from "../shared/i18n.js";
-import { effectivePrefs, setDayStartHour, setLanguage, setStatsMetric, setStatsPeriod } from "../limits/lib/prefs.js";
+import { effectivePrefs, setLanguage, setStatsMetric, setStatsPeriod } from "../limits/lib/prefs.js";
 
 describe("unified popover summary & shared chart helpers", () => {
-  it("derives day/week/month/all summaries from CC Switch rows with dayStartHour", () => {
+  it("derives day/week/month/all summaries from CC Switch rows", () => {
     const lateNight = new Date(2026, 11, 5, 1, 30, 0);
     const evening = new Date(2026, 11, 4, 21, 0, 0);
     const rows = rowsFromCcSwitch([
@@ -57,15 +57,16 @@ describe("unified popover summary & shared chart helpers", () => {
         cache_creation_tokens: 0,
         total_cost_usd: 2.0,
       },
-    ], [], [], { dayStartHour: 4 });
+    ], [], []);
 
-    const summary = derivePopoverSummary({ rows, dataSource: "ccswitch" }, { dayStartHour: 4, today: "2026-12-04" });
+    const summary = derivePopoverSummary({ rows, dataSource: "ccswitch" }, { today: "2026-12-04" });
     assert.equal(summary.today, "2026-12-04");
-    assert.equal(summary.periods.day.totals.total, 3600 + 3400);
-    assert.equal(summary.periods.day.totals.cost, 3.5);
+    // Midnight to midnight: the 01:30 call belongs to the next day.
+    assert.equal(summary.periods.day.totals.total, 3600);
+    assert.equal(summary.periods.day.totals.cost, 1.5);
     assert.equal(summary.periods.day.series.tokens.granularity, "hour");
     assert.equal(summary.periods.day.series.tokens.weeks.length, 24);
-    assert.equal(summary.periods.day.series.tokens.weeks[0].label, "4h");
+    assert.equal(summary.periods.day.series.tokens.weeks[0].label, "0h");
     assert.equal(summary.periods.week.series.cost.weeks.length, 7);
     assert.equal(summary.periods.month.series.requests.weeks.length, 30);
     assert.equal(summary.periods.all.series.tokens.weeks.length, 26);
@@ -101,8 +102,6 @@ describe("unified popover summary & shared chart helpers", () => {
   });
 
   it("renders Sunday-aligned calendar X-axis labels and hour strings", () => {
-    assert.equal(formatHour(4), "04:00");
-    assert.equal(formatHour(99), "23:00");
     const monthDays = Array.from({ length: 30 }, (_, i) => {
       const d = new Date(Date.UTC(2026, 10, 6 + i));
       const start = d.toISOString().slice(0, 10);
@@ -112,17 +111,15 @@ describe("unified popover summary & shared chart helpers", () => {
     assert.deepEqual(shown, ["11-08", "11-15", "11-22", "11-29"]);
   });
 
-  it("persists statsPeriod, statsMetric, dayStartHour, and language in prefs", () => {
+  it("persists statsPeriod, statsMetric, and language in prefs", () => {
     const p0 = effectivePrefs();
     assert.equal(p0.statsPeriod, "day");
     assert.equal(p0.statsMetric, "tokens");
-    assert.equal(p0.dayStartHour, 0);
     assert.equal(p0.language, "en");
     assert.equal(setStatsPeriod(p0, "all").statsPeriod, "all");
     assert.equal(setStatsMetric(p0, "cost").statsMetric, "cost");
     assert.equal(effectivePrefs({ insightsPeriod: "month", insightsMetric: "requests" }).statsPeriod, "month");
     assert.equal(effectivePrefs({ insightsPeriod: "month", insightsMetric: "requests" }).statsMetric, "requests");
-    assert.equal(setDayStartHour(p0, 6).dayStartHour, 6);
     assert.equal(setLanguage(p0, "zh").language, "zh");
     assert.equal(setLanguage(p0, "bogus").language, "en");
   });

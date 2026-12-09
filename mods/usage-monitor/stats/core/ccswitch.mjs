@@ -37,10 +37,6 @@ export function freshInput(input, cacheRead, semantics) {
 
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const usd = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
-const clampHour = (v) => {
-  const n = Math.floor(Number(v));
-  return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
-};
 const localHourKey = (ms) => {
   const d = new Date(ms);
   return Number.isNaN(d.getTime()) ? "00" : String(d.getHours()).padStart(2, "0");
@@ -70,7 +66,6 @@ export function syncMachineOf(id) {
  * retain their remote machine name so the UI can show both combined and per-machine views.
  */
 export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
-  const shiftMs = clampHour(options.dayStartHour) * 3600 * 1000;
   const project = new Map();
   const active = new Map();
   for (const r of known) {
@@ -101,7 +96,7 @@ export function rowsFromCcSwitch(calls, rollups, known = [], options = {}) {
     const machine = syncMachineOf(c.request_id);
     const session = `${harness}:${c.session_id || "ccswitch-proxy"}`;
     const ms = num(c.created_at) * 1000;
-    const row = rowFor(localDay(ms - shiftMs), session, harness, providerOf(model, c.app_type), model, machine);
+    const row = rowFor(localDay(ms), session, harness, providerOf(model, c.app_type), model, machine);
     const tk = tokensOf(c);
     const cost = usd(c.total_cost_usd);
     addTokens(row.tokens, tk);
@@ -201,8 +196,7 @@ export async function withCcSwitch(snapshot, home, options = {}) {
   }
   try {
     const { calls, rollups } = await readCcSwitchTables(db);
-    const dayStartHour = options.dayStartHour ?? snapshot?.config?.dayStartHour ?? 0;
-    const rows = rowsFromCcSwitch(calls, rollups, snapshot?.rows ?? [], { dayStartHour });
+    const rows = rowsFromCcSwitch(calls, rollups, snapshot?.rows ?? []);
     const nowIso = options.touchTimestamps ? new Date().toISOString() : null;
     return {
       ...snapshot,

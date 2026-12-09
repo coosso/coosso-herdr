@@ -1,11 +1,34 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, focused, notify, panes, props, run, spaces, theme, window } from "herdr";
-import { FORK_AGENTS, forkTarget } from "./fork-target.mjs";
+import { checking, closeOverlay, focused, notify, openOverlay, panes, props, run, shared, spaces, theme, window } from "herdr";
+import { FORK_AGENTS, READY_STATES, forkTarget } from "./fork-target.mjs";
 import { runFork } from "./node.js";
+
+const inFlight = new Map();
+const IN_FLIGHT_TTL = 30000;
+
+function isForkInFlight(terminal) {
+  if (!terminal) return false;
+  const startedAt = inFlight.get(terminal);
+  if (!startedAt) return false;
+  if (Date.now() - startedAt > IN_FLIGHT_TTL) {
+    inFlight.delete(terminal);
+    return false;
+  }
+  return true;
+}
 
 function icon(name) {
   return svg("mods/workspace-chrome/" + name + ".svg").size(14).flex_none();
+}
+
+function launchFork(target, send = false) {
+  openOverlay({
+    mod: "session-fork",
+    kind: "window",
+    frame: "none",
+    props: { run: { target, send } },
+  });
 }
 
 export default class SessionFork extends View {
@@ -13,43 +36,98 @@ export default class SessionFork extends View {
     const options = props() ?? {};
     this.overlay = options.overlay;
     this.target = options.target;
+    this.run = options.run;
     this.at = 0;
+    this.inFlightTerminal = null;
     if (checking()) return;
     if (this.target) {
       this.focus = cx.focus_handle();
       this.focus.focus();
-    } else {
+      return;
+    }
+    if (this.run) {
       const active = focused();
-      this.fork(active && this.source({ id: active.tab, space: active.space }), cx);
+      const target = this.run.target ?? (active && { id: active.tab, space: active.space });
+      this.execute(target && this.source(target), Boolean(this.run.send), cx);
+      return;
+    }
+    // Hand off from mod-session-fork immediately so repeating the shortcut never
+    // toggles an in-flight run, and run inside a focusless window overlay.
+    const active = focused();
+    launchFork(active && { id: active.tab, space: active.space }, false);
+    closeOverlay(this.overlay);
+  }
+
+  close() {
+    if (this.inFlightTerminal) {
+      inFlight.delete(this.inFlightTerminal);
+      this.inFlightTerminal = null;
     }
   }
 
   source({ id, space }) {
     const target = forkTarget(id, panes());
     const agent = target && Object.hasOwn(FORK_AGENTS, target.app) ? FORK_AGENTS[target.app] : null;
-    const remote = Boolean(spaces().find(item => item.id === space)?.machine);
+    const spaceInfo = spaces().find(item => item.id === space);
+    const tabInfo = spaceInfo?.tabs?.find(item => item.id === id);
+    const remote = Boolean(spaceInfo?.machine);
     const unsupported = window()?.platform === "windows" && ["codex", "antigravity"].includes(target?.app);
+    const busy = Boolean(target?.status && !READY_STATES.includes(target.status));
+    const activeFork = isForkInFlight(target?.terminal);
     const unavailable = remote ? "Fork is available for local tabs."
       : unsupported ? "Session lookup for this agent is unavailable on Windows."
-        : !agent ? "This tab has no agent with a supported fork command." : null;
-    return { agent, unavailable, request: { space, tab: id, terminal: target?.terminal, app: target?.app } };
+        : !agent ? "This tab has no agent with a supported fork command."
+          : busy ? "Wait for the agent to finish its turn, then fork."
+            : activeFork ? "A fork is already starting for this tab." : null;
+    const name = tabInfo?.named && tabInfo.name ? tabInfo.name : undefined;
+    const codexPrompt = target?.app === "codex" && target.terminal
+      ? shared("space-sidebar.codex-prompts")?.[target.terminal]
+      : null;
+    const prompt = codexPrompt?.title && Number.isFinite(codexPrompt.at)
+      ? JSON.stringify({ app: "codex", ...codexPrompt })
+      : undefined;
+    return {
+      agent,
+      activeFork,
+      unavailable,
+      request: {
+        space,
+        tab: id,
+        terminal: target?.terminal,
+        app: target?.app,
+        ...(name ? { name } : {}),
+        ...(prompt ? { prompt } : {}),
+      },
+    };
   }
 
-  fork(source, cx) {
-    if (this.forking) return;
-    if (!source || source.unavailable) {
+  execute(source, send, cx) {
+    if (!source) {
       closeOverlay(this.overlay);
-      notify({ title: "Couldn’t fork conversation", body: source?.unavailable ?? "Select a tab with an agent first.", level: "error" });
+      notify({ title: "Couldn’t fork conversation", body: "Select a tab with an agent first.", level: "error" });
       return;
     }
-    this.forking = true;
+    if (source.activeFork) {
+      closeOverlay(this.overlay);
+      return;
+    }
+    if (source.unavailable) {
+      closeOverlay(this.overlay);
+      notify({ title: "Couldn’t fork conversation", body: source.unavailable, level: "error" });
+      return;
+    }
+    const terminal = source.request.terminal;
+    inFlight.set(terminal, Date.now());
+    this.inFlightTerminal = terminal;
     cx.spawn(async () => {
       try {
-        await runFork(source.request);
-        closeOverlay(this.overlay);
+        await runFork({ ...source.request, send });
       } catch (error) {
-        closeOverlay(this.overlay);
         notify({ title: "Couldn’t fork conversation", body: error.message, level: "error" });
+      } finally {
+        inFlight.delete(terminal);
+        this.inFlightTerminal = null;
+        closeOverlay(this.overlay);
       }
     });
   }
@@ -65,22 +143,22 @@ export default class SessionFork extends View {
       command("Rename", "square-pen", "tab.rename", { id }),
       command("New tab", "plus", "tab.new", { space }),
       {
-        label: this.forking ? "Forking conversation…" : "Fork conversation",
-        icon: this.forking ? "spinner" : "git-branch",
+        label: source.activeFork ? "Forking conversation…" : "Fork conversation",
+        icon: source.activeFork ? "spinner" : "git-branch",
         hint: source.agent,
         tooltip: source.unavailable,
-        action: this.forking || source.unavailable ? null : cx => this.fork(source, cx),
+        action: source.unavailable ? null : () => {
+          closeOverlay(this.overlay);
+          launchFork(this.target, false);
+        },
       },
       { ...command("Close", "x", "tab.close", { id }), separated: true },
     ];
   }
 
   render() {
+    if (!this.target) return div().size(0);
     const t = theme();
-    if (!this.target) {
-      return h_flex().min_h(46).px(14).gap(9).items_center().text_size(12.8).text_color(t.muted)
-        .child(icon("spinner").spin(900)).child("Forking conversation…");
-    }
     const items = this.items();
     return v_flex().id("session-fork-menu").track_focus(this.focus).w_full().p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {

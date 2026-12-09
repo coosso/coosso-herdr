@@ -8,7 +8,7 @@ import { promptReading } from "./prompt-title.mjs";
 const run = promisify(execFile);
 const THREAD_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const LOCK = new RegExp(`^(${THREAD_ID})(?:\\.lock)?$`);
-const ROLLOUT = new RegExp(`^rollout-.*-(${THREAD_ID})\\.jsonl$`);
+const ROLLOUT = new RegExp(`^rollout-.*-(${THREAD_ID})(?:_${THREAD_ID})?\\.jsonl$`);
 const READ_LIMIT = 4 * 1024 * 1024;
 
 export function codexThread(paths) {

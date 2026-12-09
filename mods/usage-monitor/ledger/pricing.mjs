@@ -32,6 +32,7 @@ export function providerOf(model, harness = "") {
   if (h === "claude") return "anthropic";
   if (h === "codex") return "openai";
   if (h === "antigravity" || h === "agy") return "google";
+  if (h === "dsh") return "deepseek";
   return h || "unknown";
 }
 

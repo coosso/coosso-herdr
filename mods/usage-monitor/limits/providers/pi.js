@@ -1,12 +1,13 @@
 import { spendReport } from "../lib/report.js";
+import { startOfZonedDayMs } from "../../stats/analytics.js";
 
 const SOURCE = "Pi session files";
 const LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) (\d+)$/;
 
 export function parse(text, now) {
-  const d = new Date(now * 1000);
-  const today = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const weekStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6).getTime();
+  // "Today" is the statistics time zone's day, like everywhere else in the mod.
+  const today = startOfZonedDayMs(now * 1000);
+  const weekStart = startOfZonedDayMs(today - 6 * 24 * 3600 * 1000 + 12 * 3600 * 1000);
   let day = 0;
   let week = 0;
   for (const line of String(text ?? "").split("\n")) {

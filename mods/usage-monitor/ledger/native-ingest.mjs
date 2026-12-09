@@ -43,6 +43,8 @@ export const DEFAULT_NATIVE_SOURCES = Object.freeze([
     ],
   },
   { id: "pi", adapter: "pi", enabled: true, roots: ["~/.pi/agent/sessions"] },
+  { id: "dsh", adapter: "dsh", enabled: true, roots: ["~/.dsh/sessions"] },
+  { id: "copilot", adapter: "copilot", enabled: true, roots: ["~/.copilot/session-state"] },
   { id: "opencode", adapter: "opencode", enabled: true, roots: ["~/.local/share/opencode"] },
 ]);
 
@@ -93,6 +95,12 @@ function isEligibleFile(adapter, filePath) {
   }
   if (adapter === "codex") {
     return filePath.endsWith(".jsonl") || filePath.endsWith(".jsonl.zst");
+  }
+  if (adapter === "dsh") {
+    return filePath.endsWith(".jsonl.zstd") || filePath.endsWith(".jsonl.zst") || filePath.endsWith(".jsonl");
+  }
+  if (adapter === "copilot") {
+    return base === "events.jsonl";
   }
   return filePath.endsWith(".jsonl");
 }
@@ -179,12 +187,50 @@ async function readAppendedLines(filePath, offset, fileSize) {
   }
 }
 
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+
+function decompressZstdFrames(buf) {
+  let pos = buf.indexOf(ZSTD_MAGIC, 0);
+  if (pos === -1) return buf;
+  const second = buf.indexOf(ZSTD_MAGIC, pos + 4);
+  if (second === -1) {
+    return zlib.zstdDecompressSync(pos === 0 ? buf : buf.subarray(pos));
+  }
+  const parts = [];
+  while (pos !== -1) {
+    let next = buf.indexOf(ZSTD_MAGIC, pos + 4);
+    let decompressed = null;
+    while (next !== -1) {
+      try {
+        decompressed = zlib.zstdDecompressSync(buf.subarray(pos, next));
+        break;
+      } catch {
+        // Magic bytes may occur inside a compressed payload; advance to next boundary.
+        next = buf.indexOf(ZSTD_MAGIC, next + 4);
+      }
+    }
+    if (decompressed !== null) {
+      parts.push(decompressed);
+      pos = next;
+      continue;
+    }
+    try {
+      parts.push(zlib.zstdDecompressSync(buf.subarray(pos)));
+    } catch {
+      // Ignore a trailing incomplete frame while a session is actively appending.
+      if (parts.length === 0) throw new Error("Failed to decompress zstd stream");
+    }
+    break;
+  }
+  return Buffer.concat(parts);
+}
+
 async function readAllLinesCompressed(filePath) {
   const compressed = await readFile(filePath);
   if (typeof zlib.zstdDecompressSync !== "function") {
     throw new Error("Node runtime lacks zlib.zstdDecompressSync");
   }
-  const text = zlib.zstdDecompressSync(compressed).toString("utf8");
+  const text = decompressZstdFrames(compressed).toString("utf8");
   return text.split(/\r?\n/).filter((l) => l.length > 0 && l.length <= MAX_LINE_BYTES);
 }
 
@@ -851,6 +897,215 @@ async function ingestOpenCodeDb(filePath, info, ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// DSH (DeepSeek Harness) JSONL / multi-frame Zstd JSONL ingestor
+
+async function ingestDshFile(filePath, info, ctx) {
+  const cursorKey = `native:dsh:${filePath}`;
+  const prev = getCursor(ctx.db, cursorKey);
+  if (prev && prev.v === NATIVE_PARSER_VERSION && String(prev.ino) === String(info.ino)
+    && prev.size === info.size && prev.mtimeMs === info.mtimeMs) {
+    return { skipped: true, inserted: 0, merged: 0 };
+  }
+
+  const lines = filePath.endsWith(".jsonl")
+    ? (await readAppendedLines(filePath, 0, info.size)).lines
+    : await readAllLinesCompressed(filePath);
+  const cutoff = ctx.cutoffs.get("dsh") ?? null;
+  let sessionId = path.basename(path.dirname(filePath)) || path.basename(filePath);
+  let project = "unknown";
+  let inserted = 0;
+  let merged = 0;
+
+  for (const line of lines) {
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!rec || typeof rec !== "object") continue;
+    if (rec.type === "session") {
+      if (typeof rec.id === "string" && rec.id) sessionId = rec.id;
+      if (typeof rec.cwd === "string" && rec.cwd) project = rec.cwd;
+      continue;
+    }
+    if (rec.type !== "assistant/message") continue;
+    const usage = rec.data?.usage;
+    if (!usage || typeof usage !== "object") continue;
+
+    const tsMs = parseTs(rec.time ?? rec.timestamp);
+    if (!tsMs || (cutoff && utcDay(tsMs) <= cutoff)) continue;
+
+    const msg = rec.data?.message ?? {};
+    const model = String(msg.source?.model || rec.data?.model || "unknown");
+    const provider = providerOf(model, "dsh");
+    const input = nonNegInt(usage.inputTokens ?? usage.input_tokens);
+    const output = nonNegInt(usage.outputTokens ?? usage.output_tokens);
+    const cacheRead = nonNegInt(usage.cacheReadTokens ?? usage.cache_read_tokens);
+    const cacheWrite = nonNegInt(usage.cacheWriteTokens ?? usage.cache_write_tokens);
+    const reasoning = nonNegInt(usage.reasoningTokens ?? usage.reasoning_tokens);
+    if (input + output + cacheRead + cacheWrite === 0) continue;
+
+    const costUsd = ctx.pricing.calculateCost(model, { input, output, cacheRead, cacheWrite });
+    const msgId = typeof msg.id === "string" && msg.id ? msg.id : null;
+    const eventId = msgId
+      ? `dsh:${msgId}`
+      : `dsh:hash:${sha256Short(sessionId, tsMs, model, input, output, cacheRead)}`;
+
+    const res = ctx.writer.upsert({
+      eventId,
+      machineId: ctx.machineId,
+      tsMs,
+      harness: "dsh",
+      provider,
+      model,
+      sessionId,
+      project,
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+      reasoningTokens: reasoning,
+      costUsd,
+      costSource: costUsd > 0 ? "pricing" : "none",
+      source: "native",
+    }, { matchCrossSource: true, matchWindowMs: 15_000 });
+    if (res.inserted) inserted += 1;
+    else if (res.merged) merged += 1;
+  }
+
+  setCursor(ctx.db, cursorKey, {
+    v: NATIVE_PARSER_VERSION,
+    ino: String(info.ino),
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+  });
+  return { skipped: false, inserted, merged };
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Copilot session-state events.jsonl ingestor
+
+async function readCopilotWorkspaceCwd(sessionDir) {
+  try {
+    const raw = await readFile(path.join(sessionDir, "workspace.yaml"), "utf8");
+    const m = /^\s*cwd:\s*(.+?)\s*$/m.exec(raw);
+    if (!m) return null;
+    const val = m[1].trim().replace(/^["']|["']$/g, "");
+    return val || null;
+  } catch {
+    return null;
+  }
+}
+
+async function ingestCopilotFile(filePath, info, ctx) {
+  const cursorKey = `native:copilot:${filePath}`;
+  const prev = getCursor(ctx.db, cursorKey);
+  const sameFile = prev && prev.v === NATIVE_PARSER_VERSION && String(prev.ino) === String(info.ino) && prev.size <= info.size;
+  if (sameFile && prev.size === info.size && prev.mtimeMs === info.mtimeMs) {
+    return { skipped: true, inserted: 0, merged: 0 };
+  }
+
+  const startOffset = sameFile ? nonNegInt(prev.offset) : 0;
+  const { lines, nextOffset } = await readAppendedLines(filePath, startOffset, info.size);
+  const cutoff = ctx.cutoffs.get("copilot") ?? null;
+  const sessionDir = path.dirname(filePath);
+  const state = sameFile && prev.state
+    ? { ...prev.state }
+    : {
+      sessionId: path.basename(sessionDir) || path.basename(filePath),
+      project: (await readCopilotWorkspaceCwd(sessionDir)) || "unknown",
+    };
+
+  if (state.project === "unknown") {
+    const wsCwd = await readCopilotWorkspaceCwd(sessionDir);
+    if (wsCwd) state.project = wsCwd;
+  }
+
+  let inserted = 0;
+  let merged = 0;
+
+  for (const line of lines) {
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!rec || typeof rec !== "object") continue;
+
+    if (rec.type === "session.start") {
+      if (typeof rec.data?.sessionId === "string" && rec.data.sessionId) state.sessionId = rec.data.sessionId;
+      if (typeof rec.data?.cwd === "string" && rec.data.cwd) state.project = rec.data.cwd;
+      continue;
+    }
+    if (rec.type === "hook.start" && state.project === "unknown") {
+      if (typeof rec.data?.input?.cwd === "string" && rec.data.input.cwd) state.project = rec.data.input.cwd;
+      continue;
+    }
+    if (rec.type !== "session.usage_record") continue;
+    const usage = rec.data?.usage;
+    if (!usage || typeof usage !== "object") continue;
+
+    const tsMs = parseTs(rec.timestamp ?? rec.ts);
+    if (!tsMs || (cutoff && utcDay(tsMs) <= cutoff)) continue;
+
+    const model = String(usage.responseModel || usage.model || "unknown");
+    const provider = providerOf(model, "copilot");
+    const rawInput = nonNegInt(usage.inputTokens ?? usage.input_tokens);
+    const cacheRead = nonNegInt(usage.cacheReadTokens ?? usage.cache_read_tokens);
+    const cacheWrite = nonNegInt(usage.cacheWriteTokens ?? usage.cache_write_tokens);
+    const input = Math.max(0, rawInput - cacheRead - cacheWrite);
+    const output = nonNegInt(usage.outputTokens ?? usage.output_tokens);
+    const reasoning = nonNegInt(usage.reasoningTokens ?? usage.reasoning_tokens);
+    const activeMs = nonNegInt(usage.duration);
+    if (input + output + cacheRead + cacheWrite === 0) continue;
+
+    // Copilot's `usage.cost` is premium request credits (e.g. 1), not USD; compute USD via pricing table.
+    const costUsd = ctx.pricing.calculateCost(model, { input, output, cacheRead, cacheWrite });
+    const recId = (typeof rec.id === "string" && rec.id)
+      || (typeof usage.apiCallId === "string" && usage.apiCallId)
+      || (typeof usage.accounting?.usageId === "string" && usage.accounting.usageId)
+      || null;
+    const eventId = recId
+      ? `copilot:${state.sessionId}:${recId}`
+      : `copilot:hash:${sha256Short(state.sessionId, tsMs, model, input, output, cacheRead)}`;
+
+    const res = ctx.writer.upsert({
+      eventId,
+      machineId: ctx.machineId,
+      tsMs,
+      harness: "copilot",
+      provider,
+      model,
+      sessionId: state.sessionId,
+      project: state.project,
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+      reasoningTokens: reasoning,
+      costUsd,
+      costSource: costUsd > 0 ? "pricing" : "none",
+      activeMs,
+      source: "native",
+    }, { matchCrossSource: true, matchWindowMs: 15_000 });
+    if (res.inserted) inserted += 1;
+    else if (res.merged) merged += 1;
+  }
+
+  setCursor(ctx.db, cursorKey, {
+    v: NATIVE_PARSER_VERSION,
+    ino: String(info.ino),
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    offset: nextOffset,
+    state,
+  });
+  return { skipped: false, inserted, merged };
+}
+
+// ---------------------------------------------------------------------------
 // Orchestrator
 
 export async function ingestNativeLogs(ledgerDb, {
@@ -881,7 +1136,7 @@ export async function ingestNativeLogs(ledgerDb, {
   for (const source of sources) {
     if (!source || source.enabled === false) continue;
     const adapter = source.adapter;
-    if (!["claude", "codex", "antigravity", "pi", "opencode"].includes(adapter)) continue;
+    if (!["claude", "codex", "antigravity", "pi", "opencode", "dsh", "copilot"].includes(adapter)) continue;
     const sourceStats = { files: 0, read: 0, skipped: 0, inserted: 0, merged: 0, errors: 0 };
     stats.bySource[source.id || adapter] = sourceStats;
 
@@ -938,7 +1193,7 @@ export async function ingestNativeLogs(ledgerDb, {
         // Quick skip check outside write transaction to avoid holding locks on no-ops.
         const cursorKey = `native:${adapter}:${file}`;
         const prev = getCursor(ledgerDb, cursorKey);
-        if (adapter === "claude" || adapter === "codex" || adapter === "pi") {
+        if (adapter === "claude" || adapter === "codex" || adapter === "pi" || adapter === "dsh" || adapter === "copilot") {
           if (prev && prev.v === NATIVE_PARSER_VERSION && String(prev.ino) === String(info.ino)
             && prev.size === info.size && prev.mtimeMs === info.mtimeMs) {
             sourceStats.skipped += 1;
@@ -964,6 +1219,8 @@ export async function ingestNativeLogs(ledgerDb, {
           else if (adapter === "antigravity") res = await ingestAntigravityDb(file, info, ctx);
           else if (adapter === "pi") res = await ingestPiFile(file, info, ctx);
           else if (adapter === "opencode") res = await ingestOpenCodeDb(file, info, ctx);
+          else if (adapter === "dsh") res = await ingestDshFile(file, info, ctx);
+          else if (adapter === "copilot") res = await ingestCopilotFile(file, info, ctx);
         } catch {
           res = { skipped: false, inserted: 0, merged: 0, error: true };
         }

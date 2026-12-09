@@ -1,14 +1,9 @@
 // Fast projection from Herdr's standalone ledger.db into Insights snapshot rows.
-// Dynamically re-buckets UTC timestamps into the viewer's local timezone and
-// configurable dayStartHour, preserves per-machine separation for combined and
+// Dynamically re-buckets UTC timestamps into the statistics time zone (the
+// helper's local zone, see time-zone.mjs), preserves per-machine separation for combined and
 // single-machine views, and exposes full project/active-time metadata.
 import { localDay } from "../stats/core/util.mjs";
 import { listMachines } from "./schema.mjs";
-
-const clampHour = (v) => {
-  const n = Math.floor(Number(v));
-  return Number.isFinite(n) ? Math.max(0, Math.min(23, n)) : 0;
-};
 
 const localHourKey = (ms) => {
   const d = new Date(ms);
@@ -59,10 +54,9 @@ export function buildMachineLabels(machines) {
 
 /**
  * Projects all usage_events and usage_rollups in ledger.db into Insights rows
- * with local timezone + dayStartHour bucketing and hourly sub-buckets.
+ * with statistics-time-zone day bucketing and hourly sub-buckets.
  */
-export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
-  const shiftMs = clampHour(dayStartHour) * 3600 * 1000;
+export function rowsFromLedger(db) {
   const machines = listMachines(db);
   const hiddenIds = new Set(machines.filter((m) => m.hidden).map((m) => m.machine_id));
   const labels = buildMachineLabels(machines);
@@ -109,7 +103,7 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
     const machine = labels.has(ev.machine_id) ? labels.get(ev.machine_id) : ev.machine_id;
     const ms = num(ev.ts_ms);
     if (ms <= 0) continue;
-    const day = localDay(ms - shiftMs);
+    const day = localDay(ms);
     const harness = ev.harness || "unknown";
     const provider = ev.provider || "unknown";
     const model = ev.model || "unknown";
@@ -194,9 +188,8 @@ export function rowsFromLedger(db, { dayStartHour = 0 } = {}) {
 }
 
 /** Builds a complete snapshot object from ledger.db ready for mergeSnapshots / deriveDashboard. */
-export function snapshotFromLedger(db, baseSnapshot = {}, { dayStartHour = 0, touchTimestamps = false } = {}) {
-  const effectiveHour = dayStartHour ?? baseSnapshot?.config?.dayStartHour ?? 0;
-  const rows = rowsFromLedger(db, { dayStartHour: effectiveHour });
+export function snapshotFromLedger(db, baseSnapshot = {}, { touchTimestamps = false } = {}) {
+  const rows = rowsFromLedger(db);
   const nowIso = touchTimestamps ? new Date().toISOString() : (baseSnapshot?.generatedAt ?? new Date().toISOString());
   return {
     ...baseSnapshot,

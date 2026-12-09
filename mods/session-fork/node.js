@@ -15,10 +15,28 @@ async function findRuntime() {
   throw new Error("Install Node.js to use Session Fork.");
 }
 
+function parseReply(stdout) {
+  const lines = String(stdout || "").trim().split(/\r?\n/).reverse();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    try { return JSON.parse(line); } catch {}
+  }
+  return {};
+}
+
 export async function runFork(request) {
   runtime ??= findRuntime().catch(error => { runtime = undefined; throw error; });
-  const result = await exec(await runtime, [appHome() + "/mods/session-fork/fork-agent.mjs", JSON.stringify(request)], { timeout: 24000 });
-  const reply = JSON.parse(result.stdout || "{}");
+  const timeout = request?.send ? 25000 : 12000;
+  let result;
+  try {
+    result = await exec(await runtime, [appHome() + "/mods/session-fork/fork-agent.mjs", JSON.stringify(request)], { timeout });
+  } catch (error) {
+    const message = /timed?\s*out/i.test(error?.message ?? "")
+      ? "Forking this conversation timed out."
+      : "Herdr could not start the fork helper.";
+    throw new Error(message);
+  }
+  const reply = parseReply(result.stdout);
   if (result.code !== 0 || !reply.tab) throw new Error(reply.error || "Herdr could not open the fork.");
   return reply.tab;
 }

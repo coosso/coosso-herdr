@@ -419,7 +419,6 @@ export function projectDetail(rows, key, includeCache = true, options = {}) {
       endDay: options.range?.end ?? options.today,
       today: options.today,
       weekStartsOn: options.weekStartsOn,
-      dayStartHour: options.dayStartHour,
       metric,
       includeCache,
       limit: 6,
@@ -516,7 +515,6 @@ export function deriveProjects(rows, options = {}) {
     endDay: range.end,
     today,
     weekStartsOn: options.weekStartsOn,
-    dayStartHour: options.dayStartHour,
     metric,
     includeCache,
     limit: 6,
@@ -559,7 +557,6 @@ export function deriveProjects(rows, options = {}) {
         range,
         today,
         weekStartsOn: options.weekStartsOn,
-        dayStartHour: options.dayStartHour,
       })
       : null,
   };

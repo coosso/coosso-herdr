@@ -5,6 +5,8 @@
     "cmd-shift-right": "tab.next",
     "cmd-shift-up": "space.prev",
     "cmd-shift-down": "space.next",
-    "cmd-shift-,": "mod.open:mod-manager"
+    "cmd-shift-,": "mod.open:mod-manager",
+    "cmd-shift-f": "mod.open:session-fork",
+    "cmd-shift-g": "mod.open:session-fork-send"
   }
 }
