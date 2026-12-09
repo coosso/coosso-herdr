@@ -68,5 +68,6 @@ export default {
   name: "Antigravity",
   icon: "icons/antigravity.svg",
   helper: "helpers/agy-limits.sh",
+  activityRoots: ["~/.gemini/antigravity-cli/conversations", "~/.gemini/antigravity/conversations"],
   parse,
 };

@@ -41,6 +41,17 @@ sidebar footer height so their top borders form one continuous line, with a
   Changing the first terminal's directory picks up the destination's color
   or assigns a fresh one if the destination has no Space.
 - Duplicate default Space names get a numeric suffix starting at 2.
+- **Account quota refresh follows agent activity.** Activity is the newest
+  write to an agent's conversation logs (`<config>/projects` for each Claude
+  account, `~/.codex/sessions`, Antigravity's `conversations`), so a new
+  message in an existing conversation counts. Every 5 minutes, an account is
+  read again only if its agent was active in the last 5 minutes or since the
+  last reading. An agent idle for over an hour is read hourly while another
+  agent is active. When no agent was active for an hour, no account is read.
+  Startup and the Refresh button always read. A skipped account whose agent
+  wasn't used since its reading counts as confirmed, so it isn't dimmed as
+  stale. API keys keep the plain 5-minute interval, and their cards show no
+  update age unless the reading is stale or failed.
 - **Hover card (`Limits | Stats`)**: hovering the bottom bar opens a fast
   `HoverCard` (60ms open, 180ms close delay). Hovering the agent limits section
   shows **Limits**; moving onto the token stats section switches live to

@@ -63,5 +63,6 @@ export default {
   name: "Codex",
   icon: "icons/codex.svg",
   helper: "helpers/codex-limits.sh",
+  activityRoots: ["~/.codex/sessions"],
   parse,
 };

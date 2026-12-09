@@ -55,11 +55,13 @@ const claude = {
   name: "Claude",
   icon: "icons/claude.svg",
   helper: "helpers/claude-usage.sh",
+  activityRoots: ["~/.claude/projects"],
   parse,
 };
 
 export default claude;
 
 export function claudeAccount({ id, name, configDir }, tag) {
-  return { ...claude, id, name, configDir, args: [configDir], ...(tag ? { tag } : {}) };
+  const activityRoots = [`${configDir.replace(/\/+$/, "")}/projects`];
+  return { ...claude, id, name, configDir, args: [configDir], activityRoots, ...(tag ? { tag } : {}) };
 }

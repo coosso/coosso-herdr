@@ -10,6 +10,7 @@ import { MOD } from "../../shared/mod.js";
 const SPEND_HELPER_DEADLINE_MS = 15 * 1000;
 const SESSION_HELPER_DEADLINE_MS = 15 * 1000;
 const STATS_HELPER_DEADLINE_MS = 15 * 1000;
+const ACTIVITY_HELPER_DEADLINE_MS = 10 * 1000;
 const BALANCE_HELPER = "helpers/account-balances.mjs";
 const SESSION_MODE_BY_APP = { "claude-code": "claude", codex: "codex" };
 const CLAUDE_MODE = SESSION_MODE_BY_APP["claude-code"];
@@ -113,6 +114,19 @@ export async function runGithubUpdater(timeout, { action = "update", force = fal
   if (force) args.push("--force");
   const result = await exec(node, args, { timeout });
   return result.code === 0 ? JSON.parse(result.stdout) : { status: "failed" };
+}
+
+// Newest conversation-log write per agent id, in epoch seconds (null: none).
+// Null overall when the reading failed, so callers can fall back.
+export async function readAgentActivity(rootsById) {
+  try {
+    const result = await exec(await resolveNodeBinary(), [
+      "--no-warnings", helperPath("helpers/agent-activity.mjs"), home(), JSON.stringify(rootsById),
+    ], { timeout: ACTIVITY_HELPER_DEADLINE_MS });
+    return result.code === 0 ? JSON.parse(result.stdout) : null;
+  } catch {
+    return null;
+  }
 }
 
 function ledgerDataDir() {

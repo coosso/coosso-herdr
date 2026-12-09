@@ -14,6 +14,7 @@ import {
   viewActions,
 } from "./actions.js";
 import {
+  readAgentActivity,
   readStatsUsage,
   readTerminalSession,
   runProviderHelper,
@@ -24,6 +25,7 @@ import { effectivePrefs, inPanel } from "./lib/prefs.js";
 import { sessionView } from "./lib/session.js";
 import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
 import { isApiQuota } from "./lib/quota-groups.js";
+import { activityRootsById, confirmedStates, dueAgents, tracksActivity } from "./lib/activity.js";
 import { KEY_API_ACCOUNTS, withApiAccounts } from "./lib/api-accounts.js";
 import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
@@ -53,7 +55,7 @@ export default class LimitsController {
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
       syncBusy: false, lastSyncAtMs: 0,
-      lastFetchAtS: {}, fetching: {}, unwanted: {},
+      lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
       panelMinH: 0,
     });
     this.act = viewActions(this);
@@ -78,17 +80,40 @@ export default class LimitsController {
     const st = states();
     const prefs = this.prefs();
     const providers = this.providers;
+    const agentsDue = [];
     for (const p of providers) {
       if (!wanted(prefs, p, st, providers)) continue;
-      const every = st[p.id]?.installed === false ? NOT_INSTALLED_FETCH_EVERY_S : FETCH_EVERY_S;
-      if (force || nowS() - (this.lastFetchAtS[p.id] ?? 0) >= every) this.fetch(p, cx);
+      const notInstalled = st[p.id]?.installed === false;
+      const every = notInstalled ? NOT_INSTALLED_FETCH_EVERY_S : FETCH_EVERY_S;
+      if (!force && nowS() - (this.lastFetchAtS[p.id] ?? 0) < every) continue;
+      // API keys keep the plain interval; agent accounts wait for activity.
+      if (force || notInstalled || !tracksActivity(p)) this.fetch(p, cx);
+      else agentsDue.push(p);
     }
+    if (agentsDue.length) this.fetchActiveAgents(agentsDue, providers, cx);
     this.readSession(cx);
     this.readStats(cx, force);
     if (force || Date.now() - this.lastSyncAtMs >= WEBDAV_SYNC_EVERY_MS) {
       this.runBackgroundSync(cx);
     }
     cx.notify();
+  }
+
+  // Reads every agent's last conversation activity, then asks only the due
+  // agents whose rules say their quota can have moved.
+  fetchActiveAgents(due, providers, cx) {
+    if (this.activityBusy) return;
+    this.activityBusy = true;
+    cx.spawn(async (later) => {
+      const activity = await readAgentActivity(activityRootsById(providers));
+      this.activityBusy = false;
+      const now = nowS();
+      const go = activity == null ? due : dueAgents(due, activity, { now, fetchedAt: this.lastFetchAtS, every: FETCH_EVERY_S });
+      for (const p of go) this.fetch(p, later);
+      const confirmed = activity == null ? {} : confirmedStates(due.filter((p) => !go.includes(p)), activity, states(), now);
+      if (Object.keys(confirmed).length) setShared(KEY_STATE, { ...states(), ...confirmed });
+      later.notify();
+    });
   }
 
   runBackgroundSync(cx) {

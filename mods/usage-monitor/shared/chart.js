@@ -10,7 +10,7 @@ export const VENDOR_CHART_PALETTES = [
   { id: "anthropic", re: /claude|opus|sonnet|haiku|fable/i, base: "#df7a57", strongerLighter: false },
   { id: "openai", re: /gpt|codex|chatgpt|^o[1-9]/i, base: "#aab0d2", strongerLighter: true },
   { id: "google", re: /gemini|gemma/i, base: "#848cf3", strongerLighter: false },
-  { id: "deepseek", re: /deepseek/i, base: "#0089f4", strongerLighter: true },
+  { id: "deepseek", re: /deepseek/i, base: "#5297ec", strongerLighter: true },
   { id: "zhipu", re: /glm|zhipu|chatglm/i, base: "#30b8c5", strongerLighter: false },
   { id: "qwen", re: /qwen|qwq/i, base: "#9d7ae8", strongerLighter: false },
   { id: "moonshot", re: /kimi|moonshot/i, base: "#e06c99", strongerLighter: false },
@@ -146,15 +146,16 @@ function compareStrengthDesc(a, b) {
  * Signature color, label, and shipped icon metadata for each coding agent.
  * Agents share their vendor's model color: Antigravity, Gemini CLI and Gemini
  * models take Gemini's blue-violet (the middle of its blue-to-purple mark);
- * DSH and DeepSeek models DeepSeek's blue `#0089f4` (pro), flash a
- * step darker, so the two never blur.
+ * DSH and DeepSeek models a clear blue `#5297ec` (pro; flash a step darker),
+ * at the same lightness and chroma as Claude and Gemini but 23° bluer than
+ * Gemini, so the set reads as one family and the two never blur.
  */
 export const AGENT_META = {
   claude: { label: "Claude Code", color: "#df7a57", icon: "icons/claude.svg", mono: false },
   codex: { label: "Codex", color: "#aab0d2", icon: "icons/codex.svg", mono: false },
   antigravity: { label: "Antigravity", color: "#848cf3", icon: "icons/antigravity.svg", mono: false },
   pi: { label: "Pi", color: "#c07be3", icon: "icons/pi.svg", mono: true },
-  dsh: { label: "DSH", color: "#0089f4", icon: "icons/dsh-tui.svg", mono: true },
+  dsh: { label: "DSH", color: "#5297ec", icon: "icons/dsh-tui.svg", mono: true },
   opencode: { label: "OpenCode", color: "#30b8c5", icon: "icons/opencode.svg", mono: true },
   copilot: { label: "Copilot", color: "#8a72ec", icon: "icons/copilot.svg", mono: true },
   cursor: { label: "Cursor", color: "#e59b3c", icon: "icons/cursor.svg", mono: true },

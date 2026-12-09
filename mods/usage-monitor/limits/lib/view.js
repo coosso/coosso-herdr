@@ -14,7 +14,8 @@ const fillOf = (percent) => Math.min(1, Math.max(0, percent / 100));
 const passed = (w, now) => w.resetsAt != null && w.resetsAt <= now;
 const isSpend = (p) => p.kind === "spend";
 const usedThisWeek = (reading) => reading?.spend?.week > 0;
-const isStale = (reading, now) => now - reading.observedAt > STALE_AFTER_S;
+// confirmedAt: when the reading was last known to still hold (its agent unused since).
+const isStale = (reading, now, confirmedAt = null) => now - Math.max(reading.observedAt, confirmedAt ?? 0) > STALE_AFTER_S;
 const shownReading = (st) => (st?.report?.status === "ok" ? st.report : st?.lastGood ?? null);
 
 export function segmentView(w, now) {
@@ -95,8 +96,8 @@ export function wanted(prefs, p, states, providers = PROVIDERS) {
   return isSpend(p) ? spendOnBar(prefs, p.id, spendDefault(states, prefs, providers)) : isShown(prefs, p.id);
 }
 
-function readingStatus(report, lastGood, now) {
-  if (report.status === "ok") return { status: `updated ${ago(report.observedAt, now)}`, failed: false, dim: isStale(report, now), age: null };
+function readingStatus(report, lastGood, now, confirmedAt = null) {
+  if (report.status === "ok") return { status: `updated ${ago(report.observedAt, now)}`, failed: false, dim: isStale(report, now, confirmedAt), age: null };
   return {
     status: report.message ?? report.status,
     failed: true,
@@ -144,7 +145,7 @@ function limitsGroup(p, st, now, prefs) {
   return {
     providerId: p.id, name: p.name, icon: p.icon,
     plan,
-    ...(report ? readingStatus(report, lastGood, now) : LOADING),
+    ...(report ? readingStatus(report, lastGood, now, st?.confirmedAt) : LOADING),
     rows: report ? windows.map((w) => cardRow(w, now, remaining)) : [],
     kind: "limits",
     folded: isFolded(prefs, p.id),
@@ -171,10 +172,14 @@ function panelGroup(p, st, now, prefs) {
   return isSpend(p) ? spendGroup(p, st, now) : limitsGroup(p, st, now, prefs);
 }
 
+// API keys are read on a plain interval, so a fresh reading's age says
+// nothing: only a stale or failed key keeps its status.
+const quietWhenFresh = (p, g) => (isApiQuota(p) && !g.failed && !g.dim && g.status.startsWith("updated ") ? { ...g, status: "" } : g);
+
 export function cardModel(states, now, providers = PROVIDERS, prefs = effectivePrefs(), active = null) {
   const groups = providers.map((p) => {
     const g = panelGroup(p, states[p.id], now, prefs);
-    return g && { ...g, ...marked(p, active), ...(p.quotaGroup ? { quotaGroup: p.quotaGroup } : {}) };
+    return g && { ...quietWhenFresh(p, g), ...marked(p, active), ...(p.quotaGroup ? { quotaGroup: p.quotaGroup } : {}) };
   }).filter(Boolean);
   return { groups, empty: groups.length === 0, arrows: groups.length >= 3 };
 }
@@ -217,7 +222,7 @@ function limitsBarGroup(p, st, now, prefs, active) {
   const segments = (source?.windows ?? [])
     .filter((w) => isShown(prefs, p.id, w.id, w.offBarByDefault === true))
     .map((w) => segmentView(w, now));
-  const dim = mark === FAILED_MARK || (source != null && isStale(source, now));
+  const dim = mark === FAILED_MARK || (source != null && isStale(source, now, st?.confirmedAt));
   return { providerId: p.id, name: p.name, icon: p.icon, mark, dim, segments, ...tagged(p), ...marked(p, active) };
 }
 
