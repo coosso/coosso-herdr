@@ -6,6 +6,8 @@ import {
 import { basename, dirname, join } from "node:path";
 
 const generated = new Set(["gpui-kit.d.ts", "jsconfig.json", ".DS_Store", "__pycache__", "runtime.json"]);
+// A mod folder doubles as its gallery entry; the entry's files are not installed.
+const galleryFiles = new Set(["RECIPE.md", "README.md", "preview.png"]);
 export const stat = path => lstatSync(path, { throwIfNoEntry: false });
 
 export function validName(name) {
@@ -13,7 +15,8 @@ export function validName(name) {
     && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name);
 }
 
-export const included = path => !generated.has(basename(path)) && !basename(path).startsWith(".coosso-update-");
+export const included = path => !generated.has(basename(path)) && !galleryFiles.has(basename(path))
+  && !basename(path).startsWith(".coosso-update-");
 
 function entries(path) {
   if (!stat(path)?.isDirectory()) return [];

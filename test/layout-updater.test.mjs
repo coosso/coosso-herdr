@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkGithub, syncCheckout, updateFromGithub } from "../mods/layout-updater/github-update.mjs";
+import { bundleComponents } from "../mods/layout-updater/layout-bundle.mjs";
 
 function fixture(t) {
   const work = mkdtempSync(join(tmpdir(), "herdr-update-"));
@@ -228,4 +229,17 @@ test("a check reconciles a stale receipt when the installed bundle matches the r
   assert.equal(result.remoteRevision, revision);
   assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), { ...receipt, revision, dirty: false });
   assert.equal(read("main.js"), "one");
+});
+
+test("a mod folder's gallery files are not part of the bundle", () => {
+  const root = mkdtempSync(join(tmpdir(), "coosso-gallery-"));
+  try {
+    mkdirSync(join(root, "mods", "demo"), { recursive: true });
+    writeFileSync(join(root, "mods", "demo", "main.js"), "export default 1;\n");
+    const before = bundleComponents(root)["mods/demo"];
+    for (const name of ["RECIPE.md", "README.md", "preview.png"]) writeFileSync(join(root, "mods", "demo", name), name);
+    assert.equal(bundleComponents(root)["mods/demo"], before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
