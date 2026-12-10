@@ -162,51 +162,6 @@
     "card": {
       "groups": [
         {
-          "providerId": "claude",
-          "name": "Claude",
-          "icon": "icons/claude.svg",
-          "plan": null,
-          "status": "Not logged in",
-          "failed": true,
-          "dim": true,
-          "age": "Last reading 20 min ago",
-          "rows": [
-            {
-              "id": "session",
-              "long": "5-hour",
-              "percent": "6%",
-              "level": "ok",
-              "fill": 0.06,
-              "tick": 0.19999999999999996,
-              "hint": "Tick: 20% of the time is left.\nYou've used 6%, so you have room to spare.",
-              "left": "1h 0m",
-              "detail": ""
-            },
-            {
-              "id": "weekly_all",
-              "long": "Weekly",
-              "percent": "50%",
-              "level": "ok",
-              "fill": 0.5,
-              "tick": 0.3214285714285714,
-              "hint": "Tick: 32% of the time is left.\nYou've used 50%, so you have room to spare.",
-              "left": "2d 6h",
-              "detail": ""
-            },
-            {
-              "id": "weekly_scoped:Fable",
-              "long": "Weekly · Fable",
-              "percent": "3%",
-              "level": "ok",
-              "fill": 0.03,
-              "tick": 0.321426917989418,
-              "hint": "Tick: 32% of the time is left.\nYou've used 3%, so you have room to spare.",
-              "left": "2d 5h",
-              "detail": ""
-            }
-          ]
-        },
-        {
           "providerId": "codex",
           "name": "Codex",
           "icon": "icons/codex.svg",
@@ -245,45 +200,6 @@
     },
     "bar": {
       "groups": [
-        {
-          "providerId": "claude",
-          "name": "Claude",
-          "icon": "icons/claude.svg",
-          "mark": "!",
-          "dim": true,
-          "segments": [
-            {
-              "id": "session",
-              "short": "5h",
-              "text": "6%",
-              "brief": "6%",
-              "level": "ok",
-              "fill": 0.06,
-              "tick": 0.8,
-              "expired": false
-            },
-            {
-              "id": "weekly_all",
-              "short": "wk",
-              "text": "50%",
-              "brief": "50%",
-              "level": "ok",
-              "fill": 0.5,
-              "tick": 0.6785714285714286,
-              "expired": false
-            },
-            {
-              "id": "weekly_scoped:Fable",
-              "short": "Fable",
-              "text": "3%",
-              "brief": "3%",
-              "level": "ok",
-              "fill": 0.03,
-              "tick": 0.678573082010582,
-              "expired": false
-            }
-          ]
-        },
         {
           "providerId": "codex",
           "name": "Codex",
@@ -364,17 +280,6 @@
               "detail": ""
             }
           ]
-        },
-        {
-          "providerId": "codex",
-          "name": "Codex",
-          "icon": "icons/codex.svg",
-          "plan": null,
-          "status": "offline",
-          "failed": true,
-          "dim": true,
-          "age": null,
-          "rows": []
         }
       ],
       "empty": false
@@ -419,14 +324,6 @@
               "expired": false
             }
           ]
-        },
-        {
-          "providerId": "codex",
-          "name": "Codex",
-          "icon": "icons/codex.svg",
-          "mark": "!",
-          "dim": true,
-          "segments": []
         }
       ],
       "empty": false

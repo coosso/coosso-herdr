@@ -325,21 +325,25 @@ export function mergeRollupsPayload(db, machineId, payload, { isSelfRehydrate = 
 // ---------------------------------------------------------------------------
 // Legacy v1 read-only importer (for peers still running old single-file sync)
 
-function retireSupersededLegacyMachine(db, displayName) {
-  const legacyId = `v1_${sanitizeMachineName(displayName).toLowerCase()}`;
-  const existing = db.prepare("SELECT machine_id FROM machines WHERE machine_id = ?").get(legacyId);
-  if (!existing) return;
+function removeCachedPeer(db, machineId) {
   db.exec("BEGIN IMMEDIATE;");
   try {
-    db.prepare("DELETE FROM usage_events WHERE machine_id = ? AND source = 'sync'").run(legacyId);
-    db.prepare("DELETE FROM usage_rollups WHERE machine_id = ? AND source = 'sync'").run(legacyId);
-    db.prepare("DELETE FROM sync_shards WHERE machine_id = ?").run(legacyId);
-    db.prepare("DELETE FROM machines WHERE machine_id = ?").run(legacyId);
+    db.prepare("DELETE FROM usage_events WHERE machine_id = ? AND source = 'sync'").run(machineId);
+    db.prepare("DELETE FROM usage_rollups WHERE machine_id = ? AND source = 'sync'").run(machineId);
+    db.prepare("DELETE FROM rollup_cutoffs WHERE machine_id = ?").run(machineId);
+    db.prepare("DELETE FROM sync_shards WHERE machine_id = ?").run(machineId);
+    db.prepare("DELETE FROM machines WHERE machine_id = ? AND is_local = 0").run(machineId);
     db.exec("COMMIT;");
   } catch (err) {
     db.exec("ROLLBACK;");
     throw err;
   }
+}
+
+function retireSupersededLegacyMachine(db, displayName) {
+  const legacyId = `v1_${sanitizeMachineName(displayName).toLowerCase()}`;
+  const existing = db.prepare("SELECT machine_id FROM machines WHERE machine_id = ? AND is_local = 0").get(legacyId);
+  if (existing) removeCachedPeer(db, legacyId);
 }
 
 function mergeLegacyV1Payload(db, remoteName, payload) {
@@ -545,6 +549,17 @@ export async function runLedgerSync(db, transport, {
 
   // 3. Discover and incrementally pull all other v2 machines.
   const machineEntries = await transport.listDir("v2/machines");
+  const remoteIds = new Set(machineEntries.filter((entry) => entry.isDir).map((entry) => entry.name));
+  let removedPeers = 0;
+  // A listing that omits the manifest directory we just synced may be incomplete.
+  if (remoteIds.has(selfId)) {
+    for (const peer of listMachines(db)) {
+      if (!peer.is_local && !peer.machine_id.startsWith("v1_") && !remoteIds.has(peer.machine_id)) {
+        removeCachedPeer(db, peer.machine_id);
+        removedPeers += 1;
+      }
+    }
+  }
   const v2DisplayNames = new Set([local.displayName.toLowerCase()]);
   const pulledMachines = [];
   let pulledShards = 0;
@@ -645,6 +660,7 @@ export async function runLedgerSync(db, transport, {
     machine: local.displayName,
     syncedAt: nowMs,
     pushedShards,
+    removedPeers,
     pulledShards,
     pushedBytes,
     pushedCalls: totalLocalEvents,

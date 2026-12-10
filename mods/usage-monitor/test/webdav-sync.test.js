@@ -376,3 +376,40 @@ describe("webdav-sync v2", () => {
     ]);
   });
 });
+
+it("drops cached data for a peer deleted remotely after a complete directory listing", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-removed-"));
+  const local = openLedger(path.join(dir, "a.db"));
+  const peer = openLedger(path.join(dir, "b.db"));
+  try {
+    const remoteDir = path.join(dir, "remote");
+    const transport = createFolderTransport(remoteDir);
+    const peerId = "m_peer123";
+    const localId = "m_local123";
+    createEventWriter(peer).upsert({
+      eventId: "codex:peer",
+      machineId: peerId,
+      tsMs: Date.UTC(2026, 11, 9),
+      harness: "codex",
+      inputTokens: 50,
+      source: "native",
+    });
+    await runLedgerSync(peer, transport, { machineId: peerId, displayName: "Old ThinkPad" });
+    const first = await runLedgerSync(local, transport, { machineId: localId, displayName: "Mac" });
+    assert.deepEqual(first.machines, ["Mac", "Old-ThinkPad"]);
+
+    const partial = { ...transport, listDir: async (path) => path === "v2/machines" ? [] : transport.listDir(path) };
+    assert.deepEqual((await runLedgerSync(local, partial)).machines, first.machines);
+
+    rmSync(path.join(remoteDir, "v2", "machines", peerId), { recursive: true });
+    const after = await runLedgerSync(local, transport);
+    assert.deepEqual(after.machines, ["Mac"]);
+    assert.equal(after.removedPeers, 1);
+    assert.equal(local.prepare("SELECT count(*) AS n FROM usage_events WHERE machine_id = ?").get(peerId).n, 0);
+    assert.equal(local.prepare("SELECT count(*) AS n FROM sync_shards WHERE machine_id = ?").get(peerId).n, 0);
+  } finally {
+    local.close();
+    peer.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

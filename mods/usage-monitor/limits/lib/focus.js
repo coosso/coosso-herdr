@@ -4,6 +4,7 @@
 import { timeLeft, level, pace, tokens } from "./format.js";
 import { apiOnBar, byOrder, isAlwaysShown, isShown, isWindowShown, sectionOrder } from "./prefs.js";
 import { isApiQuota } from "./quota-groups.js";
+import { quotaUnavailable } from "./report.js";
 import { apiVendorOf, defaultApiAccounts } from "./api-accounts.js";
 
 const HOUR_S = 3600;
@@ -173,10 +174,10 @@ export function focusModels(activeAgent, providers, states, now, { remaining = f
   const list = [];
   const api = [];
   const included = new Set();
-  const defaults = defaultApiAccounts(providers ?? [], (p) => Boolean(states?.[p.id]?.report?.keySource));
+  const defaults = defaultApiAccounts(providers ?? [], (p) => !quotaUnavailable(states?.[p.id]) && Boolean(states?.[p.id]?.report?.keySource));
   for (const p of providers ?? []) {
     const st = states?.[p.id];
-    if (st?.installed === false) continue;
+    if (quotaUnavailable(st)) continue;
     const isApi = isApiQuota(p);
     const shown = isApi
       ? st?.report?.keySource && (prefs
@@ -193,7 +194,7 @@ export function focusModels(activeAgent, providers, states, now, { remaining = f
   const follow = activeAgent ?? (list.length === 0 && api.length === 0 ? fallbackAgent : null);
   if (follow) {
     const id = providerIdFor(follow);
-    if (!id || !included.has(id)) {
+    if (id && !included.has(id) && !quotaUnavailable(states?.[id])) {
       const p = providers?.find((provider) => provider.id === id);
       const m = focusModel(follow, providers, readingForState(states?.[id], p), now, { remaining, prefs });
       if (m) list.push(m);

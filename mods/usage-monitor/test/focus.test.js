@@ -142,3 +142,17 @@ test("focusModels keeps alwaysShow providers pinned across every tab without dup
   const onClaudeTab = focusModels(agent({ app: "claude-code" }), [claude, codex], states, NOW, { prefs });
   assert.deepEqual(onClaudeTab.map((m) => m.providerId), ["claude"]);
 });
+
+test("the bar hides failed active accounts and API keys until they recover", () => {
+  const api = { id: "deepseek-work", name: "DeepSeek Work", quotaGroup: "api-model", kind: "balance", vendor: "deepseek" };
+  const failure = { status: "error", message: "offline", windows: [] };
+  const good = { status: "ok", balance: "$12", keySource: "saved", windows: [] };
+  const states = {
+    claude: { report: failure, lastGood: { status: "ok", windows: [] } },
+    [api.id]: { report: { ...failure, keySource: "saved" }, lastGood: good },
+  };
+  const ps = [claude, api];
+  assert.deepEqual(focusModels(agent(), ps, states, NOW), []);
+  states[api.id].report = good;
+  assert.deepEqual(focusModels(agent(), ps, states, NOW).map((m) => m.providerId), [api.id]);
+});

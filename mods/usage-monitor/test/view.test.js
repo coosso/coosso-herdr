@@ -63,18 +63,16 @@ test("barModel: hidden provider and hidden window are dropped", () => {
   assert.deepEqual(m.groups[0].segments.map((s) => s.id), ["weekly_all", "weekly_scoped:Fable"]);
 });
 
-test("barModel: failing provider keeps last good reading, dimmed, with '!'", () => {
+test("barModel: failing provider is hidden even with a cached reading", () => {
   const s = STATES();
   s.claude.report = { status: "error", message: "offline", plan: null, observedAt: NOW, source: "claude CLI", windows: [] };
-  const g = barModel(s, PREFS, NOW).groups[0];
-  assert.deepEqual([g.mark, g.dim, g.segments.length], ["!", true, 3]);
+  assert.deepEqual(barModel(s, PREFS, NOW).groups.map((g) => g.providerId), ["codex"]);
 });
 
-test("barModel: failing provider with no last reading → '!' and no segments", () => {
+test("barModel: failing provider with no cached reading is hidden", () => {
   const s = STATES();
   s.codex = { report: { status: "error", message: "x", plan: null, observedAt: NOW, source: "s", windows: [] }, lastGood: null, installed: true };
-  const g = barModel(s, PREFS, NOW).groups[1];
-  assert.deepEqual([g.mark, g.segments.length], ["!", 0]);
+  assert.deepEqual(barModel(s, PREFS, NOW).groups.map((g) => g.providerId), ["claude"]);
 });
 
 test("barModel: not installed → absent; loading → '…'", () => {
@@ -178,19 +176,19 @@ test("cardModel: nothing installed means no limits to show", () => {
   assert.equal(cardModel({ claude: gone, codex: gone, agy: gone, "opencode-go": gone }, NOW).empty, true);
 });
 
-test("cardModel: a failing provider says why and keeps its last reading, dimmed, with its age", () => {
+test("cardModel: a failed account is hidden and reappears when a query succeeds", () => {
   const s = STATES();
   s.claude.lastGood = { ...s.claude.lastGood, observedAt: NOW - 1200 };
   s.claude.report = { status: "error", message: "Not logged in", plan: null, observedAt: NOW, source: "claude CLI", windows: [] };
-  const g = cardModel(s, NOW).groups[0];
-  assert.deepEqual([g.status, g.failed, g.dim, g.age, g.rows.length], ["Not logged in", true, true, "Last reading 20 min ago", 3]);
+  assert.deepEqual(cardModel(s, NOW).groups.map((g) => g.providerId), ["codex"]);
+  s.claude.report = { ...s.claude.lastGood, observedAt: NOW };
+  assert.deepEqual(cardModel(s, NOW).groups.map((g) => g.providerId), ["claude", "codex"]);
 });
 
-test("cardModel: a failing provider with no last reading has no rows", () => {
+test("cardModel: a failing provider with no last reading is hidden", () => {
   const s = STATES();
   s.claude = { report: { status: "error", message: "offline", plan: null, observedAt: NOW, source: "x", windows: [] }, lastGood: null, installed: true };
-  const g = cardModel(s, NOW).groups[0];
-  assert.deepEqual([g.status, g.failed, g.age, g.rows.length], ["offline", true, null, 0]);
+  assert.deepEqual(cardModel(s, NOW).groups.map((g) => g.providerId), ["codex"]);
 });
 
 test("cardModel: a provider still loading says so", () => {
@@ -291,9 +289,7 @@ test("card: a folded group carries its tightest row as summary and keeps its row
   const open = cardModel(s, NOW, [claude]).groups[0];
   assert.deepEqual([open.folded, open.summary.id], [false, "wk"], "an open group has its summary too");
   s.claude.report = errorReport("x", "offline", NOW);
-  const f = cardModel(s, NOW, [claude], { ...DEFAULTS, folded: ["claude"] }).groups[0];
-  assert.deepEqual([f.failed, f.dim, f.summary.percent], [true, true, "91%"], "failing: the summary comes from the last good reading, like the rows");
-  assert.equal(cardModel({ claude: { ...s.claude, lastGood: null } }, NOW, [claude]).groups[0].summary, null);
+  assert.equal(cardModel(s, NOW, [claude], { ...DEFAULTS, folded: ["claude"] }).empty, true);
 });
 
 test("cardModel: with showRemaining, rows and folded summary show share left, drained fill, time-passed tick, and used-based color", () => {
@@ -319,17 +315,15 @@ test("card: hidden from the panel is absent; hidden from the bar keeps the provi
   ]);
 });
 
-test("card: spend group has today/week strings and no rows; zero week is absent; failing keeps last good dimmed", () => {
+test("card: spend group has today/week strings and no rows; zero-week and failed queries are hidden", () => {
   const g = cardModel({ opencode: spend(240000, 1_940_000, NOW - 60) }, NOW, [OC]).groups[0];
   assert.deepEqual([g.kind, g.name, g.today, g.week, g.rows, g.folded, g.summary, g.failed, g.dim, g.status], ["spend", "OpenCode", "240k", "1.9M", [], false, null, false, false, "updated just now"]);
   assert.equal(cardModel({ opencode: spend(0, 0) }, NOW, [OC]).empty, true);
   assert.equal(cardModel({ opencode: spend(0, 12) }, NOW, [OC]).groups[0].today, "0");
   assert.equal(cardModel({ opencode: spend(5, 12, NOW - 901) }, NOW, [OC]).groups[0].dim, true, "stale");
   const failing = { ...spend(800, 9000, NOW - 1200), report: errorReport("y", "database is locked", NOW) };
-  const f = cardModel({ opencode: failing }, NOW, [OC]).groups[0];
-  assert.deepEqual([f.status, f.failed, f.dim, f.age, f.today, f.week], ["database is locked", true, true, "Last reading 20 min ago", "800", "9k"], "failing with a last good reading: its numbers, dimmed, with the reason");
-  const n = cardModel({ opencode: { report: errorReport("y", "timed out", NOW), lastGood: null, installed: true } }, NOW, [OC]).groups[0];
-  assert.deepEqual([n.status, n.failed, n.today, n.week], ["timed out", true, null, null], "failing with nothing known: the reason, no numbers");
+  assert.equal(cardModel({ opencode: failing }, NOW, [OC]).empty, true);
+  assert.equal(cardModel({ opencode: { report: errorReport("y", "timed out", NOW) } }, NOW, [OC]).empty, true);
   assert.equal(cardModel({ opencode: GONE }, NOW, [OC]).empty, true, "not installed");
 });
 
@@ -354,7 +348,7 @@ test("bar: spend is off by default next to limits, on when no limits provider ha
   assert.deepEqual(spendOn({ ...alone, opencode: GONE }), [], "not installed");
   assert.deepEqual(spendOn({ ...alone, opencode: NONE }), [], "no reading yet");
   const failing = { ...alone, opencode: { ...spend(500, 900, NOW - 1200), report: errorReport("y", "x", NOW) } };
-  assert.deepEqual(spendOn(failing).map((g) => [g.mark, g.dim, g.spend]), [["!", true, "500"]]);
+  assert.deepEqual(spendOn(failing), []);
   const stale = { ...alone, opencode: spend(500, 900, NOW - 901) };
   assert.deepEqual(spendOn(stale).map((g) => [g.mark, g.dim]), [[null, true]]);
 });
@@ -372,11 +366,11 @@ test("bar: Claude installed but with no windows (unavailable) does not count as 
   assert.equal(hasLimits(empty, WITH_SPEND), false, "an ok reading with no windows does not count");
 });
 
-test("bar: Claude offline after a good reading still counts as limits", () => {
+test("bar: Claude offline after a good reading no longer counts as limits", () => {
   const s = { claude: lim([win("5h", 30, NOW + 3600)], NOW - 3600), codex: GONE, opencode: spend(1500, 9000) };
   s.claude.report = errorReport("claude CLI", "offline", NOW);
-  assert.equal(hasLimits(s, WITH_SPEND), true);
-  assert.deepEqual(spendOn(s), []);
+  assert.equal(hasLimits(s, WITH_SPEND), false);
+  assert.equal(spendOn(s).length, 1);
   const gone = { ...s, claude: { ...s.claude, report: null, installed: false } };
   assert.equal(hasLimits(gone, WITH_SPEND), false, "a reading kept from before the CLI went away does not count");
   assert.equal(spendOn(gone).length, 1);

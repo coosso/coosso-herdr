@@ -123,7 +123,7 @@ export default class LimitsController {
       if (result && !result.skipped) {
         setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
         if (result.zone) rememberZone(result.zone);
-        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0)) {
+        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0 || result.removedPeers > 0)) {
           this.readStats(later, true);
         }
       }

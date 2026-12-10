@@ -44,3 +44,7 @@ export function jsonLines(text) {
   }
   return out;
 }
+
+export function quotaUnavailable(state) {
+  return state?.installed === false || (state?.report != null && state.report.status !== "ok");
+}

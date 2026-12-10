@@ -2,10 +2,10 @@ import { timeLeft, level, pace, ago, tokens } from "./format.js";
 import { isAlwaysShown, isShown, isWindowShown, inPanel, isFolded, spendOnBar, effectivePrefs } from "./prefs.js";
 import { PROVIDERS } from "../providers/index.js";
 import { isApiQuota } from "./quota-groups.js";
+import { quotaUnavailable } from "./report.js";
 
 const STALE_AFTER_S = 15 * 60;
 const NO_READING = "—";
-const FAILED_MARK = "!";
 const LOADING_MARK = "…";
 
 export const DENSITY = { FULL: 0, NO_BARS: 1, NO_LABELS: 2, BRIEF: 3 };
@@ -81,7 +81,7 @@ export function tightest(windows, now) {
 }
 
 export function hasLimits(states, providers = PROVIDERS) {
-  return providers.some((p) => !isSpend(p) && !isApiQuota(p) && states[p.id]?.installed !== false && (shownReading(states[p.id])?.windows.length ?? 0) > 0);
+  return providers.some((p) => !isSpend(p) && !isApiQuota(p) && !quotaUnavailable(states[p.id]) && (shownReading(states[p.id])?.windows.length ?? 0) > 0);
 }
 
 export function limitsSettled(states, prefs, providers = PROVIDERS) {
@@ -96,24 +96,18 @@ export function wanted(prefs, p, states, providers = PROVIDERS) {
   return isSpend(p) ? spendOnBar(prefs, p.id, spendDefault(states, prefs, providers)) : isShown(prefs, p.id);
 }
 
-function readingStatus(report, lastGood, now, confirmedAt = null) {
-  if (report.status === "ok") return { status: `updated ${ago(report.observedAt, now)}`, failed: false, dim: isStale(report, now, confirmedAt), age: null };
-  return {
-    status: report.message ?? report.status,
-    failed: true,
-    dim: true,
-    age: lastGood ? `Last reading ${ago(lastGood.observedAt, now)}` : null,
-  };
+function readingStatus(report, now, confirmedAt = null) {
+  return { status: `updated ${ago(report.observedAt, now)}`, failed: false, dim: isStale(report, now, confirmedAt), age: null };
 }
 
 function spendGroup(p, st, now) {
-  const { report = null, lastGood = null } = st ?? {};
+  const report = st?.report;
   if (!report) return null;
   const source = shownReading(st);
   if (source && !usedThisWeek(source)) return null;
   return {
     providerId: p.id, name: p.name, icon: p.icon, kind: "spend", plan: null, rows: [], folded: false, summary: null,
-    ...readingStatus(report, lastGood, now),
+    ...readingStatus(report, now),
     today: source ? tokens(source.spend.today) : null,
     week: source ? tokens(source.spend.week) : null,
   };
@@ -145,7 +139,7 @@ function limitsGroup(p, st, now, prefs) {
   return {
     providerId: p.id, name: p.name, icon: p.icon,
     plan,
-    ...(report ? readingStatus(report, lastGood, now, st?.confirmedAt) : LOADING),
+    ...(report ? readingStatus(report, now, st?.confirmedAt) : LOADING),
     rows: report ? windows.map((w) => cardRow(w, now, remaining)) : [],
     kind: "limits",
     folded: isFolded(prefs, p.id),
@@ -158,7 +152,7 @@ const marked = (p, active) => (p.id === active ? { active: true } : {});
 const tagged = (p) => (p.tag ? { tag: p.tag } : {});
 
 function panelGroup(p, st, now, prefs) {
-  if (!inPanel(prefs, p.id) || st?.installed === false) return null;
+  if (!inPanel(prefs, p.id) || quotaUnavailable(st)) return null;
   if (isApiQuota(p) && !st?.report?.keySource) return null;
   if (p.kind === "balance") {
     const report = st.report;
@@ -166,15 +160,15 @@ function panelGroup(p, st, now, prefs) {
       providerId: p.id, name: p.name, icon: p.icon, kind: "balance", rows: [],
       balance: report.balance ?? null,
       valueLabel: report.valueLabel ?? "accountBalance",
-      ...readingStatus(report, null, now),
+      ...readingStatus(report, now),
     };
   }
   return isSpend(p) ? spendGroup(p, st, now) : limitsGroup(p, st, now, prefs);
 }
 
 // API keys are read on a plain interval, so a fresh reading's age says
-// nothing: only a stale or failed key keeps its status.
-const quietWhenFresh = (p, g) => (isApiQuota(p) && !g.failed && !g.dim && g.status.startsWith("updated ") ? { ...g, status: "" } : g);
+// nothing: only a stale key keeps its status.
+const quietWhenFresh = (p, g) => (isApiQuota(p) && !g.dim && g.status.startsWith("updated ") ? { ...g, status: "" } : g);
 
 export function cardModel(states, now, providers = PROVIDERS, prefs = effectivePrefs(), active = null) {
   const groups = providers.map((p) => {
@@ -199,30 +193,24 @@ export function hoveredAfter(hovered, id, on) {
 
 function spendBarGroup(p, st, now, spendShown) {
   const source = shownReading(st);
-  if (!st?.report || st.installed === false || !usedThisWeek(source) || !spendShown()) return null;
-  const failing = st.report.status !== "ok";
+  if (!st?.report || quotaUnavailable(st) || !usedThisWeek(source) || !spendShown()) return null;
   return {
     providerId: p.id, name: p.name, icon: p.icon,
-    mark: failing ? FAILED_MARK : null,
-    dim: failing || isStale(source, now),
+    mark: null,
+    dim: isStale(source, now),
     segments: [],
     spend: tokens(source.spend.today),
   };
 }
 
-function barReading(report, lastGood) {
-  if (!report) return { mark: LOADING_MARK, source: null };
-  if (report.status !== "ok") return { mark: FAILED_MARK, source: lastGood };
-  return { mark: null, source: report };
-}
-
 function limitsBarGroup(p, st, now, prefs, active) {
-  if (!isShown(prefs, p.id) || st?.installed === false) return null;
-  const { mark, source } = barReading(st?.report ?? null, st?.lastGood ?? null);
+  if (!isShown(prefs, p.id) || quotaUnavailable(st)) return null;
+  const source = st?.report ?? null;
+  const mark = source ? null : LOADING_MARK;
   const segments = (source?.windows ?? [])
     .filter((w) => isShown(prefs, p.id, w.id, w.offBarByDefault === true))
     .map((w) => segmentView(w, now));
-  const dim = mark === FAILED_MARK || (source != null && isStale(source, now, st?.confirmedAt));
+  const dim = source != null && isStale(source, now, st?.confirmedAt);
   return { providerId: p.id, name: p.name, icon: p.icon, mark, dim, segments, ...tagged(p), ...marked(p, active) };
 }
 

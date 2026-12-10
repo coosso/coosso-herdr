@@ -63,10 +63,10 @@ test("an old reading is dimmed on the bar and in the panel", () => {
   assert.equal(cardModel(st, NOW, PROVIDERS, DEFAULTS).groups.find((x) => x.providerId === "agy").dim, true);
 });
 
-test("signed out: the panel and the settings say to sign in", () => {
+test("signed out: hidden in the panel, settings still show the sign-in message", () => {
   const st = STATES(signedOut());
   const g = cardModel(st, NOW, PROVIDERS, DEFAULTS).groups.find((x) => x.providerId === "agy");
-  assert.deepEqual([g.status, g.failed, g.rows], ["Sign in to agy to see its limits", true, []]);
+  assert.equal(g, undefined);
   assert.equal(agyRow(DEFAULTS, st).reason, "Sign in to agy to see its limits");
 });
 
