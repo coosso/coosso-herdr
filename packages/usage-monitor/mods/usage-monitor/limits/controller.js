@@ -1,0 +1,301 @@
+import { agents, checking, focused, theme, props, settings, shared, setShared } from "herdr";
+import { activeAccountId, claudeConfigDirs, marksActiveAccount, providersFor } from "./providers/index.js";
+import {
+  KEY_PROVIDER_KEYS,
+  KEY_REFRESH,
+  KEY_STATE,
+  KEY_STATS,
+  KEY_SYNC_STATUS,
+  nowS,
+  refreshCooling,
+  savedPrefs,
+  states,
+  statsState,
+  viewActions,
+} from "./actions.js";
+import {
+  readAgentActivity,
+  readStatsUsage,
+  readTerminalSession,
+  runProviderHelper,
+  runWebdavSync,
+} from "./io/helpers.js";
+import { PANEL, cardModel, wanted } from "./lib/view.js";
+import { effectivePrefs, inPanel } from "./lib/prefs.js";
+import { sessionView } from "./lib/session.js";
+import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
+import { isApiQuota } from "./lib/quota-groups.js";
+import { activityRootsById, confirmedStates, dueAgents, tracksActivity } from "./lib/activity.js";
+import { KEY_API_ACCOUNTS, withApiAccounts } from "./lib/api-accounts.js";
+import { formatCompact } from "../stats/analytics.js";
+import { focusBar } from "./ui/focus.js";
+import { focusModels, tabAgent } from "./lib/focus.js";
+import { limitsPanel, statsPanel } from "./ui/panel.js";
+import { rememberZone, useZone } from "../shared/zone.js";
+
+const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
+
+const KEY_LAST_AGENT = "usage-monitor.lastAgent";
+const FETCH_EVERY_S = 5 * 60;
+const NOT_INSTALLED_FETCH_EVERY_S = 60 * 60;
+const TICK_MS = 60 * 1000;
+const STATS_COOLDOWN_MS = 30 * 1000;
+const WEBDAV_SYNC_EVERY_MS = 5 * 60 * 1000;
+
+const sessionWanted = (prefs) => inPanel(prefs, "session") || prefs.sessionOnBar.length > 0;
+
+export default class LimitsController {
+  init(_props, cx) {
+    const modProps = props();
+    Object.assign(this, {
+      width: 0, panel: PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
+      providerCatalog: providersFor(modProps), activeAccount: null, lastAgent: null,
+      terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
+      sessionChoosing: false, sessionManual: false, sessionRevision: 0,
+      statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
+      syncBusy: false, lastSyncAtMs: 0,
+      lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
+      panelMinH: 0,
+    });
+    this.act = viewActions(this);
+    this.sessionWas = sessionWanted(this.prefs());
+    this.seenRefresh = shared(KEY_REFRESH) ?? 0;
+    this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
+    this.tick(cx, true);
+    cx.timer.every(TICK_MS, (next) => this.tick(next, false));
+  }
+
+  prefs() {
+    return effectivePrefs(savedPrefs(), props());
+  }
+
+  get providers() {
+    return withApiAccounts(this.providerCatalog, shared(KEY_API_ACCOUNTS));
+  }
+
+  tick(cx, force) {
+    const st = states();
+    const prefs = this.prefs();
+    const providers = this.providers;
+    const agentsDue = [];
+    for (const p of providers) {
+      if (!wanted(prefs, p, st, providers)) continue;
+      const notInstalled = st[p.id]?.installed === false;
+      const every = notInstalled ? NOT_INSTALLED_FETCH_EVERY_S : FETCH_EVERY_S;
+      if (!force && nowS() - (this.lastFetchAtS[p.id] ?? 0) < every) continue;
+      // API keys keep the plain interval; agent accounts wait for activity.
+      if (force || notInstalled || !tracksActivity(p)) this.fetch(p, cx);
+      else agentsDue.push(p);
+    }
+    if (agentsDue.length) this.fetchActiveAgents(agentsDue, providers, cx);
+    this.readSession(cx);
+    this.readStats(cx, force);
+    if (force || Date.now() - this.lastSyncAtMs >= WEBDAV_SYNC_EVERY_MS) {
+      this.runBackgroundSync(cx);
+    }
+    cx.notify();
+  }
+
+  // Reads every agent's last conversation activity, then asks only the due
+  // agents whose rules say their quota can have moved.
+  fetchActiveAgents(due, providers, cx) {
+    if (this.activityBusy) return;
+    this.activityBusy = true;
+    cx.spawn(async (later) => {
+      const activity = await readAgentActivity(activityRootsById(providers));
+      this.activityBusy = false;
+      const now = nowS();
+      const go = activity == null ? due : dueAgents(due, activity, { now, fetchedAt: this.lastFetchAtS, every: FETCH_EVERY_S });
+      for (const p of go) this.fetch(p, later);
+      const confirmed = activity == null ? {} : confirmedStates(due.filter((p) => !go.includes(p)), activity, states(), now);
+      if (Object.keys(confirmed).length) setShared(KEY_STATE, { ...states(), ...confirmed });
+      later.notify();
+    });
+  }
+
+  runBackgroundSync(cx) {
+    if (checking() || this.syncBusy) return;
+    this.syncBusy = true;
+    this.lastSyncAtMs = Date.now();
+    cx.spawn(async (later) => {
+      const result = await runWebdavSync({ force: false });
+      this.syncBusy = false;
+      if (result && !result.skipped) {
+        setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
+        if (result.zone) rememberZone(result.zone);
+        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0 || result.removedPeers > 0)) {
+          this.readStats(later, true);
+        }
+      }
+      later.notify();
+    });
+  }
+
+  readStats(cx, force = false) {
+    if (checking() || this.statsBusy) return;
+    const cached = statsState();
+    if (!force && cached != null && Date.now() - this.statsReadAtMs < STATS_COOLDOWN_MS) return;
+    this.statsBusy = true;
+    this.statsReadAtMs = Date.now();
+    cx.spawn(async (later) => {
+      const data = await readStatsUsage();
+      this.statsBusy = false;
+      if (data) {
+        // Seen first here: the other views pick the zone up from shared state.
+        if (rememberZone(data.zone)) this.seenZoneKey = zoneKey(data.zone);
+        setShared(KEY_STATS, data);
+      }
+      later.notify();
+    });
+  }
+
+  fetch(p, cx) {
+    if (this.fetching[p.id] || (isApiQuota(p) && checking())) return;
+    this.fetching[p.id] = true;
+    this.lastFetchAtS[p.id] = nowS();
+    const keyRevision = shared(KEY_PROVIDER_KEYS)?.[p.id];
+    cx.spawn(async (later) => {
+      const prev = states()[p.id] ?? NEVER_FETCHED;
+      const next = await runProviderHelper(p).then((r) => fetchedState(prev, p, r, nowS())).catch((e) => crashedState(prev, p, e, nowS()));
+      this.fetching[p.id] = false;
+      if (isApiQuota(p) && keyRevision !== shared(KEY_PROVIDER_KEYS)?.[p.id]) {
+        const current = this.providers.find(({ id }) => id === p.id);
+        if (current) this.fetch(current, later);
+        return;
+      }
+      setShared(KEY_STATE, { ...states(), [p.id]: next });
+      later.notify();
+    });
+  }
+
+  forgetSession() {
+    this.session = null;
+    this.sessionChoices = null;
+    this.activeAccount = null;
+  }
+
+  readSession(cx) {
+    const numbers = sessionWanted(this.prefs());
+    if (!numbers && !marksActiveAccount(this.providers)) return this.forgetSession();
+    if (this.sessionBusy) return undefined;
+    const { terminal, sessionRevision } = this;
+    this.sessionReadAtMs = Date.now();
+    if (!terminal) return this.forgetSession();
+    this.sessionBusy = true;
+    cx.spawn(async (later) => {
+      const read = await readTerminalSession(terminal, { claudeDirs: claudeConfigDirs(this.providers), numbers });
+      this.sessionBusy = false;
+      if (terminal !== this.terminal || sessionRevision !== this.sessionRevision) return this.readSession(later);
+      const keep = sessionWanted(this.prefs());
+      this.session = keep ? read.session : null;
+      this.sessionChoices = keep ? read.choices : null;
+      this.sessionManual = read.manual;
+      this.activeAccount = activeAccountId(this.providers, read.account);
+      return later.notify();
+    });
+    return undefined;
+  }
+
+  followFocus(cx, prefs) {
+    const focus = focused();
+    const terminal = focus?.terminal ?? focus?.agent ?? null;
+    const wantedNow = sessionWanted(prefs);
+    if (terminal !== this.terminal) {
+      Object.assign(this, { terminal, session: null, sessionChoices: null, sessionChoosing: false, sessionManual: false, activeAccount: null });
+      this.readSession(cx);
+    } else if (wantedNow && !this.sessionWas) {
+      this.readSession(cx);
+    }
+    this.sessionWas = wantedNow;
+  }
+
+  fetchNewlyWanted(cx, prefs) {
+    const st = states();
+    const keys = shared(KEY_PROVIDER_KEYS) ?? {};
+    const providers = this.providers;
+    for (const p of providers) {
+      if (isApiQuota(p) && keys[p.id] !== this.seenProviderKeys[p.id]) this.fetch(p, cx);
+    }
+    this.seenProviderKeys = keys;
+    const want = providers.filter((p) => wanted(prefs, p, st, providers));
+    for (const p of want) if (this.unwanted[p.id]) this.fetch(p, cx);
+    this.unwanted = Object.fromEntries(providers.filter((p) => !want.includes(p)).map((p) => [p.id, true]));
+    const asked = shared(KEY_REFRESH) ?? 0;
+    if (asked === this.seenRefresh) return;
+    this.seenRefresh = asked;
+    for (const p of want) this.fetch(p, cx);
+    this.readStats(cx, true);
+  }
+
+  drawPanel(t, prefs) {
+    const st = states();
+    const panel = cardModel(st, nowS(), this.providers, prefs, this.activeAccount);
+    const session = inPanel(prefs, "session") ? sessionView(this.session?.data, this.session?.title) : null;
+    const draw = {
+      t, act: this.act, prefs, providers: this.providers, hovered: this.hovered, cooling: refreshCooling(),
+      choosing: this.sessionChoosing, choices: this.sessionChoices, manual: this.sessionManual,
+      stats: statsState(), statsLoading: this.statsBusy,
+      statsPeriod: prefs.statsPeriod, statsMetric: prefs.statsMetric,
+      statsMachine: this.statsMachine ?? "all",
+      // The tallest the popover has been: both modes keep that height, so
+      // switching Limits ↔ Stats never moves its top edge or the footer.
+      minH: this.panelMinH,
+      onPanelSize: (size, cx) => {
+        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+        const h = Math.ceil(size.height / zoom);
+        if (h > this.panelMinH + 1) {
+          this.panelMinH = h;
+          cx.notify();
+        }
+      },
+    };
+    return this.panel === PANEL.STATS ? statsPanel(draw) : limitsPanel(panel, session, draw);
+  }
+
+  render(cx) {
+    const prefs = this.prefs();
+    const t = theme();
+    // The statistics time zone moved (Settings or another machine via
+    // WebDAV): today's totals and Pi's day window are re-read in it.
+    const zone = useZone();
+    if (zone && this.seenZoneKey !== zoneKey(zone)) {
+      const first = this.seenZoneKey === undefined;
+      this.seenZoneKey = zoneKey(zone);
+      if (!first) {
+        this.readStats(cx, true);
+        const pi = this.providers.find((p) => p.id === "pi");
+        if (pi && wanted(prefs, pi, states(), this.providers)) this.fetch(pi, cx);
+      }
+    }
+    this.followFocus(cx, prefs);
+    // Current tab's agent, or keep the last seen agent on tabs without one.
+    const list = agents();
+    const current = tabAgent(list, focused());
+    this.fetchNewlyWanted(cx, prefs);
+    if (current) {
+      if (this.lastAgent?.address !== current.address) {
+        setShared(KEY_LAST_AGENT, { address: current.address, app: current.app, program: current.program });
+      }
+      this.lastAgent = current;
+    } else if (!this.lastAgent) {
+      this.lastAgent = shared(KEY_LAST_AGENT) ?? list[0] ?? null;
+    }
+    const fallbackAgent = this.lastAgent ? (list.find((a) => a.address === this.lastAgent.address) ?? this.lastAgent) : null;
+    const models = focusModels(current, this.providers, states(), nowS(), {
+      remaining: prefs.showRemaining, prefs, fallbackAgent,
+    });
+    const st = statsState();
+    const dayTokens = st?.periods?.day?.totals?.total;
+    const allTokens = st?.periods?.all?.totals?.total;
+    const stats = st ? {
+      todayText: formatCompact(dayTokens ?? 0, prefs.language),
+      totalText: formatCompact(allTokens ?? 0, prefs.language),
+    } : null;
+    return focusBar({
+      models, stats, border: props()?.border, align: prefs.barAlign, lang: prefs.language,
+      panel: this.drawPanel(t, prefs), onResize: this.act.resize,
+      onHoverSection: this.act.hoverSection,
+      onOpenStats: this.act.openFullStats,
+    }, t);
+  }
+}
