@@ -115,7 +115,9 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
   exhausted INTEGER NOT NULL DEFAULT 0,
   plan TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'live',
-  machine_id TEXT NOT NULL DEFAULT ''
+  machine_id TEXT NOT NULL DEFAULT '',
+  started_at_ms INTEGER NOT NULL DEFAULT 0,
+  ended_at_ms INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_quota_account_window ON quota_snapshots(account_id, window_id, resets_at_ms);
@@ -233,6 +235,14 @@ function ensureLedgerMigrations(db) {
   const quotaCols = new Set(db.prepare("PRAGMA table_info(quota_snapshots)").all().map((c) => c.name));
   if (quotaCols.size > 0 && !quotaCols.has("latest_percent")) {
     db.exec("ALTER TABLE quota_snapshots ADD COLUMN latest_percent REAL NOT NULL DEFAULT 0;");
+  }
+  // 0 means the default bounds: started = resets_at - duration, ended = resets_at.
+  // A cycle split by a detected reset stores its real bounds.
+  if (quotaCols.size > 0 && !quotaCols.has("started_at_ms")) {
+    db.exec("ALTER TABLE quota_snapshots ADD COLUMN started_at_ms INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (quotaCols.size > 0 && !quotaCols.has("ended_at_ms")) {
+    db.exec("ALTER TABLE quota_snapshots ADD COLUMN ended_at_ms INTEGER NOT NULL DEFAULT 0;");
   }
 }
 
@@ -563,6 +573,10 @@ export function createEventWriter(db) {
   return { upsert };
 }
 
+// A drop of this many points in used percent means the window was reset, even when
+// the reported reset time did not change.
+export const RESET_DROP_PCT = 5;
+
 export function createQuotaWriter(db) {
   const findNearStmt = db.prepare(`
     SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source
@@ -570,9 +584,20 @@ export function createQuotaWriter(db) {
     WHERE account_id = ?
       AND window_id = ?
       AND resets_at_ms BETWEEN ? AND ?
-    ORDER BY ABS(resets_at_ms - ?) ASC
+    ORDER BY ABS(resets_at_ms - ?) ASC, ended_at_ms = 0 DESC, observed_at_ms DESC
     LIMIT 1
   `);
+
+  // The cycle currently being filled for this window: the newest one not closed by a reset.
+  const findOpenStmt = db.prepare(`
+    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent
+    FROM quota_snapshots
+    WHERE account_id = ? AND window_id = ? AND ended_at_ms = 0
+    ORDER BY observed_at_ms DESC
+    LIMIT 1
+  `);
+
+  const closeStmt = db.prepare("UPDATE quota_snapshots SET ended_at_ms = ? WHERE snapshot_id = ?");
 
   const updateStmt = db.prepare(`
     UPDATE quota_snapshots SET
@@ -590,8 +615,8 @@ export function createQuotaWriter(db) {
     INSERT INTO quota_snapshots (
       snapshot_id, account_id, harness, pool_id, window_kind, window_id,
       duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
-      exhausted, plan, source, machine_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      exhausted, plan, source, machine_id, started_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(snapshot_id) DO UPDATE SET
       observed_at_ms = MAX(quota_snapshots.observed_at_ms, excluded.observed_at_ms),
       used_percent = MAX(quota_snapshots.used_percent, excluded.used_percent),
@@ -629,8 +654,7 @@ export function createQuotaWriter(db) {
     const machineId = String(snap?.machineId || "").trim();
     const jitterMs = windowKind === "7d" ? 30 * 60 * 1000 : 5 * 60 * 1000;
 
-    const existing = findNearStmt.get(accountId, windowId, resetsAtMs - jitterMs, resetsAtMs + jitterMs, resetsAtMs);
-    if (existing) {
+    const update = (row) => {
       updateStmt.run(
         observedAtMs,
         resetsAtMs,
@@ -642,13 +666,40 @@ export function createQuotaWriter(db) {
         plan,
         plan,
         source,
-        existing.snapshot_id,
+        row.snapshot_id,
       );
-      return { recorded: true, updated: true, snapshotId: existing.snapshot_id };
+      return { recorded: true, updated: true, snapshotId: row.snapshot_id };
+    };
+
+    // A reset ends the open cycle at its last reading before the reset; the new cycle
+    // starts there. Two signs of a reset: used percent fell (90% -> 10%) under the same
+    // reset time, or a later reset time showed up before the open cycle's own reset.
+    let startedAtMs = 0;
+    const open = findOpenStmt.get(accountId, windowId);
+    if (open) {
+      const sameReset = Math.abs(open.resets_at_ms - resetsAtMs) <= jitterMs;
+      const newer = observedAtMs > open.observed_at_ms;
+      const dropped = sameReset && newer && clampedPct <= open.latest_percent - RESET_DROP_PCT;
+      const earlyReset = !sameReset && newer
+        && resetsAtMs > open.resets_at_ms + jitterMs
+        && open.resets_at_ms > observedAtMs;
+      if (sameReset && !dropped) return update(open);
+      if (dropped || earlyReset) {
+        // A new reset time pins the new window's start (reset - duration); a drop under
+        // the same reset time only tells us the reset came after the last reading.
+        const pinned = earlyReset ? resetsAtMs - durationSec * 1000 : 0;
+        startedAtMs = Math.min(observedAtMs, Math.max(open.observed_at_ms, pinned));
+        closeStmt.run(startedAtMs, open.snapshot_id);
+      }
+    }
+    if (!startedAtMs) {
+      // A late or out-of-order reading of an older cycle.
+      const existing = findNearStmt.get(accountId, windowId, resetsAtMs - jitterMs, resetsAtMs + jitterMs, resetsAtMs);
+      if (existing) return update(existing);
     }
 
     const bucket = Math.round(resetsAtMs / (windowKind === "7d" ? 3600_000 : 300_000));
-    const snapshotId = `${accountId}:${windowId}:${bucket}`;
+    const snapshotId = `${accountId}:${windowId}:${bucket}${startedAtMs ? `:s${startedAtMs}` : ""}`;
     insertStmt.run(
       snapshotId,
       accountId,
@@ -665,8 +716,9 @@ export function createQuotaWriter(db) {
       plan,
       source,
       machineId,
+      startedAtMs,
     );
-    return { recorded: true, updated: false, snapshotId };
+    return { recorded: true, updated: false, snapshotId, reset: startedAtMs > 0 };
   }
 
   function setManualExhausted({ accountId, harness, poolId = "default", windowKind = "7d", resetsAtMs, exhausted = true, machineId = "" } = {}) {

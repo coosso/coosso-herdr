@@ -8,8 +8,8 @@ import {
   formatHitRate,
   machineLabel,
 } from "../../stats/analytics.js";
-import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel, modelColorMap } from "../../shared/chart.js";
-import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel } from "../../shared/i18n.js";
+import { OTHER_CHART_COLOR, chartXLabel, modelColorMap } from "../../shared/chart.js";
+import { rangeLabel, tr, weeksSpanLabel } from "../../shared/i18n.js";
 
 const CHART_H = 104;
 
@@ -29,48 +29,21 @@ function segmented(id, items, selected, onPick, t, { fill = false, compact = fal
     }));
 }
 
-// One compact tile: label and value; the breakdown lives in the tooltip so
-// four tiles fit on one line.
-function kpiTile(label, value, detail, tooltip, t) {
+// One compact tile: label and value, so four tiles fit on one line. The
+// popover shows no tooltips.
+function kpiTile(label, value, t) {
   return v_flex().flex_1().min_w(0).px(8).py(6).gap(2).rounded(6)
     .border_1().border_color(t.border).bg(t.surface ?? t.background)
-    .tooltip(tooltip)
     .child(div().text_size(9).font_medium().text_color(t.dim).truncate().child(label.toUpperCase()))
     .child(div().text_size(13).font_semibold().text_color(t.foreground).truncate().child(value));
 }
 
 function summaryGrid(totals, lang, s, t) {
-  const avgCost = totals.messages > 0 ? totals.cost / totals.messages : 0;
-  const hitRate = formatHitRate(totals.input, totals.cacheRead);
   return h_flex().gap(6)
-      .child(kpiTile(
-        s("totalTokens"),
-        formatCompact(totals.total, lang),
-        `${s("inShort")} ${formatCompact(totals.input, lang)} · ${s("outShort")} ${formatCompact(totals.output, lang)}`,
-        `${formatTooltipNumber(totals.total, lang)} ${s("unitTokens")}\n${s("inShort")} ${formatTooltipNumber(totals.input, lang)} · ${s("outShort")} ${formatTooltipNumber(totals.output, lang)}`,
-        t,
-      ))
-      .child(kpiTile(
-        s("requests"),
-        formatCompact(totals.messages, lang),
-        `${formatCompact(totals.sessions, lang)} ${s("unitSessions")}`,
-        `${formatTooltipNumber(totals.messages, lang)} ${s("unitRequests")} · ${formatTooltipNumber(totals.sessions, lang)} ${s("unitSessions")}`,
-        t,
-      ))
-      .child(kpiTile(
-        s("totalCost"),
-        formatCost(totals.cost),
-        null,
-        totals.messages > 0 ? `${formatCost(totals.cost)}\n${formatCost(avgCost)} ${s("perReq")}` : formatCost(totals.cost),
-        t,
-      ))
-      .child(kpiTile(
-        s("cacheHit"),
-        hitRate,
-        `${s("writeShort")} ${formatCompact(totals.cacheWrite, lang)} · ${s("hitShort")} ${formatCompact(totals.cacheRead, lang)}`,
-        `${hitRate}\n${s("writeShort")} ${formatTooltipNumber(totals.cacheWrite, lang)} · ${s("hitShort")} ${formatTooltipNumber(totals.cacheRead, lang)}`,
-        t,
-      ));
+    .child(kpiTile(s("totalTokens"), formatCompact(totals.total, lang), t))
+    .child(kpiTile(s("requests"), formatCompact(totals.messages, lang), t))
+    .child(kpiTile(s("totalCost"), formatCost(totals.cost), t))
+    .child(kpiTile(s("cacheHit"), formatHitRate(totals.input, totals.cacheRead), t));
 }
 
 function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
@@ -94,7 +67,6 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
   // Bars are sized in percent of the plot, so the plot can take whatever
   // height the popover has left without leaving a gap below it.
   const bar = (bucket) => v_flex().flex_1().min_w(0).h_full().justify_end()
-    .tooltip(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatAmount(bucket.total)}`)
     .when(bucket.total > 0 && maxTotal > 0, (el) => el.child(
       v_flex().w_full().flex_none()
         .h(`${Math.max(1.5, (bucket.total / maxTotal) * 100)}%`)
@@ -103,8 +75,7 @@ function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
           return div()
             .w_full()
             .flex_grow(Math.max(0.001, amount))
-            .bg(colors.get(seg.name) ?? OTHER_CHART_COLOR)
-            .tooltip(`${modelDisplayName(seg.name, lang)} · ${formatAmount(amount)}`);
+            .bg(colors.get(seg.name) ?? OTHER_CHART_COLOR);
         })),
     ));
 
@@ -164,26 +135,30 @@ export function statsPanelContent(panel) {
     ]
     : [];
 
-  // The chart takes the free height, so the period switch stays right above
-  // the footer in both modes with no gap.
-  return v_flex().flex_1().min_h(0).gap(8)
-    .when(hasMultipleMachines, (el) => el.child(
-      segmented("ul-stats-machine", machineItems, activeMachine, act.setStatsMachine, t, { fill: true, compact: true }),
-    ))
-    .when(!periodData && statsLoading, (el) => el.child(
-      div().py(32).flex().justify_center().text_size(11.5).text_color(t.dim).child(s("loadingStats")),
-    ))
-    .when(!periodData && !statsLoading, (el) => el.child(
-      div().py(32).flex().justify_center().text_size(11.5).text_color(t.dim).child(s("noUsageData")),
-    ))
-    .when(Boolean(periodData && series), (el) => el
-      .child(summaryGrid(periodData.totals, lang, s, t))
-      .child(modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t)))
-    .when(!(periodData && series), (el) => el.child(div().flex_1()))
-    .child(segmented("ul-stats-period", [
-      { key: "all", label: s("periodAll") },
-      { key: "month", label: s("periodMonth") },
-      { key: "week", label: s("periodWeek") },
-      { key: "day", label: s("periodToday") },
-    ], statsPeriod, act.setStatsPeriod, t, { fill: true }));
+  const machineSwitch = hasMultipleMachines
+    ? segmented("ul-stats-machine", machineItems, activeMachine, act.setStatsMachine, t, { fill: true, compact: true })
+    : null;
+  const periodSwitch = segmented("ul-stats-period", [
+    { key: "all", label: s("periodAll") },
+    { key: "month", label: s("periodMonth") },
+    { key: "week", label: s("periodWeek") },
+    { key: "day", label: s("periodToday") },
+  ], statsPeriod, act.setStatsPeriod, t, { fill: true });
+  const ready = Boolean(periodData && series);
+  const status = ready
+    ? null
+    : div().py(32).flex().justify_center().text_size(11.5).text_color(t.dim)
+      .child(s(statsLoading ? "loadingStats" : "noUsageData"));
+  const kpis = ready ? summaryGrid(periodData.totals, lang, s, t) : null;
+  const chart = ready ? modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t) : null;
+  const filler = ready ? null : div().flex_1();
+
+  // The chart (or the filler) takes the free height, so the switches stay
+  // flush with the panel edges. The bottom-bar popover reads bottom-up from
+  // the bar: machine, chart, totals, period. The menu-bar window hangs from
+  // the top, so it runs the other way: period, totals, chart, machine.
+  const rows = panel.standalone
+    ? [periodSwitch, status, kpis, chart, filler, machineSwitch]
+    : [machineSwitch, status, chart, kpis, filler, periodSwitch];
+  return v_flex().flex_1().min_h(0).gap(8).children(rows.filter(Boolean));
 }

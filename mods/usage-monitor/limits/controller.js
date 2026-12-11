@@ -24,6 +24,7 @@ import {
   runWebdavSync,
 } from "./io/helpers.js";
 import { PANEL, cardModel, wanted } from "./lib/view.js";
+import { compactLivePlanLimits } from "./lib/account-cycle.js";
 import { effectivePrefs, inPanel } from "./lib/prefs.js";
 import { sessionView } from "./lib/session.js";
 import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
@@ -35,7 +36,7 @@ import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
 import { limitsPanel, statsPanel } from "./ui/panel.js";
 import { MOD } from "../shared/mod.js";
-import { KEY_MENUBAR, KEY_MENUBAR_SIZE } from "../shared/nav.js";
+import { KEY_MENUBAR, KEY_MENUBAR_POPUP, KEY_MENUBAR_SIZE } from "../shared/nav.js";
 import { rememberZone, useZone } from "../shared/zone.js";
 
 const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
@@ -61,7 +62,8 @@ export default class LimitsController {
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
       syncBusy: false, lastSyncAtMs: 0,
       lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
-      panelMinH: 0, menubarContentH: 0, menubarFooterH: 0,
+      panelMinH: 0, panelH: 0, ulItemHeights: {}, menubarContentH: 0, menubarFooterH: 0,
+      menubarWin: null, menubarBaseW: 0, menubarFlyoutWanted: 0,
       accountMenu: null, accountTriggerHovered: null, accountPopupHovered: null, accountMenuTimer: null,
     });
     this.act = viewActions(this);
@@ -151,8 +153,9 @@ export default class LimitsController {
     if (!force && cached != null && Date.now() - this.statsReadAtMs < STATS_COOLDOWN_MS) return;
     this.statsBusy = true;
     this.statsReadAtMs = Date.now();
+    const liveLimits = compactLivePlanLimits(states());
     cx.spawn(async (later) => {
-      const data = await readStatsUsage();
+      const data = await readStatsUsage(liveLimits);
       this.statsBusy = false;
       if (data) {
         // Seen first here: the other views pick the zone up from shared state.
@@ -257,9 +260,35 @@ export default class LimitsController {
   reportMenubarHeight(height) {
     if (checking() || !(height > 0)) return;
     const rounded = Math.ceil(height);
-    const current = shared(KEY_MENUBAR_SIZE)?.height;
-    if (typeof current === "number" && Math.abs(current - rounded) <= 2) return;
-    setShared(KEY_MENUBAR_SIZE, { height: rounded });
+    const size = shared(KEY_MENUBAR_SIZE) ?? {};
+    if (typeof size.height === "number" && Math.abs(size.height - rounded) <= 2) return;
+    setShared(KEY_MENUBAR_SIZE, { ...size, height: rounded });
+  }
+
+  // Extra window width (window px) for the account flyout beside the menu-bar
+  // panel; the host grows the popup toward the screen's center. 0 closes it.
+  reportMenubarFlyout(width) {
+    if (checking()) return;
+    const rounded = Math.max(0, Math.ceil(width));
+    const size = shared(KEY_MENUBAR_SIZE) ?? {};
+    if (Math.abs((size.flyout ?? 0) - rounded) <= 1) return;
+    setShared(KEY_MENUBAR_SIZE, { ...size, flyout: rounded });
+  }
+
+  // What the menu-bar panel needs to lay out a side flyout, in mod units.
+  menubarLayout() {
+    if (!this.isPanel) return null;
+    const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+    const win = this.menubarWin;
+    const baseRaw = this.menubarBaseW || win?.w || 0;
+    return {
+      side: shared(KEY_MENUBAR_POPUP)?.flyoutSide === "right" ? "right" : "left",
+      zoom,
+      baseW: baseRaw / zoom,
+      winW: (win?.w ?? 0) / zoom,
+      winH: (win?.h ?? 0) / zoom,
+      footerH: this.menubarFooterH / zoom,
+    };
   }
 
   syncMenubarPanelHeight() {
@@ -273,26 +302,61 @@ export default class LimitsController {
 
   drawPanel(t, prefs) {
     const st = states();
+    const statsData = statsState();
     const panel = cardModel(st, nowS(), this.providers, prefs, this.activeAccount);
     const session = inPanel(prefs, "session") ? sessionView(this.session?.data, this.session?.title) : null;
     const draw = {
       t, act: this.act, prefs, providers: this.providers, hovered: this.hovered, cooling: refreshCooling(),
       agyBusy: agyBusyState(), accountMenu: this.accountMenu,
       choosing: this.sessionChoosing, choices: this.sessionChoices, manual: this.sessionManual,
-      stats: statsState(), statsLoading: this.statsBusy,
+      stats: statsData, statsLoading: this.statsBusy,
+      planAccounts: statsData?.planAccounts ?? [],
+      // No text tooltips anywhere in the panel.
+      tooltips: false,
+      includeCache: statsData?.includeCache !== false,
       statsPeriod: prefs.statsPeriod, statsMetric: prefs.statsMetric,
       statsMachine: this.statsMachine ?? "all",
       standalone: this.isPanel,
       // The tallest the popover has been: both modes keep that height, so
       // switching Limits ↔ Stats never moves its top edge or the footer.
       minH: this.panelMinH,
+      panelH: this.panelH,
+      itemHeights: this.ulItemHeights,
+      menubar: this.menubarLayout(),
+      // The menu-bar panel says how wide (mod units) its account flyout is.
+      onFlyoutWidth: this.isPanel ? (w) => { this.menubarFlyoutWanted = w; } : null,
+      onWindowSize: this.isPanel ? (size, cx) => {
+        const prev = this.menubarWin;
+        if (prev && Math.abs(prev.w - size.width) < 0.5 && Math.abs(prev.h - size.height) < 0.5) return;
+        this.menubarWin = { w: size.width, h: size.height };
+        // The width with no flyout asked for is the panel's own.
+        if (!(shared(KEY_MENUBAR_SIZE)?.flyout > 0)) this.menubarBaseW = size.width;
+        cx.notify();
+      } : null,
+      onItemHeight: (key, rawH, cx) => {
+        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+        const h = rawH / zoom;
+        if (!(h > 0)) return;
+        const prev = this.ulItemHeights[key];
+        if (prev == null || Math.abs(prev - h) > 0.5) {
+          this.ulItemHeights[key] = h;
+          if (this.accountMenu != null) cx.notify();
+        }
+      },
       onPanelSize: this.isPanel ? null : (size, cx) => {
         const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
-        const h = Math.ceil(size.height / zoom);
-        if (h > this.panelMinH + 1) {
-          this.panelMinH = h;
-          cx.notify();
+        const h = size.height / zoom;
+        const ceilH = Math.ceil(h);
+        let dirty = false;
+        if (Math.abs(this.panelH - h) > 0.5) {
+          this.panelH = h;
+          if (this.accountMenu != null) dirty = true;
         }
+        if (ceilH > this.panelMinH + 1) {
+          this.panelMinH = ceilH;
+          dirty = true;
+        }
+        if (dirty) cx.notify();
         if (shared(KEY_MENUBAR_SIZE)?.height == null) this.reportMenubarHeight(size.height);
       },
       onContentSize: this.isPanel ? (size) => {
@@ -339,7 +403,11 @@ export default class LimitsController {
         const curH = shared(KEY_MENUBAR_SIZE)?.height;
         if (typeof curH === "number" && curH < minStatsH) this.reportMenubarHeight(minStatsH);
       }
-      return this.drawPanel(t, prefs);
+      this.menubarFlyoutWanted = 0;
+      const el = this.drawPanel(t, prefs);
+      const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+      this.reportMenubarFlyout(this.menubarFlyoutWanted * zoom);
+      return el;
     }
     // Current tab's agent, or keep the last seen agent on tabs without one.
     const list = agents();

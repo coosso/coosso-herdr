@@ -562,18 +562,28 @@ button:disabled {
 .um-limit-hover-pop {
   display: none;
   position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  width: 356px;
-  max-width: calc(100vw - 32px);
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--popover);
-  border: 1px solid var(--border);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  top: 0;
+  width: 100%;
+  min-width: 340px;
+  max-width: min(400px, calc(100vw - 32px));
   z-index: 30;
   flex-direction: column;
-  gap: 6px;
+}
+
+.um-limit-hover-pop.is-left {
+  right: 100%;
+  padding-right: 10px;
+}
+
+.um-limit-hover-pop.is-right {
+  left: 100%;
+  padding-left: 10px;
+}
+
+.um-limit-hover-pop.is-below {
+  top: 100%;
+  right: 0;
+  padding-top: 8px;
 }
 
 .um-limit-card-multi:hover .um-limit-hover-pop {
@@ -583,19 +593,22 @@ button:disabled {
 .um-limit-accounts {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .um-limit-acct {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
 
 .um-limit-acct.is-active {
-  background: var(--secondary);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 
 .um-limit-acct-head {

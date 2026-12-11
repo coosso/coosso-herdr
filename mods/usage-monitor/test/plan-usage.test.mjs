@@ -16,6 +16,8 @@ import {
   FIVE_HOUR_MS,
   MIN_7D_ANALYSIS_PCT,
   SEVEN_DAY_MS,
+  baselineStatsFrom,
+  classifyEventPool,
   derivePlanUsage,
 } from "../stats/plan-usage.js";
 import {
@@ -52,11 +54,11 @@ test("effort normalization preserves native English model effort levels", () => 
   assert.equal(resolveEventEffort("xhigh", "gpt-5.4"), "xhigh");
 });
 
-test("strict >=80% 7d qualification filters low-usage cycles and enforces exact 100% exhausted equality", () => {
+test("7d qualification (>= MIN_7D_ANALYSIS_PCT) filters low-usage cycles and enforces exact 100% exhausted equality", () => {
   const now = Date.UTC(2026, 3, 20, 12, 0, 0);
   const w1End = now - 14 * 86400 * 1000; // 100% exhausted (qualified)
   const w2End = now - 7 * 86400 * 1000;  // 88% (qualified)
-  const w3End = now + 2 * 86400 * 1000;  // 32% (below 80%, should be excluded when >=80% exist)
+  const w3End = now + 2 * 86400 * 1000;  // 22% (below the threshold, excluded once qualified cycles exist)
 
   const events = [];
   const pushBatch = (startMs, count, { model = "gpt-5.4", effort = "high", input = 5_000, cacheRead = 95_000, output = 2_000, cost = 0.08 } = {}) => {
@@ -83,13 +85,13 @@ test("strict >=80% 7d qualification filters low-usage cycles and enforces exact 
   pushBatch(w1End - SEVEN_DAY_MS + 3600_000, 50);
   // Cycle 2 (88% used): 44 requests @ 102k tokens = 4.488M tokens
   pushBatch(w2End - SEVEN_DAY_MS + 3600_000, 44);
-  // Cycle 3 (32% used, active): 16 requests
+  // Cycle 3 (22% used, active): 16 requests
   pushBatch(w3End - SEVEN_DAY_MS + 3600_000, 16);
 
   const snapshots = [
     { accountId: "codex:alice@example.com", harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: w1End, observedAtMs: w1End - 60_000, usedPercent: 100, latestPercent: 100, exhausted: true, plan: "plus" },
     { accountId: "codex:alice@example.com", harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: w2End, observedAtMs: w2End - 60_000, usedPercent: 88, latestPercent: 88, exhausted: false, plan: "plus" },
-    { accountId: "codex:alice@example.com", harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: w3End, observedAtMs: now - 60_000, usedPercent: 32, latestPercent: 32, exhausted: false, plan: "plus" },
+    { accountId: "codex:alice@example.com", harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: w3End, observedAtMs: now - 60_000, usedPercent: 22, latestPercent: 22, exhausted: false, plan: "plus" },
     // Triggered 5h snapshot inside cycle 2
     { accountId: "codex:alice@example.com", harness: "codex", poolId: "codex", windowKind: "5h", resetsAtMs: w2End - SEVEN_DAY_MS + 3600_000 + FIVE_HOUR_MS, observedAtMs: w2End - SEVEN_DAY_MS + 4 * 3600_000, usedPercent: 100, latestPercent: 100, exhausted: true, plan: "plus" },
   ];
@@ -98,14 +100,16 @@ test("strict >=80% 7d qualification filters low-usage cycles and enforces exact 
   const codex = result.accounts.find((a) => a.id === "codex:alice@example.com");
   assert.ok(codex, "expected codex account");
   const pool = codex.pools.codex;
-  assert.equal(MIN_7D_ANALYSIS_PCT, 80);
+  assert.equal(MIN_7D_ANALYSIS_PCT, 30);
   assert.equal(pool.hasQualified7d, true);
   assert.equal(pool.qualified7dCount, 2);
-  assert.equal(pool.windows7d.length, 2, "only >=80% 7d cycles should remain when qualified samples exist");
+  assert.equal(pool.windows7d.length, 3, "every cycle is shown, qualified or not");
+  const [cyc22, cyc88, cyc100] = pool.windows7d;
+  assert.equal(cyc22.qualified, false);
+  assert.equal(cyc22.peakPercent, 22);
+  assert.equal(cyc22.isCurrent, true);
+  assert.ok(cyc22.estimatedFull.tokens >= cyc22.actual.tokens, "a sub-threshold cycle is estimated from the calibrated budget");
 
-  // Newest qualified is cycle 2 (88%), older is cycle 1 (100%)
-  const cyc88 = pool.windows7d[0];
-  const cyc100 = pool.windows7d[1];
   assert.equal(cyc88.peakPercent, 88);
   assert.ok(cyc88.estimatedFull.tokens > cyc88.actual.tokens, "88% cycle should extrapolate > actual");
   assert.equal(cyc100.exhausted, true);
@@ -114,7 +118,7 @@ test("strict >=80% 7d qualification filters low-usage cycles and enforces exact 
   assert.ok(cyc88.fiveHourStats.windows.length > 0, "should carry 5h windows inside 7d for adaptive column chart");
 });
 
-test("accounts with only <80% 7d cycles do NOT extrapolate full capacity", () => {
+test("accounts with only sub-threshold 7d cycles do NOT extrapolate 7d full capacity", () => {
   const now = Date.UTC(2026, 3, 20, 12, 0, 0);
   const wEnd = now + 5 * 86400 * 1000;
   const events = Array.from({ length: 20 }, (_, i) => ({
@@ -391,4 +395,387 @@ test("SQLite schema v2, manual exhausted toggle, and WebDAV v2 shard round-trip 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function claudeEvents(accountId, startMs, specs) {
+  const out = [];
+  let t = startMs;
+  for (const { model, effort, count, output, cost } of specs) {
+    for (let i = 0; i < count; i += 1) {
+      t += 600_000;
+      out.push({
+        tsMs: t, harness: "claude", provider: "anthropic", model, effort, accountId,
+        sessionId: "s", input: 100, output, cacheRead: 50_000, cacheWrite: 0, cost,
+      });
+    }
+  }
+  return out;
+}
+
+test("baseline rate is quota units per request relative to the provider's 1.0x combo", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const wEnd = now - 3600_000;
+  const acc = "claude:alice@proton.me";
+  const events = claudeEvents(acc, wEnd - SEVEN_DAY_MS, [
+    { model: "claude-opus-5-5", effort: "medium", count: 20, output: 1_000, cost: 0.10 },
+    { model: "claude-opus-5-5", effort: "max", count: 20, output: 3_000, cost: 0.25 },
+    { model: "claude-sonnet-5-5", effort: "low", count: 20, output: 1_000, cost: 0.04 },
+  ]);
+  const snapshots = [
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: wEnd, observedAtMs: wEnd - 10_000, usedPercent: 100, latestPercent: 100, exhausted: true },
+  ];
+  const pool = derivePlanUsage({ events, snapshots, nowMs: now }).accounts.find((a) => a.id === acc).pools.default;
+  assert.deepEqual(pool.baseline, { model: "claude-opus-5-5", effort: "medium", source: "account", requests: 20 });
+
+  const w7 = pool.windows7d[0];
+  const rate = (model, effort) => w7.models.find((m) => m.model === model && m.effort === effort).baselineRate;
+  assert.ok(Math.abs(rate("claude-opus-5-5", "medium") - 1) < 1e-9);
+  assert.ok(Math.abs(rate("claude-opus-5-5", "max") - 2.5) < 1e-9);
+  assert.ok(Math.abs(rate("claude-sonnet-5-5", "low") - 0.4) < 1e-9);
+  // Mix: (2 + 5 + 0.8) / 60 requests = 0.13 per request vs 0.10 baseline.
+  assert.ok(Math.abs(w7.mixRate - 1.3) < 1e-9);
+
+  // Exhausted cycle: the budget is the cycle's units (7.8), so the baseline gets 78 requests.
+  assert.equal(w7.baseline.est7dRequests, 78);
+  const perReqTokens = 100 + 1_000 + 50_000;
+  assert.equal(w7.baseline.est7dTokens, 78 * perReqTokens);
+});
+
+test("an account without its own baseline combo borrows the provider-wide one", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const start = now - 2 * 86400_000;
+  const events = [
+    ...claudeEvents("claude:a@x.io", start, [{ model: "claude-opus-5-5", effort: "medium", count: 20, output: 1_000, cost: 0.10 }]),
+    ...claudeEvents("claude:b@x.io", start, [{ model: "claude-opus-5-5", effort: "high", count: 20, output: 1_000, cost: 0.13 }]),
+  ];
+  const result = derivePlanUsage({ events, snapshots: [], nowMs: now });
+  const b = result.accounts.find((a) => a.id === "claude:b@x.io").pools.default;
+  assert.equal(b.baseline.source, "provider");
+  assert.ok(Math.abs(b.windows7d[0].models[0].baselineRate - 1.3) < 1e-9);
+  assert.equal(baselineStatsFrom([], "claude"), null);
+});
+
+test("5h windows calibrate even when no 7d cycle has qualified", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const acc = "agy:bob@gmail.com";
+  const w5Start = now - 4 * 3600_000;
+  const events = Array.from({ length: 20 }, (_, i) => ({
+    tsMs: w5Start + i * 600_000, harness: "antigravity", provider: "google", model: "gemini-4-neon",
+    effort: "xhigh", accountId: acc, sessionId: "c", input: 2_000, output: 1_000, cacheRead: 40_000, cacheWrite: 0, cost: 0.05,
+  }));
+  const snapshots = [
+    { accountId: acc, harness: "antigravity", poolId: "gemini", windowKind: "5h", resetsAtMs: w5Start + FIVE_HOUR_MS, observedAtMs: now - 1000, usedPercent: 69, latestPercent: 69 },
+    { accountId: acc, harness: "antigravity", poolId: "gemini", windowKind: "7d", resetsAtMs: now + 5 * 86400_000, observedAtMs: now - 1000, usedPercent: 12, latestPercent: 12 },
+  ];
+  const pool = derivePlanUsage({ events, snapshots, nowMs: now }).accounts.find((a) => a.id === acc).pools.gemini;
+  assert.equal(pool.calibration["7d"].calibrated, false);
+  assert.equal(pool.calibration["5h"].calibrated, true);
+  assert.ok(pool.windows7d[0].baseline.est5hTokens > 0);
+});
+
+function quotaRows(db, accountId) {
+  return db.prepare(`SELECT used_percent, latest_percent, started_at_ms, ended_at_ms, resets_at_ms, observed_at_ms
+    FROM quota_snapshots WHERE account_id = ? ORDER BY observed_at_ms`).all(accountId);
+}
+
+function withLedger(fn) {
+  const dir = makeTempDir();
+  const db = openLedger(path.join(dir, "ledger.db"));
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const H = 3600_000;
+const reading = (observedAtMs, usedPercent, resetsAtMs) => ({
+  accountId: "claude:a@x.io", harness: "claude", poolId: "default", windowKind: "7d",
+  windowId: "weekly_all", resetsAtMs, observedAtMs, usedPercent,
+});
+
+test("a drop in used percent closes the cycle at its peak and opens a new one", () => {
+  withLedger((db) => {
+    const w = createQuotaWriter(db);
+    const t0 = Date.UTC(2026, 3, 10);
+    const resets = t0 + 5 * 86400_000;
+    w.record(reading(t0, 60, resets));
+    w.record(reading(t0 + H, 90, resets));
+    const res = w.record(reading(t0 + 2 * H, 10, resets));
+    assert.equal(res.reset, true);
+    w.record(reading(t0 + 3 * H, 15, resets));
+
+    const rows = quotaRows(db, "claude:a@x.io");
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].used_percent, 90);
+    assert.equal(rows[0].ended_at_ms, t0 + H, "the old cycle ends at its last reading before the reset");
+    assert.equal(rows[1].started_at_ms, t0 + H);
+    assert.equal(rows[1].ended_at_ms, 0);
+    assert.equal(rows[1].used_percent, 15);
+    assert.equal(rows[1].latest_percent, 15);
+  });
+});
+
+test("small dips, late readings and normal rollovers do not split cycles", () => {
+  withLedger((db) => {
+    const w = createQuotaWriter(db);
+    const t0 = Date.UTC(2026, 3, 10);
+    const resets = t0 + 5 * 86400_000;
+    w.record(reading(t0, 50, resets));
+    w.record(reading(t0 + H, 47, resets)); // under RESET_DROP_PCT
+    w.record(reading(t0 - H, 10, resets)); // older than what is stored
+    let rows = quotaRows(db, "claude:a@x.io");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].used_percent, 50);
+
+    // The window passed its reset time and the next one began: a plain new cycle.
+    w.record(reading(resets + H, 3, resets + 7 * 86400_000));
+    rows = quotaRows(db, "claude:a@x.io");
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].ended_at_ms, 0);
+    assert.equal(rows[1].started_at_ms, 0);
+  });
+});
+
+test("a later reset time before the open cycle's own reset is an early reset", () => {
+  withLedger((db) => {
+    const w = createQuotaWriter(db);
+    const t0 = Date.UTC(2026, 3, 10);
+    w.record(reading(t0, 70, t0 + 3 * 86400_000));
+    // The new window reports a reset 7 days after t0 + 30min: that is when it started.
+    w.record(reading(t0 + H, 1, t0 + H / 2 + 7 * 86400_000));
+    const rows = quotaRows(db, "claude:a@x.io");
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].ended_at_ms, t0 + H / 2);
+    assert.equal(rows[1].started_at_ms, t0 + H / 2);
+  });
+});
+
+test("overlapping windows from old early resets: the earlier one ends where the next starts", () => {
+  // Codex: a window due Dec 8 22:20 was reset early; the next one (due Dec 10 00:58) began Dec 3 00:58.
+  const acc = "codex:a@x.io";
+  const day = 86400_000;
+  const r1 = Date.UTC(2026, 11, 8, 14, 20);
+  const r2 = Date.UTC(2026, 11, 9, 16, 58);
+  const now = r2 - day;
+  const ev = (tsMs) => ({ tsMs, harness: "codex", provider: "openai", model: "gpt-6.2-sol", effort: "low",
+    accountId: acc, sessionId: "s", input: 100, output: 500, cacheRead: 5_000, cost: 0.02 });
+  const events = [ev(r1 - 6 * day), ev(r2 - 6 * day + 3600_000), ev(r2 - 2 * day)];
+  const snapshots = [
+    { accountId: acc, harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: r1, observedAtMs: r1 - 6 * day, usedPercent: 40 },
+    { accountId: acc, harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: r2, observedAtMs: now, usedPercent: 90 },
+  ];
+  const pool = derivePlanUsage({ events, snapshots, nowMs: now }).accounts.find((a) => a.id === acc).pools.codex;
+  const ws = [...pool.windows7d].sort((a, b) => a.startMs - b.startMs);
+  assert.equal(ws.length, 2);
+  assert.equal(ws[0].endMs, r2 - SEVEN_DAY_MS, "the early-reset window ends where the next began");
+  assert.equal(ws[1].startMs, r2 - SEVEN_DAY_MS, "the next window keeps its exact start");
+  assert.equal(ws[0].actual.requests, 1);
+  assert.equal(ws[1].actual.requests, 2);
+});
+
+test("split cycles become separate 7d windows with their own events and peaks", () => {
+  withLedger((db) => {
+    const w = createQuotaWriter(db);
+    const ev = createEventWriter(db);
+    const local = ensureLocalMachine(db);
+    const t0 = Date.UTC(2026, 3, 10);
+    const resets = t0 + 5 * 86400_000;
+    const now = t0 + 4 * H;
+    for (let i = 0; i < 6; i += 1) {
+      ev.upsert({
+        eventId: `e${i}`, machineId: local.machineId, tsMs: t0 - 2 * H + i * H + H / 2, harness: "claude",
+        provider: "anthropic", model: "claude-opus-5-5", effort: "medium", accountId: "claude:a@x.io",
+        sessionId: "s", inputTokens: 100, outputTokens: 1_000, cacheReadTokens: 10_000, costUsd: 0.1, source: "native",
+      });
+    }
+    w.record(reading(t0, 80, resets));
+    w.record(reading(t0 + H, 90, resets));
+    w.record(reading(t0 + 2 * H, 10, resets));
+
+    const result = derivePlanUsageFromLedger(db, { persistLive: false, nowMs: now });
+    const pool = result.accounts.find((a) => a.id === "claude:a@x.io").pools.default;
+    assert.equal(pool.total7dCount, 2, "the reset made two cycles");
+    assert.equal(pool.qualified7dCount, 1, "only the 90% cycle qualifies");
+    assert.equal(pool.windows7d.length, 2);
+    const [cur, old] = pool.windows7d;
+    assert.equal(cur.peakPercent, 10);
+    assert.equal(cur.startMs, t0 + H);
+    assert.equal(cur.isCurrent, true);
+    assert.equal(cur.actual.requests, 3);
+    assert.equal(old.peakPercent, 90);
+    assert.equal(old.startMs, resets - SEVEN_DAY_MS);
+    assert.equal(old.endMs, t0 + H);
+    assert.equal(old.isCurrent, false);
+    // Events at t0-1.5h, -0.5h and +0.5h fall before the reset; +1.5h onward after it.
+    assert.equal(old.actual.requests, 3);
+  });
+});
+
+test("w7.benchmarks lists primary first, includes account-wide combos in fresh cycles, and tags 1x baseline", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const oldEnd = now - 2 * 86400_000;
+  const curEnd = now + 5 * 86400_000;
+  const acc = "claude:bench@proton.me";
+  const events = [
+    // Previous 100% exhausted week used Opus Medium (baseline), Opus Max, and Sonnet High
+    ...claudeEvents(acc, oldEnd - SEVEN_DAY_MS + 3600_000, [
+      { model: "claude-opus-5-5", effort: "medium", count: 25, output: 1_000, cost: 0.10 },
+      { model: "claude-opus-5-5", effort: "max", count: 20, output: 3_000, cost: 0.25 },
+      { model: "claude-sonnet-5-5", effort: "high", count: 20, output: 1_000, cost: 0.04 },
+    ]),
+    // Fresh active week so far only used Opus High
+    ...claudeEvents(acc, oldEnd + 3600_000, [
+      { model: "claude-opus-5-5", effort: "high", count: 16, output: 1_500, cost: 0.15 },
+    ]),
+  ];
+  const snapshots = [
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: oldEnd, observedAtMs: oldEnd - 60_000, usedPercent: 100, latestPercent: 100, exhausted: true },
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: curEnd, observedAtMs: now - 60_000, usedPercent: 20, latestPercent: 20, exhausted: false },
+  ];
+
+  const pool = derivePlanUsage({ events, snapshots, nowMs: now }).accounts.find((a) => a.id === acc).pools.default;
+  const [cur, old] = pool.windows7d;
+
+  // Fresh active cycle: Opus High is primary ("Top"), while Opus Medium (1x baseline), Opus Max, Sonnet High are available from account history
+  assert.ok(Array.isArray(cur.benchmarks) && cur.benchmarks.length >= 4);
+  assert.equal(cur.benchmarks[0].key, "claude-opus-5-5::high");
+  assert.equal(cur.benchmarks[0].isPrimary, true);
+  assert.equal(cur.benchmarks[0].cycleRequests, 16);
+  const baseInCur = cur.benchmarks.find((b) => b.key === "claude-opus-5-5::medium");
+  assert.ok(baseInCur, "baseline combo should appear as selectable benchmark even when unused in fresh cycle");
+  assert.equal(baseInCur.isBaseline, true);
+  assert.equal(baseInCur.baselineRate, 1);
+  assert.equal(baseInCur.cycleRequests, 0);
+  assert.ok(baseInCur.est7dTokens > 0);
+  assert.ok(cur.benchmarks.some((b) => b.key === "claude-sonnet-5-5::high"), "historical Sonnet High should be selectable");
+
+  // Previous week: Opus Medium is BOTH primary and 1x baseline
+  assert.equal(old.benchmarks[0].key, "claude-opus-5-5::medium");
+  assert.equal(old.benchmarks[0].isPrimary, true);
+  assert.equal(old.benchmarks[0].isBaseline, true);
+  assert.equal(old.benchmarks[0].baselineRate, 1);
+  assert.equal(new Set(old.benchmarks.map((b) => b.key)).size, old.benchmarks.length, "benchmarks must be deduplicated");
+
+  // Account-level invariant peakFullCycle picks the historical 100% exhausted week, not the 20% current week
+  assert.ok(pool.peakFullCycle);
+  assert.equal(pool.peakFullCycle.kind, "exhausted");
+  assert.equal(pool.peakFullCycle.exhausted, true);
+  assert.equal(pool.peakFullCycle.endMs, oldEnd);
+  assert.equal(pool.peakFullCycle.actual.requests, 65);
+
+  // Account-level modelMatrix includes all models & all canonical Claude effort levels (Low, Medium, High, Max)
+  assert.deepEqual(pool.modelMatrix.effortColumns, ["low", "medium", "high", "max"]);
+  assert.equal(pool.modelMatrix.models.length, 2);
+  const opusRow = pool.modelMatrix.models.find((m) => m.model === "claude-opus-5-5");
+  const sonnetRow = pool.modelMatrix.models.find((m) => m.model === "claude-sonnet-5-5");
+  assert.ok(opusRow && sonnetRow);
+  const opusLow = opusRow.cells.find((c) => c.effort === "low");
+  const opusMed = opusRow.cells.find((c) => c.effort === "medium");
+  const opusMax = opusRow.cells.find((c) => c.effort === "max");
+  const sonnetHigh = sonnetRow.cells.find((c) => c.effort === "high");
+  assert.equal(opusLow.hasData, false);
+  assert.equal(opusMed.hasData, true);
+  assert.equal(opusMed.isBaseline, true);
+  assert.equal(opusMed.baselineRate, 1);
+  assert.ok(opusMed.est7dTokens > 0);
+  assert.equal(opusMax.hasData, true);
+  assert.ok(opusMax.baselineRate > 2);
+  assert.equal(sonnetHigh.hasData, true);
+  assert.ok(sonnetHigh.baselineRate < 0.5);
+
+  // Account-level summaryViews expose peakFull, avgFull, and avgActual with full Sankey model→effort arrays
+  assert.ok(pool.summaryViews);
+  const { peakFull, avgFull, avgActual } = pool.summaryViews;
+  assert.ok(peakFull && avgFull && avgActual);
+  assert.equal(peakFull.mode, "peak_full");
+  assert.equal(peakFull.endMs, oldEnd);
+  assert.equal(peakFull.actual.tokens, old.actual.tokens);
+  assert.equal(peakFull.models.length, 3);
+  assert.equal(avgFull.mode, "avg_full");
+  assert.equal(avgFull.sampleCount, 2);
+  assert.ok(avgFull.actual.tokens > avgActual.actual.tokens);
+  assert.ok(avgFull.models.length >= 3);
+  assert.equal(typeof avgFull.fiveHourStats.avgTokens, "number");
+  assert.equal(avgActual.mode, "avg_actual");
+  assert.equal(avgActual.sampleCount, 2);
+  assert.equal(avgActual.actual.tokens, Math.round((cur.actual.tokens + old.actual.tokens) / 2));
+  assert.equal(typeof avgActual.fiveHourStats.avgTokens, "number");
+  assert.ok(avgActual.models.some((m) => m.model === "claude-opus-5-5" && m.effort === "high"));
+  assert.ok(avgActual.models.some((m) => m.model === "claude-sonnet-5-5" && m.effort === "high"));
+});
+
+test("classifyEventPool strictly keeps only each subscription's native models and rejects third-party/proxy traffic", () => {
+  // Valid subscription models
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "claude-opus-5-5", accountId: "claude:u@x.com" })?.poolId, "default");
+  assert.equal(classifyEventPool({ harness: "claude", provider: "", model: "claude-sonnet-5-5" })?.poolId, "default");
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "claude-fable-5-2" })?.poolId, "default");
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openai", model: "gpt-6.2-sol", accountId: "codex:u@x.com" })?.poolId, "codex");
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openai", model: "o3-mini" })?.poolId, "codex");
+  assert.equal(classifyEventPool({ harness: "antigravity", provider: "google", model: "gemini-4-neon", accountId: "agy:u@x.com" })?.poolId, "gemini");
+
+  // Third-party models run inside Claude Code (e.g. DeepSeek, GLM, Kimi, Qwen, Doubao, OpenRouter) MUST be rejected
+  // even when the ingestor fell back to provider="anthropic" or wrapped a Claude model name under a third-party provider.
+  assert.equal(classifyEventPool({ harness: "claude", provider: "deepseek", model: "deepseek-chat" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "deepseek", model: "deepseek-flash" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "deepseek-chat" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "doubao-1.5-pro" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "glm-4.7" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "<synthetic>" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "unknown" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "deepseek", model: "claude-sonnet-5-5" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "openrouter", model: "anthropic/claude-opus-5-5" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "anthropic", model: "openrouter/anthropic/claude-opus-5-5" }), null);
+  assert.equal(classifyEventPool({ harness: "claude", provider: "bedrock", model: "claude-opus-5-5" }), null);
+
+  // Third-party models run inside Codex MUST be rejected even with provider="openai" fallback
+  assert.equal(classifyEventPool({ harness: "codex", provider: "deepseek", model: "deepseek-flash" }), null);
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openai", model: "deepseek-reasoner" }), null);
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openai", model: "qwen3-coder" }), null);
+  assert.equal(classifyEventPool({ harness: "codex", provider: "ollama", model: "gpt-oss-120b" }), null);
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openrouter", model: "openai/gpt-6.2-sol" }), null);
+  assert.equal(classifyEventPool({ harness: "codex", provider: "openai", model: "claude-opus-5-5" }), null);
+
+  // Antigravity 3P models (Anthropic Claude, DeepSeek, OpenAI) MUST be rejected from AGY Gemini pool
+  assert.equal(classifyEventPool({ harness: "antigravity", provider: "anthropic", model: "claude-sonnet-5-5-low" }), null);
+  assert.equal(classifyEventPool({ harness: "antigravity", provider: "google", model: "claude-opus-5-5" }), null);
+  assert.equal(classifyEventPool({ harness: "antigravity", provider: "google", model: "deepseek-chat" }), null);
+  assert.equal(classifyEventPool({ harness: "antigravity", provider: "openrouter", model: "gemini-4-neon" }), null);
+});
+
+test("cycleStats covers every 7d cycle: all-time tokens, cycle count and the busiest cycle", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const day = 86400 * 1000;
+  // Three bursts a week apart; the middle week is the heaviest.
+  const burst = (startMs, n, input) => Array.from({ length: n }, (_, i) => ({
+    tsMs: startMs + i * 600_000,
+    harness: "antigravity",
+    provider: "google",
+    model: "gemini-3.1-pro-high",
+    effort: "high",
+    accountId: "agy:bob@gmail.com",
+    sessionId: "conv-1",
+    input,
+    output: 1_000,
+    cacheRead: 10_000,
+    cacheWrite: 0,
+    cost: 0,
+  }));
+  const events = [
+    ...burst(now - 16 * day, 4, 2_000),
+    ...burst(now - 9 * day, 10, 2_000),
+    ...burst(now - 1 * day, 3, 2_000),
+  ];
+  const result = derivePlanUsage({ events, snapshots: [], nowMs: now, max7dWindows: 1 });
+  const pool = result.accounts.find((a) => a.id === "agy:bob@gmail.com").pools.gemini;
+  const st = pool.cycleStats;
+  assert.equal(st.cycles, pool.total7dCount);
+  assert.ok(st.cycles >= 3, `expected one cycle per burst, got ${st.cycles}`);
+  assert.equal(st.tokens, 17 * 13_000);
+  assert.equal(st.nonCacheTokens, 17 * 3_000);
+  assert.equal(st.peakTokens, 10 * 13_000, "peak comes from all cycles, not the visible slice");
+  assert.equal(st.peakNonCacheTokens, 10 * 3_000);
+  assert.equal(pool.windows7d.length, 1);
+  assert.ok(st.sinceMs <= now - 16 * day);
 });

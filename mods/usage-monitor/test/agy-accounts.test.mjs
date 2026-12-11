@@ -21,6 +21,7 @@ import {
 import agy, { optimisticSwitchAgyState } from "../limits/providers/agy.js";
 import { PROVIDERS } from "../limits/providers/index.js";
 import { cardModel, compactAccountLabel, hasMultiAccountSwitcher } from "../limits/lib/view.js";
+import { accountCardHeight, buildFlyoutAccounts, compactLivePlanLimits, flyoutBottomMargin, flyoutCardHeight, matchPlanAccount, summarizePlanAccounts } from "../limits/lib/account-cycle.js";
 import { effectivePrefs, toggleWindow } from "../limits/lib/prefs.js";
 import { focusModel } from "../limits/lib/focus.js";
 import { settingsRows } from "../limits/lib/settings.js";
@@ -322,4 +323,155 @@ test("absorbLiveCredential updates refreshed token without duplicating account",
   assert.equal(r2.changed, true);
   assert.equal(Object.keys(store.accounts).length, 1);
   assert.equal(store.accounts[r1.id].credential.token.access_token, "a2");
+});
+
+test("summarizePlanAccounts, matchPlanAccount, and buildFlyoutAccounts wire per-model totals & active-first order", () => {
+  const planUsage = {
+    accounts: [
+      {
+        id: "claude:koosso@proton.me",
+        harness: "claude",
+        email: "koosso@proton.me",
+        accountLabel: "koosso",
+        plan: "pro",
+        defaultPool: "main",
+        pools: {
+          main: {
+            windows7d: [{
+              isCurrent: true,
+              startMs: 1_700_000_000_000,
+              endMs: 1_700_604_800_000,
+              actual: { tokens: 250_000, nonCacheTokens: 20_000 },
+              models: [
+                { model: "claude-opus-5-5", effort: "high", tokens: 200_000, nonCacheTokens: 16_000 },
+                { model: "claude-opus-5-5", effort: "medium", tokens: 50_000, nonCacheTokens: 4_000 },
+              ],
+            }],
+          },
+        },
+      },
+      {
+        id: "agy:wjw6400@gmail.com",
+        harness: "antigravity",
+        email: "wjw6400@gmail.com",
+        accountLabel: "wjw6400",
+        defaultPool: "main",
+        pools: {
+          main: {
+            windows7d: [{
+              isCurrent: true,
+              startMs: 1_700_000_000_000,
+              endMs: 1_700_604_800_000,
+              actual: { tokens: 200_000_000, nonCacheTokens: 8_000_000 },
+              models: [
+                { model: "gemini-4-neon", effort: "xhigh", tokens: 130_000_000, nonCacheTokens: 5_200_000 },
+                { model: "gemini-4-neon", effort: "high", tokens: 69_000_000, nonCacheTokens: 2_700_000 },
+                { model: "gemini-4-hydrogen", effort: "low", tokens: 1_000_000, nonCacheTokens: 100_000 },
+              ],
+            }],
+          },
+        },
+      },
+    ],
+  };
+
+  const summaries = summarizePlanAccounts(planUsage);
+  assert.equal(summaries.length, 2);
+  // Models with multiple thinking efforts are merged into one row per model.
+  assert.deepEqual(summaries[0].cycle.models, [
+    { model: "claude-opus-5-5", tokens: 250_000, nonCacheTokens: 20_000 },
+  ]);
+  assert.deepEqual(summaries[1].cycle.models, [
+    { model: "gemini-4-neon", tokens: 199_000_000, nonCacheTokens: 7_900_000 },
+    { model: "gemini-4-hydrogen", tokens: 1_000_000, nonCacheTokens: 100_000 },
+  ]);
+
+  // Multi-account AGY puts active account first and attaches matching cycle summary.
+  const agyGroup = {
+    providerId: "agy",
+    name: "Antigravity",
+    kind: "limits",
+    rows: [],
+    accounts: [
+      { id: "sub-b", email: "wjw6500@gmail.com", label: "wjw6500@gmail.com", active: false, canSwitch: true, rows: [] },
+      { id: "email:wjw6400@gmail.com", email: "wjw6400@gmail.com", label: "wjw6400@gmail.com", active: true, canSwitch: true, rows: [] },
+    ],
+  };
+  const multiFlyout = buildFlyoutAccounts(agyGroup, summaries);
+  assert.equal(multiFlyout.mode, "multi");
+  assert.deepEqual(multiFlyout.accounts.map((a) => [a.email, a.active]), [
+    ["wjw6400@gmail.com", true],
+    ["wjw6500@gmail.com", false],
+  ]);
+  assert.equal(multiFlyout.accounts[0].plan?.id, "agy:wjw6400@gmail.com");
+  assert.equal(multiFlyout.accounts[1].plan, null);
+
+  // Single-account Claude with cycle data produces a 1-card flyout.
+  const claudeGroup = { providerId: "claude", name: "Claude Code", kind: "limits", rows: [], status: "updated just now" };
+  const singleFlyout = buildFlyoutAccounts(claudeGroup, summaries);
+  assert.equal(singleFlyout.mode, "single");
+  assert.equal(singleFlyout.accounts.length, 1);
+  assert.equal(singleFlyout.accounts[0].label, "koosso@proton.me");
+  assert.equal(singleFlyout.accounts[0].plan?.cycle?.tokens, 250_000);
+
+  // Balance / spend / unmatched single-account providers produce no flyout.
+  assert.equal(buildFlyoutAccounts({ providerId: "deepseek", kind: "balance" }, summaries), null);
+  assert.equal(buildFlyoutAccounts({ providerId: "codex", kind: "limits", rows: [] }, summaries), null);
+  assert.equal(matchPlanAccount(summaries, "agy", { email: "WJW6400@GMAIL.COM" })?.id, "agy:wjw6400@gmail.com");
+
+  // compactLivePlanLimits strips non-plan providers and keeps multi-account windows.
+  const compacted = compactLivePlanLimits({
+    deepseek: { report: { status: "ok", balance: "$10" } },
+    agy: {
+      report: {
+        status: "ok",
+        observedAt: 100,
+        accounts: [{ id: "a", email: "wjw6400@gmail.com", status: "ok", windows: [{ id: "gemini-weekly", percent: 50, resetsAt: 200, durationSec: 604800 }] }],
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(compacted), ["agy"]);
+  assert.equal(compacted.agy.report.accounts[0].windows[0].percent, 50);
+
+  // flyoutBottomMargin aligns single cards to exact row bounds and keeps multi stacks inside bottom edge.
+  assert.equal(flyoutBottomMargin({ top: 260, height: 86 }, 86, 1, 500), 154); // 500 - (260 + 86)
+  assert.equal(flyoutBottomMargin({ top: 260, height: 86 }, 86, 2, 500), 60);  // extends down: 500 - (260 + 180)
+  assert.equal(flyoutBottomMargin({ top: 360, height: 86 }, 86, 2, 500), 54);  // bottom slot extends up: 500 - (360 + 86)
+  assert.equal(flyoutBottomMargin({ top: 360, height: 86 }, 86, 6, 500), 0);   // clamps to bottom edge (mb = 0)
+});
+
+test("plan account summaries carry all-time figures, preferring pool cycleStats", () => {
+  const win = (startMs, tokens, nonCacheTokens, isCurrent = false) => ({
+    isCurrent, startMs, endMs: startMs + 604_800_000, actual: { tokens, nonCacheTokens }, models: [],
+  });
+  const planUsage = {
+    accounts: [
+      {
+        id: "claude:a@x.io", harness: "claude", defaultPool: "main",
+        pools: { main: {
+          total7dCount: 9,
+          cycleStats: { cycles: 9, tokens: 900, nonCacheTokens: 90, peakTokens: 300, peakNonCacheTokens: 30, sinceMs: 5 },
+          windows7d: [win(20, 100, 10, true)],
+        } },
+      },
+      {
+        // Older cached plan usage without cycleStats: derive from visible cycles.
+        id: "agy:b@x.io", harness: "antigravity", defaultPool: "main",
+        pools: { main: { total7dCount: 4, windows7d: [win(30, 50, 5, true), win(10, 200, 8)] } },
+      },
+    ],
+  };
+  const [a, b] = summarizePlanAccounts(planUsage);
+  assert.deepEqual(a.lifetime, { cycles: 9, tokens: 900, nonCacheTokens: 90, peakTokens: 300, peakNonCacheTokens: 30, sinceMs: 5 });
+  assert.deepEqual(b.lifetime, { cycles: 4, tokens: 250, nonCacheTokens: 13, peakTokens: 200, peakNonCacheTokens: 8, sinceMs: 10 });
+  assert.equal(summarizePlanAccounts({ accounts: [{ id: "c", harness: "codex", pools: {} }] })[0].lifetime, null);
+});
+
+test("flyout cards keep the provider row's height, growing only for extra quota lines", () => {
+  assert.equal(accountCardHeight(0), accountCardHeight(2));
+  assert.ok(accountCardHeight(4) > accountCardHeight(2));
+  const flyout = { accounts: [{ rows: [{}, {}] }, { rows: [{}, {}] }] };
+  assert.equal(flyoutCardHeight(flyout, 86), 86);
+  const tall = { accounts: [{ rows: [{}] }, { rows: [{}, {}, {}, {}, {}, {}] }] };
+  assert.equal(flyoutCardHeight(tall, 40), accountCardHeight(6));
 });

@@ -152,7 +152,8 @@ function pointerActions(view) {
     const target = view.accountTriggerHovered ?? view.accountPopupHovered;
     if (target) {
       if (view.accountMenu === target) return;
-      view.accountMenuTimer = cx.timer.after(110, (later) => {
+      const delay = view.accountMenu != null ? 55 : 110;
+      view.accountMenuTimer = cx.timer.after(delay, (later) => {
         view.accountMenuTimer = null;
         const active = view.accountTriggerHovered ?? view.accountPopupHovered;
         if (active && view.accountMenu !== active) {
@@ -161,7 +162,7 @@ function pointerActions(view) {
         }
       });
     } else if (view.accountMenu != null) {
-      view.accountMenuTimer = cx.timer.after(200, (later) => {
+      view.accountMenuTimer = cx.timer.after(220, (later) => {
         view.accountMenuTimer = null;
         if (!view.accountTriggerHovered && !view.accountPopupHovered && view.accountMenu != null) {
           view.accountMenu = null;

@@ -94,7 +94,8 @@ export function loadPlanInputsFromLedger(db, { machine = "all", resolver = null 
   try {
     const snapStmt = db.prepare(`
       SELECT account_id, harness, pool_id, window_kind, window_id, duration_sec,
-             resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source
+             resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source,
+             started_at_ms, ended_at_ms
       FROM quota_snapshots
       WHERE harness IN ('claude', 'codex', 'antigravity')
       ORDER BY resets_at_ms ASC
@@ -118,6 +119,8 @@ export function loadPlanInputsFromLedger(db, { machine = "all", resolver = null 
         exhausted: Boolean(s.exhausted),
         plan: s.plan || "",
         source: s.source || "live",
+        startedAtMs: Number(s.started_at_ms) || null,
+        endedAtMs: Number(s.ended_at_ms) || null,
       });
     }
   } catch {
@@ -134,16 +137,21 @@ export function derivePlanUsageFromLedger(db, {
   resolver = null,
   nowMs = Date.now(),
 } = {}) {
-  const { events, snapshots, localMachineId } = loadPlanInputsFromLedger(db, { machine, resolver });
   const normalizedLive = normalizeLiveLimitsAccounts(liveLimits, resolver);
+  // Record first, so the writer's reset detection decides the cycle bounds and the
+  // snapshots read below already hold the live readings.
+  let persisted = false;
   if (persistLive && normalizedLive && typeof normalizedLive === "object") {
     try {
-      recordLiveLimitStates(db, normalizedLive, localMachineId, resolver);
+      const local = listMachines(db).find((m) => m.is_local);
+      recordLiveLimitStates(db, normalizedLive, local?.machine_id ?? "", resolver);
+      persisted = true;
     } catch {
-      // Read-only or busy DB: liveLimits are still merged in memory below.
+      // Read-only or busy DB: liveLimits are merged in memory below.
     }
   }
-  return derivePlanUsage({ events, snapshots, liveLimits: normalizedLive, nowMs });
+  const { events, snapshots } = loadPlanInputsFromLedger(db, { machine, resolver });
+  return derivePlanUsage({ events, snapshots, liveLimits: persisted ? null : normalizedLive, nowMs });
 }
 
 export { PLAN_HARNESSES };

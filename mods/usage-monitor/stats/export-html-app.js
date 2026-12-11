@@ -1107,7 +1107,7 @@
       folded ? null : LIMITS.sections.map((group) => h("div", { class: "um-limits-group" },
         h("div", { class: "um-limits-group-label" }, s(group.label)),
         h("div", { class: "um-limits-grid" },
-          (group.cards || []).map((g) => {
+          (group.cards || []).map((g, cardIdx, allCards) => {
             const statusText = localizeLimitStatus(g.status || "", lang);
             const head = h("div", { class: "um-limit-head", tip: statusText || null },
               limitIconEl(g, 13),
@@ -1167,20 +1167,21 @@
                   h("span", { class: "um-dim" }, `· ${g.accounts.length} ▾`)),
                 statusText ? h("span", { class: `um-limit-status${g.failed ? " is-failed" : ""}` }, statusText) : null);
 
+              const orderedAccts = [...g.accounts].sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0));
+              const opensLeft = allCards.length > 1 && cardIdx >= Math.ceil(allCards.length / 2);
+              const popClass = `um-limit-hover-pop${allCards.length <= 1 ? " is-below" : (opensLeft ? " is-left" : " is-right")}`;
+
               return h("div", { class: "um-limit-card um-limit-card-multi" },
                 multiHead,
                 renderRows(g.rows, g.dim),
-                h("div", { class: "um-limit-hover-pop" },
-                  h("div", { class: "um-limit-head" },
-                    limitIconEl(g, 12),
-                    h("span", { class: "um-limit-name", style: { fontSize: "11px", color: "var(--muted-fg)" } }, g.name || g.providerId),
-                    h("span", { class: "um-limit-status" }, s("agyAccountsCount").replace("{n}", String(g.accounts.length)))),
+                h("div", { class: popClass },
                   h("div", { class: "um-limit-accounts" },
-                    g.accounts.map((a) => h("div", { class: `um-limit-acct${a.active ? " is-active" : ""}` },
+                    orderedAccts.map((a) => h("div", { class: `um-limit-acct${a.active ? " is-active" : ""}` },
                       h("div", { class: "um-limit-acct-head" },
+                        limitIconEl(g, 13),
                         h("span", { class: `um-limit-acct-dot${a.active ? " is-active" : ""}` }),
                         h("span", { class: "um-limit-acct-label" }, a.label),
-                        a.active ? h("span", { class: "um-limit-acct-tag" }, s("activeAccount")) : null),
+                        a.active ? h("span", { class: "um-limit-acct-tag" }, s("activeAccountNow")) : null),
                       a.failed
                         ? h("div", { style: { fontSize: "11px", color: "var(--destructive)" } }, `! ${localizeLimitStatus(a.status || "", lang)}`)
                         : renderRows(a.rows, a.dim))))));

@@ -17,6 +17,16 @@ const FORK_APP_NAMES = {
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// Chrome-style sizing: every tab gets the same width, shrinking from the
+// widest toward the narrowest as tabs are added; only past the narrowest does
+// the row scroll. Selecting a tab never changes its width.
+const TAB_MAX = 220;
+const TAB_MIN = 44;
+// Below this a tab shows only its icon (or, when active, its close button).
+const TAB_TINY = 72;
+// Room each slot keeps on both sides for the active tab's feet.
+const SLOT_PAD = 3;
+const FOOT = 9;
 
 function label(tab, lead, prompt, pendingApp) {
   const title = displayedTabTitle(tab, prompt);
@@ -252,7 +262,13 @@ export default class Tabs {
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
-    const narrowTab = tabWidth < 145;
+    const slotPad = compact ? 1 : SLOT_PAD;
+    const edge = compact ? 0 : FOOT - SLOT_PAD;
+    const each = Number.isFinite(tabWidth) && shown.length > 0
+      ? Math.floor((tabWidth - 2 * edge) / shown.length) - 2 * slotPad
+      : TAB_MAX;
+    const tabW = Math.max(TAB_MIN, Math.min(TAB_MAX, each));
+    const tiny = tabW < TAB_TINY;
 
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
@@ -272,10 +288,12 @@ export default class Tabs {
       const name = label(c, lead, prompts.get(c.id)?.title, pendingApp);
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
-      const squeeze = c.active && narrowTab;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
-        .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
-          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
+      const showClose = c.active && (tiny || tabW >= 96);
+      const showIcon = Boolean(program?.icon) && !(tiny && c.active);
+      const showName = !tiny || !program?.icon;
+      const tab = h_flex().id(`tab-${c.id}`).w(tabW).h(TAB_HEIGHT).px(tiny ? 6 : 12).gap(tiny ? 4 : 7).rounded_t(9).items_center()
+        .when(tiny, el => el.justify_center()).flex_none().overflow_hidden().text_size(12.5).tooltip(name)
+        .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium())
         .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
         .text_color(ink)
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -295,21 +313,21 @@ export default class Tabs {
               : { mod: "menu", kind: "popup", width: 200, at, props: { tab: "tab", target } });
           });
         })
-        .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
+        .when(showIcon, el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
-        .child(div().min_w(0).max_w(170).truncate().child(name))
-        .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
-        .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
+        .when(showName, el => el.child(div().flex_1().min_w(0).truncate().child(name)))
+        .when(!tiny && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
+        .when(!tiny && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .when(!tiny && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).flex_none().rounded(3).bg(t[c.status])))
+        .when(showClose, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
-        .when(c.active && !compact, el => el.px(9))
-        // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
+      // Every slot has the same padding; the active tab's feet hang into it and
+      // the neighbours' padding, so selecting never moves another tab.
+      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none().px(slotPad)
         .child(tab)
-        .when(c.active && !compact, el => el.child(foot("left").left(0)))
-        .when(c.active && !compact, el => el.child(foot("right").right(0)));
+        .when(c.active && !compact, el => el.child(foot("left").left(slotPad - FOOT)))
+        .when(c.active && !compact, el => el.child(foot("right").right(slotPad - FOOT)));
     };
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
@@ -340,6 +358,7 @@ export default class Tabs {
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
           .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
+          .px(edge)
           .children(shown.map(item)))
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()

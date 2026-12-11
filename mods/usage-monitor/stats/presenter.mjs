@@ -35,6 +35,7 @@ import { snapshotFromLedger } from "../ledger/query.mjs";
 import { getMeta, ledgerPathForStore, openLedger, setMeta } from "../ledger/schema.mjs";
 import { readSyncConfig } from "../ledger/sync.mjs";
 import { applyTimeZone, timeZoneInfo } from "../ledger/time-zone.mjs";
+import { summarizePlanAccounts } from "../limits/lib/account-cycle.js";
 
 function usage() {
   return [
@@ -569,9 +570,21 @@ export async function run(argv, environment = {}) {
   }
 
   if (command === "popover") {
-    const base = await loadLedgerSnapshot(storePath, home, { ingest: true });
+    const base = await loadLedgerSnapshot(storePath, home, {
+      ingest: true,
+      includePlanUsage: true,
+      liveLimits: dashboardOptions.liveLimits ?? null,
+      planMachine: "all",
+    });
+    const planUsage = base._planUsage ?? null;
+    delete base._planUsage;
     const snapshot = await withMachines(base, storePath);
-    const summary = { ...derivePopoverSummary(snapshot), zone };
+    const summary = {
+      ...derivePopoverSummary(snapshot),
+      includeCache: snapshot?.config?.includeCache !== false,
+      planAccounts: summarizePlanAccounts(planUsage),
+      zone,
+    };
     return { exitCode: 0, stdout: `${JSON.stringify(summary)}\n`, stderr: "" };
   }
 

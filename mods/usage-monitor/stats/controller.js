@@ -82,6 +82,7 @@ import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
 import { ago } from "../limits/lib/format.js";
 import { cardModel } from "../limits/lib/view.js";
+import { summarizePlanAccounts } from "../limits/lib/account-cycle.js";
 import { isApiQuota, quotaSections } from "../limits/lib/quota-groups.js";
 import { KEY_API_ACCOUNTS, apiVendorOf, removeApiAccount, saveApiAccount, setDefaultApiAccount, withApiAccounts } from "../limits/lib/api-accounts.js";
 import { limitsGroup, spendCard } from "../limits/ui/card.js";
@@ -93,6 +94,7 @@ import {
   providerKeyChanged,
   savedPrefs,
   states as limitStates,
+  statsState,
   syncStatusState,
   viewActions as limitViewActions,
 } from "../limits/actions.js";
@@ -621,10 +623,10 @@ export default class StatsController {
     this.projectMachineFilter = "all";
     this.agentMachineFilter = "all";
     this.modelMachineFilter = "all";
-    this.planMachineFilter = "all";
     this.planAccount = null;
-    this.plan7dIndex = 0;
-    this.planChartMode = null;
+    this.planSummaryTab = "peak_full";
+    this.plan7dIndex = null;
+    this.planCycleMenuOpen = false;
     this.planManualBusy = false;
     this.planRevision = 0;
     this.remote = new Map();
@@ -802,10 +804,32 @@ export default class StatsController {
           const acc = name.slice("plan.account.".length).trim();
           if (acc) {
             this.planAccount = acc;
-            this.plan7dIndex = 0;
-            this.planChartMode = null;
+            this.plan7dIndex = null;
+            this.planCycleMenuOpen = false;
             this.setSettingsView(false);
             this.jumpToSection("section:plans", commandCx);
+          }
+        } else if (name.startsWith("plan.tab.")) {
+          const tab = name.slice("plan.tab.".length).trim();
+          if (["peak_full", "avg_full", "avg_actual"].includes(tab)) {
+            this.planSummaryTab = tab;
+            this.plan7dIndex = null;
+            this.planCycleMenuOpen = false;
+            commandCx.notify();
+          }
+        } else if (name === "plan.cycle.none") {
+          this.plan7dIndex = null;
+          this.planCycleMenuOpen = false;
+          commandCx.notify();
+        } else if (name === "plan.cycle.menu.open" || name === "plan.cycle.menu.close") {
+          this.planCycleMenuOpen = name.endsWith(".open");
+          commandCx.notify();
+        } else if (name.startsWith("plan.cycle.")) {
+          const idx = Number.parseInt(name.slice("plan.cycle.".length), 10);
+          if (Number.isFinite(idx) && idx >= 0) {
+            this.plan7dIndex = idx;
+            this.planCycleMenuOpen = false;
+            commandCx.notify();
           }
         } else if (name.startsWith("jump.")) {
           const targetMap = {
@@ -1245,7 +1269,7 @@ export default class StatsController {
       heatmapMode: this.heatmapMode,
       modelMetric: this.modelMetric,
       modelMachine: this.modelMachineFilter ?? "all",
-      planMachine: this.planMachineFilter ?? "all",
+      planMachine: "all",
       planRevision: this.planRevision ?? 0,
       liveLimits: this.livePlanLimits(),
       projectMachine: this.projectMachineFilter ?? "all",
@@ -2767,7 +2791,6 @@ export default class StatsController {
   hasMachineSwitcher() {
     return this.machineList().length > 1
       || this.machineFilter !== "all"
-      || this.planMachineFilter !== "all"
       || this.projectMachineFilter !== "all"
       || this.agentMachineFilter !== "all"
       || this.modelMachineFilter !== "all";
@@ -2814,7 +2837,7 @@ export default class StatsController {
     if (derived.planUsage) {
       sections.push({
         key: "section:plans",
-        element: this.planUsageSection(c, derived.planUsage, showMachines, Boolean(config?.includeCache)),
+        element: this.planUsageSection(c, derived.planUsage, Boolean(config?.includeCache)),
       });
     }
 
@@ -3138,9 +3161,9 @@ export default class StatsController {
           clickCx.notify();
         },
         openAgent: (id, clickCx) => this.openAgent(id, clickCx),
-        logo: (model) => {
+        logo: (model, tintColor = null) => {
           const file = modelLogo(model);
-          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(tintColor || c.mutedForeground) : null;
         },
       }));
   }
@@ -3282,11 +3305,23 @@ export default class StatsController {
           clickCx.notify();
         },
         openProject: (key, clickCx) => this.openProject(key, clickCx),
-        logo: (model) => {
+        logo: (model, tintColor = null) => {
           const file = modelLogo(model);
-          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(tintColor || c.mutedForeground) : null;
         },
       }));
+  }
+
+  planAccountSummaries() {
+    const planUsage = this.data?.dashboard?.planUsage ?? null;
+    if (planUsage) {
+      if (this._planAccountsSource !== planUsage) {
+        this._planAccountsSource = planUsage;
+        this._planAccountsCache = summarizePlanAccounts(planUsage);
+      }
+      return this._planAccountsCache;
+    }
+    return statsState()?.planAccounts ?? [];
   }
 
   liveLimitsSection(c) {
@@ -3310,7 +3345,17 @@ export default class StatsController {
     const width = this.width || 960;
     const pagePad = (width < 620 ? G.md : width < 900 ? G.lg : G.xl) * 2;
     const containerW = Math.min(1180, Math.max(360, width - pagePad));
-    const panelCtx = { t, prefs, act: this.limitsAct, agyBusy: agyBusyState() };
+    const includeCache = this.data?.dashboard?.config?.includeCache !== undefined
+      ? Boolean(this.data.dashboard.config.includeCache)
+      : (statsState()?.includeCache !== false);
+    const panelCtx = {
+      t,
+      prefs,
+      act: this.limitsAct,
+      agyBusy: agyBusyState(),
+      planAccounts: this.planAccountSummaries(),
+      includeCache,
+    };
 
     return v_flex().w_full().gap(G.md)
       .child(this.sectionHeader(s("sectionLiveLimits"), c, null, foldId))
@@ -3318,23 +3363,41 @@ export default class StatsController {
         const count = cards.length;
         const gap = count >= 4 ? G.sm : G.md;
         const padX = count >= 4 ? 12 : 14;
-        const colW = (containerW - gap * (count - 1)) / count - padX * 2;
+        const cardOuterW = (containerW - gap * (count - 1)) / count;
+        const colW = cardOuterW - padX * 2;
         const barW = Math.max(40, Math.min(110, Math.round((colW - 116) * 0.55)));
+        const flyoutW = Math.max(320, Math.min(400, Math.round(cardOuterW)));
+        const flyoutH = Math.max(86, Math.round(this.dashLimitCardH?.[label] ?? 90));
         return v_flex().id(`ins-limits-${label}`).w_full().gap(G.sm)
           .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(s(label)))
           .child(h_flex().w_full().gap(gap).items_stretch()
-            .children(cards.map((g, cardIdx) => v_flex().id(`ins-limit-card-${g.providerId}`)
-              .flex_1().min_w(0).px(padX).py(12).rounded(R.card).bg(c.card).border_1().border_color(c.border)
-              .text_size(12).text_color(t.foreground)
-              .child(g.kind === "spend"
-                ? spendCard(g, t, lang, "dash-ul")
-                : limitsGroup(g, model.arrows, panelCtx, {
-                  barW,
-                  idPrefix: "dash-ul",
-                  hoverAnchor: cardIdx === cards.length - 1 ? "top_right" : "top_left",
-                  hoverWidth: 360,
-                  hoverBarW: 100,
-                })))));
+            .on_size_change((size) => {
+              const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+              const h = size.height / zoom;
+              if (!(h > 0)) return;
+              if (!this.dashLimitCardH) this.dashLimitCardH = {};
+              const prev = this.dashLimitCardH[label];
+              if (prev == null || Math.abs(prev - h) > 0.5) {
+                this.dashLimitCardH[label] = h;
+              }
+            })
+            .children(cards.map((g, cardIdx) => {
+              const opensLeft = count > 1 && cardIdx >= Math.ceil(count / 2);
+              const hoverAnchor = count <= 1 ? "top_right" : (opensLeft ? "right_center" : "left_center");
+              return v_flex().id(`ins-limit-card-${g.providerId}`)
+                .flex_1().min_w(0).px(padX).py(12).rounded(R.card).bg(c.card).border_1().border_color(c.border)
+                .text_size(12).text_color(t.foreground)
+                .child(g.kind === "spend"
+                  ? spendCard(g, t, lang, "dash-ul")
+                  : limitsGroup(g, model.arrows, panelCtx, {
+                    barW,
+                    idPrefix: "dash-ul",
+                    hoverAnchor,
+                    hoverWidth: flyoutW,
+                    hoverHeight: flyoutH,
+                    hoverBridgePad: padX + 10,
+                  }));
+            })));
       }));
   }
 
@@ -3407,12 +3470,11 @@ export default class StatsController {
     });
   }
 
-  planUsageSection(c, planUsage, showMachines, includeCache) {
+  planUsageSection(c, planUsage, includeCache) {
     const lang = this.lang();
     const s = tr(lang);
     const foldId = "section:plans";
-    const trailing = showMachines ? this.machineSwitcher(c, "plans") : null;
-    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionPlanUsage"), c, trailing, foldId);
+    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionPlanUsage"), c, null, foldId);
 
     const accounts = planUsage?.accounts ?? [];
     const selected = accounts.find((a) => a.id === this.planAccount) ?? accounts[0] ?? null;
@@ -3452,8 +3514,8 @@ export default class StatsController {
         .when(accountItems.length > 0, (el) => el.child(
           segmented("ins-plan-accounts", accountItems, selected?.id ?? "", (key, changeCx) => {
             this.planAccount = key;
-            this.plan7dIndex = 0;
-            this.planChartMode = null;
+            this.plan7dIndex = null;
+            this.planCycleMenuOpen = false;
             changeCx.notify();
           }, c),
         ))
@@ -3472,28 +3534,35 @@ export default class StatsController {
       ));
 
     return v_flex().w_full().gap(G.md)
-      .child(this.sectionHeader(s("sectionPlanUsage"), c, trailing, foldId))
+      .child(this.sectionHeader(s("sectionPlanUsage"), c, null, foldId))
       .child(toolbar)
       .child(planUsageBody(planUsage, {
         c,
         lang,
         width: this.width || 960,
         selectedAccount: selected?.id ?? null,
+        summaryTab: this.planSummaryTab,
         selected7dIndex: this.plan7dIndex,
-        chartMode: this.planChartMode,
+        cycleMenuOpen: this.planCycleMenuOpen,
         includeCache,
         manualBusy: this.planManualBusy,
-        logo: (model) => {
+        logo: (model, tintColor = null) => {
           const file = modelLogo(model);
-          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(tintColor || c.mutedForeground) : null;
+        },
+        onSelectSummaryTab: (tabId, clickCx) => {
+          this.planSummaryTab = tabId;
+          this.plan7dIndex = null;
+          this.planCycleMenuOpen = false;
+          clickCx.notify();
         },
         onSelect7d: (idx, clickCx) => {
           this.plan7dIndex = idx;
           clickCx.notify();
         },
-        onChangeChartMode: (mode, clickCx) => {
-          this.planChartMode = mode;
-          clickCx.notify();
+        onToggleCycleMenu: (open, changeCx) => {
+          this.planCycleMenuOpen = Boolean(open);
+          changeCx.notify();
         },
         onToggleManualExhausted: (spec, clickCx) => this.togglePlanManualExhausted(spec, clickCx),
       }));
@@ -3516,13 +3585,11 @@ export default class StatsController {
     const remotes = this.machineList().filter((machine) => machine?.name);
     const key = slot === "models"
       ? "modelMachineFilter"
-      : slot === "plans"
-        ? "planMachineFilter"
-        : slot === "projects"
-          ? "projectMachineFilter"
-          : slot === "agents"
-            ? "agentMachineFilter"
-            : "machineFilter";
+      : slot === "projects"
+        ? "projectMachineFilter"
+        : slot === "agents"
+          ? "agentMachineFilter"
+          : "machineFilter";
     const value = this[key] ?? "all";
     const items = [
       { key: "all", label: s("periodAll") },
@@ -3547,9 +3614,6 @@ export default class StatsController {
         this.agentSessionProject = "all";
       } else if (slot === "models") {
         this.leaderboardPage = 0;
-      } else if (slot === "plans") {
-        this.plan7dIndex = 0;
-        this.planChartMode = null;
       }
       this.scheduleDashboard(pickCx, { force: true });
       pickCx.notify();

@@ -58,11 +58,15 @@ sidebar footer height so their top borders form one continuous line, with a
   **Stats**. A centered `Limits | Stats` segmented control in the footer also
   switches views manually, alongside quick buttons to open the full Usage
   Monitor tab, refresh readings, or open the unified Settings view.
-- **Popover Stats**: shows a 2×2 summary grid (Total tokens, Requests, Total
-  cost, Cache hit rate), a stacked `Top models` bar chart with built-in
-  `Tokens` / `Requests` / `Cost` switcher, and a `Today` / `Week` / `Month` /
-  `All` period bar below (plus combined / per-machine switching when multiple
-  machines are synced).
+- **Popover Stats**: from the top, a combined / per-machine switch (when
+  multiple machines are synced), a stacked `Top models` bar chart with built-in
+  `Tokens` / `Requests` / `Cost` switcher, one row of summary tiles (Total
+  tokens, Requests, Total cost, Cache hit rate), and a `Today` / `Week` /
+  `Month` / `All` period bar.
+- **macOS menu-bar window**: the same panel read from the top down, the
+  reverse of the bottom-bar popover: the `Limits | Stats` switcher and buttons
+  at the top, the quota sections in the reverse of their Settings order, and
+  Stats as period bar, summary tiles, chart, then machine switch.
 - **Unified Usage Monitor tab**: opened from the popover (`Open Usage Monitor`
   / gear button) or command palette (`usage-monitor` with
   `props: { mode: "tab", view: "dashboard" | "settings" }`). One single tab
@@ -76,19 +80,25 @@ sidebar footer height so their top borders form one continuous line, with a
     switcher when multiple machines are present, keeping every angle cleanly
     separated on one scrollable page:
     - **Limits** (`section:subscriptions`): foldable live quota cards.
-    - **Plan Analysis** (`section:plans`): per-account 2×2 native GPU vector
-      visual analytics studio for Claude Code, Codex, and Antigravity
-      subscriptions (`Claude`, `Codex`, and individual Antigravity accounts).
-      Uses only 7-day cycles reaching ≥ 80% quota usage (or manually marked
-      exhausted) for capacity calibration and estimation: a concentric
-      effort-segmented ring gauge (with 80% qualification tick and inner
-      cache-hit ring) paired with a shared-axis 3-bar comparison of actual 7d
-      usage, current-mix expected full capacity (7d + 5h), and primary
-      model×effort benchmark capacity; an adaptive gradient/hatched column chart
-      switching between 7d ≥80% cycles and triggered 5h windows inside the
-      selected cycle; a GPU cubic-Bezier Sankey flow diagram from models to
-      native English thinking effort levels; and a synchronized single-use
-      capacity & diverging `1.0×` value-efficiency chart.
+    - **Plans** (`section:plans`): account-wide (all machines combined, no
+      per-machine switcher) 2-band native GPU vector visual analytics studio
+      for Claude Code, Codex, and Antigravity subscriptions (`Claude`, `Codex`,
+      and individual Antigravity accounts).
+      Band 1 spans full width with a direct-labeled 7-day cycle timeline
+      (unified actual-token pills, diagonal-hatched full-capacity headroom,
+      inline Y-axis dashed 7d calibration baseline, recorded `%` crowns, and
+      click-to-select cycle switching). Band 2 (`Usage breakdown`) pairs a left
+      3-card stat-tab stack (`Peak full`, `Avg full`, `Avg usage` — each
+      highlighting its 7d tokens plus top model, thinking effort, and observed
+      usage share `%`) with a full-height synchronized GPU
+      cubic-Bezier Sankey flow (`Model → Thinking Effort`), while the
+      historical 7d cycle selector aligns flush to the top-left of the right
+      panel and daily pace, `1×` baseline reference, and mix-rate badge sit on
+      the far right (synced bidirectionally with Band 1 bars). Only each
+      subscription's native models (Anthropic
+      Claude, OpenAI Codex, Google Gemini) are counted; third-party or proxy
+      models such as DeepSeek run through Claude Code or Codex are strictly
+      excluded.
     - **Overview** (`section:stats`): Lifetime KPIs, Tokens History heatmap
       (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, selected-day
       breakdown), and a 3-column aligned summary band (`Model Distribution` ·
@@ -170,11 +180,12 @@ sidebar footer height so their top borders form one continuous line, with a
   terminals, when available. Codex titles are read from the local session and do not
   require changing Codex settings. Other supported agents publish display
   text as a Herdr core terminal label. The pane header, forked from
-  `sheet-pane` at the same release, shows the agent, its status and the
-  message preview on the left. On the right, one slot shows the path and
-  branch (capped in width) and, while the pointer is over the header, swaps
-  them for the split, zoom and close buttons. Tabs show no working spinner;
-  the pane header and the Agents list carry it.
+  `sheet-pane` at the same release, shows the agent, attention badges
+  (`Needs you` and `done`), and the message preview on the left, without a
+  working spinner. On the right, one slot shows the path and branch (capped
+  in width) and, while the pointer is over the header, swaps them for the
+  split, zoom and close buttons. Running tabs and the Agents list carry the
+  working spinner.
 - The independent Session Fork mod provides a Tab context menu for Space
   Sidebar and a command palette action for the selected Tab in any layout.
   The profile binds the same action to `Cmd+Shift+F` on macOS or
@@ -228,8 +239,9 @@ sidebar footer height so their top borders form one continuous line, with a
     Settings view. The dashboard and popover group readings by quota source.
     The Usage Monitor tab pins its title, actions and settings tabs while the
     content scrolls; the hover popover keeps one height across Limits and
-    Stats, with Stats filters (period, machine) at its top and one row of KPI
-    tiles. The dashboard header and limit cards show the time since the last
+    Stats, with the machine switch at its top, one row of KPI tiles under
+    the chart, and the period switch at its bottom; the menu-bar window shows
+    it in reverse. The dashboard header and limit cards show the time since the last
     update. Balances sit on the card's header line. The token history card holds the selected day's
     breakdown; the model metric switch sits with the model filters. Stats and
     Model usage each have their own machine switch (All, This computer, each

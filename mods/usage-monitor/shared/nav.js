@@ -6,6 +6,9 @@ export const KEY_NAV = "usage-monitor.nav";
 export const KEY_MENUBAR = "herdr.menubar";
 export const KEY_MENUBAR_SIZE = "herdr.menubar.size";
 export const KEY_MENUBAR_WINDOW = "herdr.menubar.window";
+// Written by the host when the menu-bar popup opens: `{ flyoutSide }`, the
+// side facing the screen's center, where the popup grows for a side flyout.
+export const KEY_MENUBAR_POPUP = "herdr.menubar.popup";
 export const TAB_NAME = "Usage Monitor";
 
 /**

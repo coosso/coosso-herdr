@@ -47,7 +47,7 @@ export const divider = (t) => div().w(1).h(14).bg(t.border).flex_none();
 export const rule = (t) => div().h(1).bg(t.border).flex_none();
 
 export function iconButton({ id, icon, label, enabled, onClick }, t) {
-  return div().id(id).size(24).rounded(5).flex().items_center().justify_center().tooltip(label)
+  return div().id(id).size(24).rounded(5).flex().items_center().justify_center()
     .when(enabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)))
     .child(svg(modIcon(icon)).size(14).text_color(enabled ? t.muted : t.dim));
 }

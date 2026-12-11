@@ -162,21 +162,25 @@ export async function setStatsTimeZone(timeZone) {
   }
 }
 
-export async function readStatsUsage() {
+export async function readStatsUsage(liveLimits = null) {
   try {
     const nodeBin = await resolveNodeBinary();
     const store = `${ledgerDataDir()}/stats.json`;
+    const args = [
+      "--no-warnings",
+      helperPath("stats/presenter.mjs"),
+      "popover",
+      "--store",
+      store,
+      "--home",
+      home(),
+    ];
+    if (liveLimits && Object.keys(liveLimits).length > 0) {
+      args.push("--options", JSON.stringify({ liveLimits }));
+    }
     const result = await exec(
       nodeBin,
-      [
-        "--no-warnings",
-        helperPath("stats/presenter.mjs"),
-        "popover",
-        "--store",
-        store,
-        "--home",
-        home(),
-      ],
+      args,
       { timeout: STATS_HELPER_DEADLINE_MS },
     );
     if (result.code !== 0 || !result.stdout.trim()) return null;

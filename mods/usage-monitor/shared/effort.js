@@ -29,16 +29,16 @@ const EFFORT_LABELS = Object.freeze({
 });
 
 const EFFORT_COLORS = Object.freeze({
-  off: "#64748b",
-  minimal: "#94a3b8",
-  low: "#22c55e",
-  medium: "#3b82f6",
-  high: "#f59e0b",
-  xhigh: "#f97316",
-  max: "#ec4899",
-  ultra: "#a855f7",
-  thinking: "#06b6d4",
-  unspecified: "#71717a",
+  off: "#526071",
+  minimal: "#6b7a8f",
+  low: "#8492a6",
+  medium: "#22b8cf",
+  high: "#528bff",
+  xhigh: "#c94ce0",
+  max: "#ff5e2b",
+  ultra: "#f42b4e",
+  thinking: "#22b8cf",
+  unspecified: "#646c7a",
 });
 
 const ALIAS_MAP = Object.freeze({

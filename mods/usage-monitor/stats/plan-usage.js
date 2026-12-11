@@ -14,9 +14,28 @@ export const FIVE_HOUR_MS = 5 * 3600 * 1000;
 export const SEVEN_DAY_MS = 7 * 86400 * 1000;
 export const MIN_ESTIMATOR_REQUESTS = 15;
 export const MIN_ESTIMATOR_TOKENS = 100_000;
-export const MIN_7D_ANALYSIS_PCT = 80;
+// Cycles below this peak are too noisy to extrapolate; above it, shrinkage toward the
+// account's calibrated budget (SHRINKAGE_PRIOR_PCT) absorbs the remaining error.
+export const MIN_7D_ANALYSIS_PCT = 30;
 const SHRINKAGE_PRIOR_PCT = 20;
 const RECENCY_HALF_LIFE_DAYS = 45;
+const MIN_BASELINE_RATE_REQUESTS = 5;
+
+// Canonical native English thinking effort columns per provider.
+// Any extra explicit effort observed on the account (e.g. Max/Ultra on Codex) is appended in rank order.
+export const PROVIDER_EFFORT_LEVELS = Object.freeze({
+  claude: ["low", "medium", "high", "max"],
+  codex: ["low", "medium", "high", "xhigh"],
+  agy: ["low", "medium", "high", "xhigh"],
+});
+
+// The 1.0× reference combo per provider: every model × effort rate is its average
+// quota units per request divided by this combo's.
+export const BASELINE_COMBOS = Object.freeze({
+  claude: { modelRe: /opus/i, effort: "medium" },
+  codex: { modelRe: /(?:^|[-_.])sol(?:$|[-_.])/i, effort: "low" },
+  agy: { modelRe: /neon/i, effort: "xhigh" },
+});
 
 export const PLAN_ACCOUNTS = Object.freeze([
   { id: "claude", providerGroup: "claude", harness: "claude", name: "Claude Code", defaultPool: "default" },
@@ -87,15 +106,37 @@ export function eventQuotaUnits(ev) {
   return ((inp * 1.5) + (out * 12) + (cr * 0.15) + (cw * 2.0)) / 1_000_000;
 }
 
+const THIRD_PARTY_VENDOR_RE = /(?:deepseek|openrouter|bedrock|vertex|azure|together|fireworks|groq|ollama|lmstudio|vllm|zhipu|chatglm|\bglm[-_.]?\d|qwen|qwq|kimi|moonshot|minimax|doubao|bytedance|volcengine|baidu|ernie|stepfun|baichuan|mistral|mixtral|codestral|devstral|llama|grok|xai|cohere|perplexity|synthetic|^unknown$)/i;
+const CLAUDE_PLAN_MODEL_RE = /^(?:claude(?:[-_.\s]|$)|(?:opus|sonnet|haiku|fable|mythos)(?:[-_.\s]?\d|[-_.\s]|$))/i;
+const CODEX_PLAN_MODEL_RE = /^(?:gpt[-_.]?\d|codex(?:[-_.]|$)|o[1-9](?:[-_.]|$)|chatgpt(?:[-_.]|$))/i;
+const AGY_GEMINI_MODEL_RE = /^(?:gemini|gemma)(?:[-_.\s]|$)/i;
+
+function stripAllowedVendorPrefix(model, allowedPrefix) {
+  const raw = String(model || "").trim().toLowerCase();
+  if (!raw) return null;
+  const slash = raw.indexOf("/");
+  if (slash > 0) {
+    const prefix = raw.slice(0, slash);
+    if (prefix !== allowedPrefix) return null;
+    return raw.slice(slash + 1).trim();
+  }
+  return raw;
+}
+
 export function classifyEventPool(ev) {
   const harness = String(ev?.harness || "").toLowerCase();
   const provider = String(ev?.provider || "").toLowerCase();
-  const model = String(ev?.model || "").toLowerCase();
+  const rawModel = String(ev?.model || "").trim().toLowerCase();
   const rawAcc = String(ev?.accountId || "").trim();
 
+  if (!rawModel || THIRD_PARTY_VENDOR_RE.test(rawModel) || (provider && THIRD_PARTY_VENDOR_RE.test(provider))) {
+    return null;
+  }
+
   if (harness === "claude") {
-    const isPlanModel = provider === "anthropic" || /claude|opus|sonnet|haiku|fable|mythos/.test(model);
-    if (!isPlanModel) return null;
+    if (provider && provider !== "anthropic") return null;
+    const base = stripAllowedVendorPrefix(rawModel, "anthropic");
+    if (!base || !CLAUDE_PLAN_MODEL_RE.test(base)) return null;
     const accountId = rawAcc && (rawAcc === "claude" || rawAcc.startsWith("claude:") || rawAcc.startsWith("claude-"))
       ? rawAcc
       : "claude";
@@ -103,8 +144,9 @@ export function classifyEventPool(ev) {
   }
 
   if (harness === "codex") {
-    const isPlanModel = provider === "openai" || /gpt|codex|^o[1-9](?:[-.]|$)/.test(model);
-    if (!isPlanModel) return null;
+    if (provider && provider !== "openai") return null;
+    const base = stripAllowedVendorPrefix(rawModel, "openai");
+    if (!base || !CODEX_PLAN_MODEL_RE.test(base)) return null;
     const accountId = rawAcc && (rawAcc === "codex" || rawAcc.startsWith("codex:") || rawAcc.startsWith("codex-"))
       ? rawAcc
       : "codex";
@@ -112,8 +154,9 @@ export function classifyEventPool(ev) {
   }
 
   if (harness === "antigravity" || harness === "agy") {
-    const isGemini = provider === "google" || /^gemini|^gemma/.test(model);
-    if (!isGemini) return null;
+    if (provider && provider !== "google") return null;
+    const base = stripAllowedVendorPrefix(rawModel, "google");
+    if (!base || !AGY_GEMINI_MODEL_RE.test(base)) return null;
     let accountId = "agy";
     if (rawAcc) {
       if (rawAcc === "agy" || rawAcc.startsWith("agy:") || rawAcc.startsWith("agy-")) {
@@ -152,9 +195,16 @@ function addEventToBucket(bucket, ev, units) {
 function coalesceSnapshots(snapshots, durationMs) {
   if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
   const jitterMs = durationMs >= SEVEN_DAY_MS ? 30 * 60 * 1000 : 5 * 60 * 1000;
+  // Rows split by a detected reset share a reset time but carry their own start/end.
+  // Order among them: the closed default-start row, then explicit starts, then readings
+  // with neither (in-memory live ones), which join the open cycle.
+  const startKey = (s) => {
+    if (Number(s?.startedAtMs) > 0) return Number(s.startedAtMs);
+    return Number(s?.endedAtMs) > 0 ? -Infinity : Infinity;
+  };
   const sorted = [...snapshots]
     .filter((s) => Number.isFinite(Number(s?.resetsAtMs)) && Number(s.resetsAtMs) > 0)
-    .sort((a, b) => Number(a.resetsAtMs) - Number(b.resetsAtMs));
+    .sort((a, b) => Number(a.resetsAtMs) - Number(b.resetsAtMs) || startKey(a) - startKey(b));
 
   const merged = [];
   for (const s of sorted) {
@@ -166,9 +216,15 @@ function coalesceSnapshots(snapshots, durationMs) {
     const plan = String(s.plan || "");
     const source = String(s.source || "live");
     const isManual = source === "manual";
+    const startedAtMs = Number(s.startedAtMs) > 0 ? Math.floor(Number(s.startedAtMs)) : null;
+    const endedAtMs = Number(s.endedAtMs) > 0 ? Math.floor(Number(s.endedAtMs)) : null;
 
     const prev = merged.at(-1);
-    if (prev && Math.abs(resetsAtMs - prev.resetsAtMs) <= jitterMs) {
+    const sameCycle = prev
+      && Math.abs(resetsAtMs - prev.resetsAtMs) <= jitterMs
+      && !prev.closed
+      && (startedAtMs === prev.startedAtMs || (startedAtMs === null && endedAtMs === null));
+    if (sameCycle) {
       if (observedAtMs >= prev.observedAtMs) {
         prev.resetsAtMs = resetsAtMs;
         prev.observedAtMs = observedAtMs;
@@ -182,12 +238,25 @@ function coalesceSnapshots(snapshots, durationMs) {
       prev.hasManual = prev.hasManual || isManual;
       if (plan && !prev.plan) prev.plan = plan;
       if (source === "live" || prev.source === "manual") prev.source = source === "live" ? "live" : prev.source;
+      if (startedAtMs !== null && prev.startedAtMs === null) {
+        prev.startedAtMs = startedAtMs;
+        prev.startMs = startedAtMs;
+      }
+      if (endedAtMs !== null) {
+        prev.closed = true;
+        prev.endMs = endedAtMs;
+      } else if (!prev.closed) {
+        prev.endMs = prev.resetsAtMs;
+      }
+      if (prev.startedAtMs === null) prev.startMs = prev.resetsAtMs - durationMs;
       prev.snapshotCount += 1;
     } else {
       merged.push({
         resetsAtMs,
-        startMs: resetsAtMs - durationMs,
-        endMs: resetsAtMs,
+        startedAtMs,
+        closed: endedAtMs !== null,
+        startMs: startedAtMs ?? resetsAtMs - durationMs,
+        endMs: endedAtMs ?? resetsAtMs,
         observedAtMs,
         peakObservedAtMs: observedAtMs,
         peakPercent: peakPct,
@@ -199,6 +268,17 @@ function coalesceSnapshots(snapshots, durationMs) {
         snapshotCount: 1,
         telemetry: "measured",
       });
+    }
+  }
+  // One reset ends a cycle and starts the next, so cycles never overlap. A new window
+  // starting before the previous one's reset time means that one was reset early: it
+  // ends where the new one starts (reset time minus duration is exact for the new one).
+  merged.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  for (let i = 1; i < merged.length; i += 1) {
+    const prev = merged[i - 1];
+    if (prev.endMs > merged[i].startMs) {
+      prev.endMs = Math.max(prev.startMs, merged[i].startMs);
+      prev.closed = true;
     }
   }
   return merged;
@@ -567,6 +647,8 @@ function buildPoolModelEfforts(poolEvents, cal5h, cal7d) {
       && entry.tokens >= MIN_ESTIMATOR_TOKENS;
     const tpu = entry.weightedUnits > 0 ? entry.tokens / entry.weightedUnits : 0;
     const npu = entry.weightedUnits > 0 ? entry.nonCacheTokens / entry.weightedUnits : 0;
+    const reqs = Math.max(1, entry.requests);
+    const totalIn = entry.input + entry.cacheRead + entry.cacheWrite;
     map.set(entry.key, {
       key: entry.key,
       model: entry.model,
@@ -578,6 +660,9 @@ function buildPoolModelEfforts(poolEvents, cal5h, cal7d) {
       eligible,
       tokensPerUnit: tpu,
       nonCachePerUnit: npu,
+      avgInputPerReq: Math.round(totalIn / reqs),
+      avgOutputPerReq: Math.round(entry.output / reqs),
+      cacheHitRate: totalIn > 0 ? entry.cacheRead / totalIn : 0,
       valueRatio: poolTokensPerUnit > 0 ? tpu / poolTokensPerUnit : 1,
       valueRatioNonCache: poolNonCachePerUnit > 0 ? npu / poolNonCachePerUnit : 1,
     });
@@ -585,7 +670,73 @@ function buildPoolModelEfforts(poolEvents, cal5h, cal7d) {
   return { map, poolTokensPerUnit, poolNonCachePerUnit };
 }
 
-function enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData) {
+// The most-used model matching the provider's baseline combo, or null when it has too
+// few requests to be a stable reference.
+export function baselineStatsFrom(events, providerGroup) {
+  const spec = BASELINE_COMBOS[providerGroup];
+  if (!spec || !events?.length) return null;
+  const byModel = new Map();
+  for (const ev of events) {
+    if (ev._effort !== spec.effort || !spec.modelRe.test(ev._baseModel)) continue;
+    let b = byModel.get(ev._baseModel);
+    if (!b) {
+      b = { model: ev._baseModel, effort: spec.effort, ...emptyTotals() };
+      byModel.set(ev._baseModel, b);
+    }
+    addEventToBucket(b, ev, ev._units);
+  }
+  const best = [...byModel.values()].sort((a, b) => b.requests - a.requests)[0];
+  if (!best || best.requests < MIN_ESTIMATOR_REQUESTS || best.weightedUnits <= 0) return null;
+  const reqs = Math.max(1, best.requests);
+  const totalIn = best.input + best.cacheRead + best.cacheWrite;
+  return {
+    model: best.model,
+    effort: best.effort,
+    requests: best.requests,
+    unitsPerReq: best.weightedUnits / best.requests,
+    tokensPerUnit: best.tokens / best.weightedUnits,
+    nonCachePerUnit: best.nonCacheTokens / best.weightedUnits,
+    avgInputPerReq: Math.round(totalIn / reqs),
+    avgOutputPerReq: Math.round(best.output / reqs),
+    cacheHitRate: totalIn > 0 ? best.cacheRead / totalIn : 0,
+  };
+}
+
+const unitsPerReq = (b) => (b && b.requests > 0 && b.weightedUnits > 0 ? b.weightedUnits / b.requests : null);
+
+function applyBaselineRates(w7, baseline, accountModelData, budget7dUnits, budget5hUnits) {
+  if (!baseline) {
+    w7.baseline = null;
+    w7.mixRate = null;
+    for (const m of w7.models ?? []) m.baselineRate = null;
+    return;
+  }
+  const ref = baseline.unitsPerReq;
+  const mixUpr = unitsPerReq(w7.actual);
+  w7.mixRate = mixUpr !== null ? mixUpr / ref : null;
+  const scale = (budget, perUnit) => (budget && budget > 0 ? Math.round(budget * perUnit) : null);
+  w7.baseline = {
+    model: baseline.model,
+    effort: baseline.effort,
+    source: baseline.source,
+    requests: baseline.requests,
+    est7dTokens: scale(budget7dUnits, baseline.tokensPerUnit),
+    est7dNonCache: scale(budget7dUnits, baseline.nonCachePerUnit),
+    est7dRequests: scale(budget7dUnits, 1 / ref),
+    est5hTokens: scale(budget5hUnits, baseline.tokensPerUnit),
+    est5hNonCache: scale(budget5hUnits, baseline.nonCachePerUnit),
+  };
+  for (const m of w7.models ?? []) {
+    // Account-wide history is steadier than one week; fall back to the week alone.
+    const row = accountModelData.map.get(m.key);
+    const upr = row && row.requests >= MIN_BASELINE_RATE_REQUESTS
+      ? row.weightedUnits / row.requests
+      : (m.requests >= MIN_BASELINE_RATE_REQUESTS ? unitsPerReq(m) : null);
+    m.baselineRate = upr !== null ? upr / ref : null;
+  }
+}
+
+function enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData, baseline = null, accountModelData = poolModelData) {
   let cycleCount = 0;
   let exhaustedCount = 0;
   let peakTokens = 0;
@@ -746,6 +897,146 @@ function enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData) {
       m.valueRatioNonCache = null;
     }
   }
+
+  applyBaselineRates(w7, baseline, accountModelData, budget7dUnits, budget5hUnits);
+
+  // Build deduplicated selectable benchmark options for this 7d cycle:
+  // 1) Cycle's most-used explicit combo (marked `isPrimary`, default selected)
+  // 2) Other eligible combos used in this cycle
+  // 3) Account-wide qualified combos (so early-week cycles can still compare all known combos)
+  // 4) Provider 1.0× baseline combo (if not already present)
+  const baselineKey = baseline ? `${baseline.model}::${baseline.effort}` : null;
+  const primaryKey = w7.primaryBenchmark ? `${w7.primaryBenchmark.model}::${w7.primaryBenchmark.effort}` : null;
+  const refUpr = baseline?.unitsPerReq ?? null;
+  const benchMap = new Map();
+  const winModelByKey = new Map((w7.models ?? []).map((m) => [m.key, m]));
+
+  const pushBench = (item) => {
+    if (!item || !item.key || benchMap.has(item.key)) return;
+    benchMap.set(item.key, item);
+  };
+
+  if (w7.primaryBenchmark && primaryKey) {
+    const mRow = winModelByKey.get(primaryKey);
+    const accRow = accountModelData.map.get(primaryKey);
+    pushBench({
+      key: primaryKey,
+      model: w7.primaryBenchmark.model,
+      effort: w7.primaryBenchmark.effort,
+      isPrimary: true,
+      isBaseline: primaryKey === baselineKey,
+      source: "window",
+      cycleTokens: w7.primaryBenchmark.tokens,
+      cycleRequests: w7.primaryBenchmark.requests,
+      accountRequests: accRow?.requests ?? w7.primaryBenchmark.requests,
+      est7dTokens: w7.primaryBenchmark.est7dTokens,
+      est7dNonCache: w7.primaryBenchmark.est7dNonCache,
+      est7dRequests: w7.primaryBenchmark.est7dRequests,
+      est5hTokens: w7.primaryBenchmark.est5hTokens,
+      est5hNonCache: w7.primaryBenchmark.est5hNonCache,
+      est5hRequests: w7.primaryBenchmark.est5hRequests,
+      baselineRate: primaryKey === baselineKey ? 1 : (mRow?.baselineRate ?? null),
+      avgInputPerReq: w7.primaryBenchmark.avgInputPerReq,
+      avgOutputPerReq: w7.primaryBenchmark.avgOutputPerReq,
+      cacheHitRate: w7.primaryBenchmark.cacheHitRate,
+    });
+  }
+
+  for (const m of [...(w7.models ?? [])].sort((a, b) => b.tokens - a.tokens || b.requests - a.requests)) {
+    if (!m || m.effort === "unspecified" || benchMap.has(m.key)) continue;
+    if (!m.eligible && !Number.isFinite(m.baselineRate)) continue;
+    const accRow = accountModelData.map.get(m.key);
+    const useWinProfile = m.estimateSource === "window" || !accRow;
+    const reqs = Math.max(1, m.requests);
+    const totalIn = m.input + m.cacheRead + m.cacheWrite;
+    pushBench({
+      key: m.key,
+      model: m.model,
+      effort: m.effort,
+      isPrimary: false,
+      isBaseline: m.key === baselineKey,
+      source: m.estimateSource === "window" ? "window" : "account",
+      cycleTokens: m.tokens,
+      cycleRequests: m.requests,
+      accountRequests: accRow?.requests ?? m.requests,
+      est7dTokens: m.est7d?.tokens ?? null,
+      est7dNonCache: m.est7d?.nonCacheTokens ?? null,
+      est7dRequests: m.est7d?.requests ?? null,
+      est5hTokens: m.est5h?.tokens ?? null,
+      est5hNonCache: m.est5h?.nonCacheTokens ?? null,
+      est5hRequests: m.est5h?.requests ?? null,
+      baselineRate: m.key === baselineKey ? 1 : (Number.isFinite(m.baselineRate) ? m.baselineRate : null),
+      avgInputPerReq: useWinProfile ? Math.round(totalIn / reqs) : accRow.avgInputPerReq,
+      avgOutputPerReq: useWinProfile ? Math.round(m.output / reqs) : accRow.avgOutputPerReq,
+      cacheHitRate: useWinProfile ? (totalIn > 0 ? m.cacheRead / totalIn : 0) : accRow.cacheHitRate,
+    });
+  }
+
+  const accRows = [...accountModelData.map.values()]
+    .filter((r) => r.eligible && r.effort !== "unspecified" && r.weightedUnits > 0 && !benchMap.has(r.key))
+    .sort((a, b) => b.requests - a.requests || b.tokens - a.tokens);
+
+  // Reserve a slot for the provider 1.0× baseline so it is never truncated out of the top 8.
+  const maxBench = 8;
+  const needBaselineSlot = Boolean(w7.baseline && baseline && baselineKey && !benchMap.has(baselineKey));
+  const accLimit = needBaselineSlot ? maxBench - 1 : maxBench;
+
+  for (const r of accRows) {
+    if (benchMap.size >= accLimit) break;
+    const f7 = budget7dUnits && budget7dUnits > 0 ? budget7dUnits / r.weightedUnits : null;
+    const f5 = budget5hUnits && budget5hUnits > 0 ? budget5hUnits / r.weightedUnits : null;
+    const upr = r.requests >= MIN_BASELINE_RATE_REQUESTS ? r.weightedUnits / r.requests : null;
+    pushBench({
+      key: r.key,
+      model: r.model,
+      effort: r.effort,
+      isPrimary: false,
+      isBaseline: r.key === baselineKey,
+      source: "account",
+      cycleTokens: 0,
+      cycleRequests: 0,
+      accountRequests: r.requests,
+      est7dTokens: f7 !== null ? Math.round(r.tokens * f7) : null,
+      est7dNonCache: f7 !== null ? Math.round(r.nonCacheTokens * f7) : null,
+      est7dRequests: f7 !== null ? Math.max(1, Math.round(r.requests * f7)) : null,
+      est5hTokens: f5 !== null ? Math.round(r.tokens * f5) : null,
+      est5hNonCache: f5 !== null ? Math.round(r.nonCacheTokens * f5) : null,
+      est5hRequests: f5 !== null ? Math.max(1, Math.round(r.requests * f5)) : null,
+      baselineRate: r.key === baselineKey ? 1 : (refUpr && upr !== null ? upr / refUpr : null),
+      avgInputPerReq: r.avgInputPerReq,
+      avgOutputPerReq: r.avgOutputPerReq,
+      cacheHitRate: r.cacheHitRate,
+    });
+  }
+
+  if (w7.baseline && baseline && baselineKey && !benchMap.has(baselineKey)) {
+    const f5Req = (budget5hUnits && budget5hUnits > 0 && baseline.unitsPerReq > 0)
+      ? Math.max(1, Math.round(budget5hUnits / baseline.unitsPerReq))
+      : null;
+    pushBench({
+      key: baselineKey,
+      model: w7.baseline.model,
+      effort: w7.baseline.effort,
+      isPrimary: false,
+      isBaseline: true,
+      source: w7.baseline.source,
+      cycleTokens: 0,
+      cycleRequests: 0,
+      accountRequests: w7.baseline.requests,
+      est7dTokens: w7.baseline.est7dTokens,
+      est7dNonCache: w7.baseline.est7dNonCache,
+      est7dRequests: w7.baseline.est7dRequests,
+      est5hTokens: w7.baseline.est5hTokens,
+      est5hNonCache: w7.baseline.est5hNonCache,
+      est5hRequests: f5Req,
+      baselineRate: 1,
+      avgInputPerReq: baseline.avgInputPerReq,
+      avgOutputPerReq: baseline.avgOutputPerReq,
+      cacheHitRate: baseline.cacheHitRate,
+    });
+  }
+
+  w7.benchmarks = [...benchMap.values()].slice(0, maxBench);
 }
 
 function pushLiveWindows(out, { accountId, harness, windows, observedAtMs, plan }) {
@@ -842,6 +1133,537 @@ function liveLimitSnapshotsFrom(liveLimits) {
   return out;
 }
 
+function buildModelEffortMatrix(accountModelData, providerGroup, cal7d, cal5h, baseline) {
+  const canonical = PROVIDER_EFFORT_LEVELS[providerGroup] ?? ["low", "medium", "high"];
+  const effortSet = new Set(canonical);
+  const byModel = new Map();
+  const baselineKey = baseline ? `${baseline.model}::${baseline.effort}` : null;
+  const refUpr = baseline?.unitsPerReq ?? null;
+
+  let mostUsedKey = null;
+  let mostUsedTokens = -1;
+
+  for (const row of accountModelData?.map?.values() ?? []) {
+    if (!row || !row.model || row.effort === "unspecified") continue;
+    let mEntry = byModel.get(row.model);
+    if (!mEntry) {
+      mEntry = { model: row.model, totalTokens: 0, totalRequests: 0, hasQualifiedCell: false, byEffort: new Map() };
+      byModel.set(row.model, mEntry);
+    }
+    mEntry.totalTokens += row.tokens;
+    mEntry.totalRequests += row.requests;
+    mEntry.byEffort.set(row.effort, row);
+    if (row.requests >= MIN_BASELINE_RATE_REQUESTS && row.weightedUnits > 0) {
+      mEntry.hasQualifiedCell = true;
+      effortSet.add(row.effort);
+      if (row.tokens > mostUsedTokens) {
+        mostUsedTokens = row.tokens;
+        mostUsedKey = row.key;
+      }
+    }
+  }
+
+  const effortColumns = [...effortSet].sort((a, b) => effortRank(a) - effortRank(b));
+  const budget7dUnits = cal7d?.calibrated && cal7d.fullUnits > 0 ? cal7d.fullUnits : null;
+  const budget5hUnits = cal5h?.calibrated && cal5h.fullUnits > 0 ? cal5h.fullUnits : null;
+
+  const allModels = [...byModel.values()].sort(
+    (a, b) => b.totalTokens - a.totalTokens || b.totalRequests - a.totalRequests || a.model.localeCompare(b.model),
+  );
+  const qualifiedModels = allModels.filter((m) => m.hasQualifiedCell);
+  const keptModels = qualifiedModels.length > 0 ? qualifiedModels : allModels;
+
+  const models = keptModels.map((m) => {
+    const cells = effortColumns.map((effort) => {
+      const key = `${m.model}::${effort}`;
+      const row = m.byEffort.get(effort) ?? null;
+      const hasData = Boolean(row && row.requests >= MIN_BASELINE_RATE_REQUESTS && row.weightedUnits > 0);
+      if (!hasData) {
+        return {
+          key,
+          effort,
+          hasData: false,
+          requests: row?.requests ?? 0,
+          tokens: row?.tokens ?? 0,
+          nonCacheTokens: row?.nonCacheTokens ?? 0,
+          est7dTokens: null,
+          est7dNonCache: null,
+          est5hTokens: null,
+          est5hNonCache: null,
+          baselineRate: null,
+          avgInputPerReq: 0,
+          avgOutputPerReq: 0,
+          cacheHitRate: 0,
+          isBaseline: key === baselineKey,
+          isMostUsed: false,
+        };
+      }
+      const upr = row.weightedUnits / row.requests;
+      const baselineRate = key === baselineKey ? 1 : (refUpr ? upr / refUpr : null);
+      return {
+        key,
+        effort,
+        hasData: true,
+        requests: row.requests,
+        tokens: row.tokens,
+        nonCacheTokens: row.nonCacheTokens,
+        est7dTokens: budget7dUnits !== null ? Math.round(budget7dUnits * row.tokensPerUnit) : null,
+        est7dNonCache: budget7dUnits !== null ? Math.round(budget7dUnits * row.nonCachePerUnit) : null,
+        est5hTokens: budget5hUnits !== null ? Math.round(budget5hUnits * row.tokensPerUnit) : null,
+        est5hNonCache: budget5hUnits !== null ? Math.round(budget5hUnits * row.nonCachePerUnit) : null,
+        baselineRate,
+        avgInputPerReq: row.avgInputPerReq,
+        avgOutputPerReq: row.avgOutputPerReq,
+        cacheHitRate: row.cacheHitRate,
+        isBaseline: key === baselineKey,
+        isMostUsed: key === mostUsedKey,
+      };
+    });
+    return {
+      model: m.model,
+      totalTokens: m.totalTokens,
+      totalRequests: m.totalRequests,
+      cells,
+    };
+  });
+
+  return { effortColumns, models };
+}
+
+function buildAggregateView(mode, cycles, {
+  scaleTokens,
+  scaleNonCache,
+  totalCycles,
+  cal5h,
+  cal7d,
+  baseline,
+  refFull = null,
+}) {
+  if (!Array.isArray(cycles) || cycles.length === 0) return null;
+  const n = cycles.length;
+  let startMs = Infinity;
+  let endMs = 0;
+
+  let sumTokens = 0;
+  let sumNonCache = 0;
+  let sumInput = 0;
+  let sumOutput = 0;
+  let sumCacheRead = 0;
+  let sumCacheWrite = 0;
+  let sumReasoning = 0;
+  let sumCost = 0;
+  let sumRequests = 0;
+  let sumWeightedUnits = 0;
+
+  let sumFhCycles = 0;
+  let sumFhExhausted = 0;
+  let sumFhPeakTok = 0;
+  let sumFhPeakNC = 0;
+  let sumFhWinTok = 0;
+  let sumFhWinNC = 0;
+  let maxFhPeakTok = 0;
+  let maxFhPeakNC = 0;
+  let sumPct = 0;
+  let pctCount = 0;
+
+  const modelMap = new Map();
+  const effortMap = new Map();
+
+  for (const w of cycles) {
+    if (w.startMs < startMs) startMs = w.startMs;
+    if (w.endMs > endMs) endMs = w.endMs;
+    const sc = scaleTokens(w);
+    const scNC = scaleNonCache(w, sc);
+
+    sumTokens += (w.actual.tokens ?? 0) * sc;
+    sumNonCache += (w.actual.nonCacheTokens ?? 0) * scNC;
+    sumInput += (w.actual.input ?? 0) * scNC;
+    sumOutput += (w.actual.output ?? 0) * scNC;
+    sumCacheRead += (w.actual.cacheRead ?? 0) * sc;
+    sumCacheWrite += (w.actual.cacheWrite ?? 0) * sc;
+    sumReasoning += (w.actual.reasoning ?? 0) * scNC;
+    sumCost += (w.actual.cost ?? 0) * sc;
+    sumRequests += (w.actual.requests ?? 0) * sc;
+    sumWeightedUnits += (w.actual.weightedUnits ?? 0) * sc;
+
+    const fh = w.fiveHourStats ?? {};
+    const fhCnt = fh.cycleCount ?? 0;
+    sumFhCycles += fhCnt;
+    sumFhExhausted += fh.exhaustedCount ?? 0;
+    sumFhPeakTok += fh.peakTokens ?? 0;
+    sumFhPeakNC += fh.peakNonCache ?? 0;
+    sumFhWinTok += (fh.avgTokens ?? 0) * fhCnt;
+    sumFhWinNC += (fh.avgNonCache ?? 0) * fhCnt;
+    if ((fh.peakTokens ?? 0) > maxFhPeakTok) maxFhPeakTok = fh.peakTokens ?? 0;
+    if ((fh.peakNonCache ?? 0) > maxFhPeakNC) maxFhPeakNC = fh.peakNonCache ?? 0;
+
+    if (w.exhausted) {
+      sumPct += 100;
+      pctCount += 1;
+    } else if (w.peakPercent !== null && Number.isFinite(w.peakPercent)) {
+      sumPct += w.peakPercent;
+      pctCount += 1;
+    }
+
+    for (const m of w.models ?? []) {
+      const key = m.key || `${m.model}::${m.effort}`;
+      let entry = modelMap.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          model: m.model,
+          effort: m.effort,
+          tokens: 0,
+          nonCacheTokens: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          reasoning: 0,
+          cost: 0,
+          requests: 0,
+          weightedUnits: 0,
+        };
+        modelMap.set(key, entry);
+      }
+      entry.tokens += (m.tokens ?? 0) * sc;
+      entry.nonCacheTokens += (m.nonCacheTokens ?? 0) * scNC;
+      entry.input += (m.input ?? 0) * scNC;
+      entry.output += (m.output ?? 0) * scNC;
+      entry.cacheRead += (m.cacheRead ?? 0) * sc;
+      entry.cacheWrite += (m.cacheWrite ?? 0) * sc;
+      entry.reasoning += (m.reasoning ?? 0) * scNC;
+      entry.cost += (m.cost ?? 0) * sc;
+      entry.requests += (m.requests ?? 0) * sc;
+      entry.weightedUnits += (m.weightedUnits ?? 0) * sc;
+
+      let eff = effortMap.get(m.effort);
+      if (!eff) {
+        eff = { effort: m.effort, tokens: 0, nonCacheTokens: 0, requests: 0 };
+        effortMap.set(m.effort, eff);
+      }
+      eff.tokens += (m.tokens ?? 0) * sc;
+      eff.nonCacheTokens += (m.nonCacheTokens ?? 0) * scNC;
+      eff.requests += (m.requests ?? 0) * sc;
+    }
+  }
+
+  const avgTok = Math.round(sumTokens / n);
+  const avgNC = Math.round(sumNonCache / n);
+  const avgUnits = sumWeightedUnits / n;
+  const avgReqs = Math.max(0, Math.round(sumRequests / n));
+
+  const actual = {
+    tokens: avgTok,
+    nonCacheTokens: avgNC,
+    input: Math.round(sumInput / n),
+    output: Math.round(sumOutput / n),
+    cacheRead: Math.round(sumCacheRead / n),
+    cacheWrite: Math.round(sumCacheWrite / n),
+    reasoning: Math.round(sumReasoning / n),
+    cost: sumCost / n,
+    requests: avgReqs,
+    weightedUnits: avgUnits,
+  };
+
+  const models = [...modelMap.values()]
+    .map((m) => ({
+      key: m.key,
+      model: m.model,
+      effort: m.effort,
+      tokens: Math.round(m.tokens / n),
+      nonCacheTokens: Math.round(m.nonCacheTokens / n),
+      input: Math.round(m.input / n),
+      output: Math.round(m.output / n),
+      cacheRead: Math.round(m.cacheRead / n),
+      cacheWrite: Math.round(m.cacheWrite / n),
+      reasoning: Math.round(m.reasoning / n),
+      cost: m.cost / n,
+      requests: Math.max(1, Math.round(m.requests / n)),
+      weightedUnits: m.weightedUnits / n,
+      tokenShare: avgTok > 0 ? (m.tokens / n) / avgTok : 0,
+    }))
+    .filter((m) => m.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+
+  const efforts = [...effortMap.values()]
+    .map((e) => ({
+      effort: e.effort,
+      tokens: Math.round(e.tokens / n),
+      nonCacheTokens: Math.round(e.nonCacheTokens / n),
+      requests: Math.max(1, Math.round(e.requests / n)),
+      tokenShare: avgTok > 0 ? (e.tokens / n) / avgTok : 0,
+    }))
+    .filter((e) => e.tokens > 0)
+    .sort((a, b) => effortRank(a.effort) - effortRank(b.effort));
+
+  let derivedFullTokens = null;
+  let derivedFullNonCache = null;
+  if (cal5h?.calibrated && cal5h.fullUnits > 0 && avgUnits > 0) {
+    const f5 = cal5h.fullUnits / avgUnits;
+    derivedFullTokens = Math.round(avgTok * f5);
+    derivedFullNonCache = Math.round(avgNC * f5);
+  } else if (cal5h?.calibrated) {
+    derivedFullTokens = cal5h.fullTokens;
+    derivedFullNonCache = cal5h.fullNonCache;
+  }
+
+  const estimatedFull = mode === "avg_full"
+    ? { tokens: avgTok, nonCacheTokens: avgNC, cost: actual.cost, units: avgUnits, exact: true }
+    : (refFull
+      ? { tokens: refFull.actual.tokens, nonCacheTokens: refFull.actual.nonCacheTokens, cost: refFull.actual.cost, units: refFull.actual.weightedUnits, exact: false }
+      : (cal7d?.calibrated ? { tokens: cal7d.fullTokens, nonCacheTokens: cal7d.fullNonCache, cost: cal7d.fullUnits, units: cal7d.fullUnits, exact: false } : null));
+
+  const budget7dUnits = mode === "avg_full"
+    ? (avgUnits > 0 ? avgUnits : (cal7d?.calibrated ? cal7d.fullUnits : null))
+    : (estimatedFull?.units ?? (cal7d?.calibrated ? cal7d.fullUnits : null));
+  const budget5hUnits = cal5h?.calibrated && cal5h.fullUnits > 0 ? cal5h.fullUnits : null;
+
+  const explicitModels = models.filter((m) => m.effort !== "unspecified" && m.weightedUnits > 0);
+  const primary = (explicitModels.length > 0 ? explicitModels : models.filter((m) => m.weightedUnits > 0))[0] ?? null;
+  let primaryBenchmark = null;
+  if (primary && primary.weightedUnits > 0) {
+    const f7 = budget7dUnits && budget7dUnits > 0 ? budget7dUnits / primary.weightedUnits : null;
+    const f5 = budget5hUnits && budget5hUnits > 0 ? budget5hUnits / primary.weightedUnits : null;
+    const totalIn = primary.input + primary.cacheRead + primary.cacheWrite;
+    primaryBenchmark = {
+      model: primary.model,
+      effort: primary.effort,
+      requests: primary.requests,
+      tokens: primary.tokens,
+      nonCacheTokens: primary.nonCacheTokens,
+      tokenShare: primary.tokenShare,
+      cacheHitRate: totalIn > 0 ? primary.cacheRead / totalIn : 0,
+      est7dTokens: f7 !== null ? Math.round(primary.tokens * f7) : null,
+      est7dNonCache: f7 !== null ? Math.round(primary.nonCacheTokens * f7) : null,
+      est5hTokens: f5 !== null ? Math.round(primary.tokens * f5) : null,
+      est5hNonCache: f5 !== null ? Math.round(primary.nonCacheTokens * f5) : null,
+    };
+  }
+
+  const mixRate = baseline?.unitsPerReq > 0 && avgReqs > 0 && avgUnits > 0
+    ? (avgUnits / avgReqs) / baseline.unitsPerReq
+    : null;
+
+  const peakPercent = mode === "avg_full"
+    ? 100
+    : (estimatedFull?.tokens > 0
+      ? Math.min(100, Math.round((avgTok / estimatedFull.tokens) * 100))
+      : (pctCount > 0 ? Math.round(sumPct / pctCount) : null));
+
+  return {
+    mode,
+    sourceKind: "aggregate",
+    sampleCount: n,
+    totalCycles,
+    startMs: Number.isFinite(startMs) ? startMs : 0,
+    endMs,
+    peakPercent,
+    exhausted: mode === "avg_full",
+    manualExhausted: false,
+    actual,
+    estimatedFull,
+    primaryBenchmark,
+    baseline: baseline ? { model: baseline.model, effort: baseline.effort, source: baseline.source, requests: baseline.requests } : null,
+    mixRate,
+    fiveHourStats: {
+      cycleCount: Math.round((sumFhCycles / n) * 10) / 10,
+      exhaustedCount: Math.round((sumFhExhausted / n) * 10) / 10,
+      peakTokens: Math.round(sumFhPeakTok / n),
+      peakNonCache: Math.round(sumFhPeakNC / n),
+      avgTokens: sumFhCycles > 0 ? Math.round(sumFhWinTok / sumFhCycles) : 0,
+      avgNonCache: sumFhCycles > 0 ? Math.round(sumFhWinNC / sumFhCycles) : 0,
+      maxPeakTokens: maxFhPeakTok,
+      maxPeakNonCache: maxFhPeakNC,
+      derivedFullTokens,
+      derivedFullNonCache,
+      windows: cycles
+        .slice()
+        .sort((a, b) => a.startMs - b.startMs)
+        .map((w) => ({
+          startMs: w.startMs,
+          endMs: w.endMs,
+          tokens: mode === "avg_full" ? (w.estimatedFull?.tokens ?? w.actual.tokens) : w.actual.tokens,
+          nonCacheTokens: mode === "avg_full" ? (w.estimatedFull?.nonCacheTokens ?? w.actual.nonCacheTokens) : w.actual.nonCacheTokens,
+          exhausted: Boolean(w.exhausted),
+          peakPercent: w.peakPercent,
+        })),
+    },
+    models,
+    efforts,
+  };
+}
+
+/**
+ * All-time cycle figures for one pool, taken over every 7d window rather than
+ * the visible slice: lifetime tokens, cycle count, and the busiest cycle.
+ */
+function poolCycleStats(poolEvents, windows7dAll) {
+  let tokens = 0;
+  let nonCacheTokens = 0;
+  for (const ev of poolEvents) {
+    tokens += ev._tokens;
+    nonCacheTokens += (ev.input ?? 0) + (ev.output ?? 0);
+  }
+  let peakTokens = 0;
+  let peakNonCacheTokens = 0;
+  let sinceMs = null;
+  for (const w of windows7dAll) {
+    peakTokens = Math.max(peakTokens, w.actual?.tokens ?? 0);
+    peakNonCacheTokens = Math.max(peakNonCacheTokens, w.actual?.nonCacheTokens ?? 0);
+    if (Number.isFinite(w.startMs) && (sinceMs == null || w.startMs < sinceMs)) sinceMs = w.startMs;
+  }
+  return {
+    cycles: windows7dAll.length,
+    tokens,
+    nonCacheTokens,
+    peakTokens,
+    peakNonCacheTokens,
+    sinceMs,
+  };
+}
+
+function buildSummaryViews(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData) {
+  if (!Array.isArray(windows7dAll) || windows7dAll.length === 0) {
+    return { peakFull: null, avgFull: null, avgActual: null };
+  }
+  for (const w of windows7dAll) {
+    if (!w.fiveHourStats) {
+      enrich7dWindow(w, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+    }
+  }
+
+  const pickMax = (list) => [...list].sort(
+    (a, b) => (b.actual.tokens - a.actual.tokens) || ((b.peakPercent ?? -1) - (a.peakPercent ?? -1)) || (b.endMs - a.endMs),
+  )[0] ?? null;
+
+  const exhausted = windows7dAll.filter((w) => w.exhausted && w.actual.tokens > 0);
+  const nearFull = windows7dAll.filter((w) => w.peakPercent !== null && w.peakPercent >= 80 && w.actual.tokens > 0);
+  const qualified = windows7dAll.filter((w) => w.qualified && w.actual.tokens > 0);
+  const nonEmpty = windows7dAll.filter((w) => w.actual.tokens > 0);
+
+  let peakKind = "max_observed";
+  let peakChosen = null;
+  if (exhausted.length > 0) {
+    peakKind = "exhausted";
+    peakChosen = pickMax(exhausted);
+  } else if (nearFull.length > 0) {
+    peakKind = "near_full";
+    peakChosen = pickMax(nearFull);
+  } else if (qualified.length > 0) {
+    peakKind = "qualified";
+    peakChosen = pickMax(qualified);
+  } else {
+    peakChosen = pickMax(nonEmpty) ?? windows7dAll[0];
+  }
+
+  const peakFull = peakChosen ? {
+    mode: "peak_full",
+    sourceKind: peakKind,
+    sampleCount: 1,
+    totalCycles: windows7dAll.length,
+    startMs: peakChosen.startMs,
+    endMs: peakChosen.endMs,
+    peakPercent: peakChosen.exhausted ? 100 : peakChosen.peakPercent,
+    exhausted: Boolean(peakChosen.exhausted),
+    manualExhausted: Boolean(peakChosen.manualExhausted),
+    actual: peakChosen.actual,
+    estimatedFull: peakChosen.estimatedFull ?? null,
+    primaryBenchmark: peakChosen.primaryBenchmark ?? null,
+    baseline: peakChosen.baseline ?? null,
+    mixRate: peakChosen.mixRate ?? null,
+    fiveHourStats: peakChosen.fiveHourStats ?? {},
+    models: peakChosen.models ?? [],
+    efforts: peakChosen.efforts ?? [],
+  } : null;
+
+  // Avg Full: prefer >=2 qualified (>=30%) cycles when available; otherwise average across all
+  // substantive cycles (>=5% of peak actual volume) that carry a calibrated full-cycle estimate,
+  // avoiding distortion from tiny 1-session bootstrap weeks.
+  const withEst = windows7dAll.filter((w) => w.actual.tokens > 0 && w.estimatedFull?.tokens > 0);
+  const maxActual = Math.max(0, ...windows7dAll.map((w) => w.actual.tokens ?? 0));
+  const qualEst = withEst.filter((w) => w.qualified);
+  const substEst = withEst.filter((w) => w.actual.tokens >= maxActual * 0.05);
+  const avgFullPool = qualEst.length >= 2
+    ? qualEst
+    : (substEst.length > 0 ? substEst : (withEst.length > 0 ? withEst : nonEmpty));
+
+  const avgFull = buildAggregateView("avg_full", avgFullPool, {
+    scaleTokens: (w) => (w.actual.tokens > 0 && w.estimatedFull?.tokens > 0 ? w.estimatedFull.tokens / w.actual.tokens : 1),
+    scaleNonCache: (w, sc) => (w.actual.nonCacheTokens > 0 && w.estimatedFull?.nonCacheTokens > 0 ? w.estimatedFull.nonCacheTokens / w.actual.nonCacheTokens : sc),
+    totalCycles: windows7dAll.length,
+    cal5h,
+    cal7d,
+    baseline,
+  });
+
+  const avgActualPool = nonEmpty.length > 0 ? nonEmpty : windows7dAll;
+  const avgActual = buildAggregateView("avg_actual", avgActualPool, {
+    scaleTokens: () => 1,
+    scaleNonCache: () => 1,
+    totalCycles: windows7dAll.length,
+    cal5h,
+    cal7d,
+    baseline,
+    refFull: avgFull,
+  });
+
+  return { peakFull, avgFull, avgActual };
+}
+
+function pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData) {
+  if (!Array.isArray(windows7dAll) || windows7dAll.length === 0) return null;
+  const pickMax = (list) => [...list].sort(
+    (a, b) => (b.actual.tokens - a.actual.tokens) || ((b.peakPercent ?? -1) - (a.peakPercent ?? -1)) || (b.endMs - a.endMs),
+  )[0] ?? null;
+
+  const exhausted = windows7dAll.filter((w) => w.exhausted && w.actual.tokens > 0);
+  const nearFull = windows7dAll.filter((w) => w.peakPercent !== null && w.peakPercent >= 80 && w.actual.tokens > 0);
+  const qualified = windows7dAll.filter((w) => w.qualified && w.actual.tokens > 0);
+  const nonEmpty = windows7dAll.filter((w) => w.actual.tokens > 0);
+
+  let kind = "max_observed";
+  let chosen = null;
+  if (exhausted.length > 0) {
+    kind = "exhausted";
+    chosen = pickMax(exhausted);
+  } else if (nearFull.length > 0) {
+    kind = "near_full";
+    chosen = pickMax(nearFull);
+  } else if (qualified.length > 0) {
+    kind = "qualified";
+    chosen = pickMax(qualified);
+  } else {
+    chosen = pickMax(nonEmpty) ?? windows7dAll[0];
+  }
+  if (!chosen) return null;
+
+  if (!chosen.fiveHourStats) {
+    enrich7dWindow(chosen, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+  }
+  const fh = chosen.fiveHourStats ?? {};
+  return {
+    kind,
+    startMs: chosen.startMs,
+    endMs: chosen.endMs,
+    peakPercent: chosen.exhausted ? 100 : chosen.peakPercent,
+    exhausted: Boolean(chosen.exhausted),
+    manualExhausted: Boolean(chosen.manualExhausted),
+    actual: chosen.actual,
+    efforts: chosen.efforts ?? [],
+    estimatedFull: chosen.estimatedFull ?? null,
+    mixRate: chosen.mixRate ?? null,
+    fiveHourStats: {
+      cycleCount: fh.cycleCount ?? 0,
+      exhaustedCount: fh.exhaustedCount ?? 0,
+      peakTokens: fh.peakTokens ?? 0,
+      peakNonCache: fh.peakNonCache ?? 0,
+      derivedFullTokens: fh.derivedFullTokens ?? null,
+      derivedFullNonCache: fh.derivedFullNonCache ?? null,
+    },
+  };
+}
+
 export function derivePlanUsage({
   events = [],
   snapshots = [],
@@ -919,8 +1741,19 @@ export function derivePlanUsage({
     list.push(ev);
   }
 
-  for (const list of eventsByAccountPool.values()) {
+  const eventsByGroup = new Map();
+  for (const [apKey, list] of eventsByAccountPool) {
     list.sort((a, b) => a.tsMs - b.tsMs);
+    const group = discoveredAccounts.get(apKey.slice(0, apKey.lastIndexOf("::")))?.providerGroup;
+    if (!group) continue;
+    if (!eventsByGroup.has(group)) eventsByGroup.set(group, []);
+    eventsByGroup.get(group).push(...list);
+  }
+  // Provider-wide fallback for accounts that rarely use the baseline combo themselves.
+  const groupBaselines = new Map();
+  for (const [group, list] of eventsByGroup) {
+    const b = baselineStatsFrom(list, group);
+    if (b) groupBaselines.set(group, { ...b, source: "provider" });
   }
 
   const allSnapshots = [...(snapshots ?? []), ...liveLimitSnapshotsFrom(liveLimits)];
@@ -983,13 +1816,12 @@ export function derivePlanUsage({
       const qualified7d = windows7dAll.filter((w7) => w7.qualified);
 
       const cal7d = calibrateSpanBudget(windows7dAll, nowMs, { minPercent: MIN_7D_ANALYSIS_PCT });
-      let cal5h = emptyCalibration();
-      if (cal7d.calibrated) {
-        const cal5hStrict = calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 50 });
-        cal5h = cal5hStrict.calibrated
-          ? cal5hStrict
-          : calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 5 });
-      }
+      // 5h windows calibrate on their own: an account can fill 5h windows long before
+      // any 7d cycle gets far enough.
+      const cal5hStrict = calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 50 });
+      const cal5h = cal5hStrict.calibrated
+        ? cal5hStrict
+        : calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 5 });
 
       applyCycleEstimates(windows5hAll, cal5h);
       applyCycleEstimates(windows7dAll, cal7d, { requireMinPercent: MIN_7D_ANALYSIS_PCT });
@@ -998,13 +1830,23 @@ export function derivePlanUsage({
         ? poolEvents.filter((ev) => qualified7d.some((w7) => ev.tsMs >= w7.startMs && ev.tsMs <= w7.endMs))
         : [];
       const poolModelData = buildPoolModelEfforts(qualifiedEvents, cal5h, cal7d);
+      const accountModelData = buildPoolModelEfforts(poolEvents, cal5h, cal7d);
+      const ownBaseline = baselineStatsFrom(poolEvents, meta.providerGroup);
+      const baseline = ownBaseline
+        ? { ...ownBaseline, source: "account" }
+        : (groupBaselines.get(meta.providerGroup) ?? null);
 
-      const visible7d = (qualified7d.length > 0 ? qualified7d : windows7dAll).slice(0, max7dWindows);
+      // Every cycle is shown; only qualified ones calibrate the full-cycle budget.
+      const visible7d = windows7dAll.slice(0, max7dWindows);
       for (const w7 of visible7d) {
-        enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData);
+        enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
       }
 
+      const cycleStats = poolCycleStats(poolEvents, windows7dAll);
       const current5h = windows5hAll.find((w) => w.isCurrent) ?? windows5hAll[0] ?? null;
+      const summaryViews = buildSummaryViews(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+      const peakFullCycle = pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+      const modelMatrix = buildModelEffortMatrix(accountModelData, meta.providerGroup, cal7d, cal5h, baseline);
 
       pools[poolId] = {
         poolId,
@@ -1013,7 +1855,12 @@ export function derivePlanUsage({
         qualified7dCount: qualified7d.length,
         hasQualified7d: qualified7d.length > 0,
         total7dCount: windows7dAll.length,
+        cycleStats,
         latest5h: current5h,
+        peakFullCycle,
+        summaryViews,
+        modelMatrix,
+        baseline: baseline ? { model: baseline.model, effort: baseline.effort, source: baseline.source, requests: baseline.requests } : null,
         calibration: {
           "5h": cal5h,
           "7d": cal7d,

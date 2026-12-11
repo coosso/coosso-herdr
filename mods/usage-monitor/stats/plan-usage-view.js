@@ -1,20 +1,18 @@
 // Native GPU Vector Visual Analytics Studio for Account Plan Usage Analysis
 // (Claude Code, Codex, Antigravity).
 //
-// 2×2 Cockpit built with GPUI `PathBuilder`, `Background.linear_gradient`, and
+// 2-Band Cockpit built with GPUI `PathBuilder`, `Background.linear_gradient`, and
 // `Background.pattern_slash`:
-// - Top-Left:  Concentric Effort-Segmented Ring Gauge (with 80% notch & inner cache-hit ring)
-//              paired with a Shared-Axis 3-Bar Bullet Comparison (Actual vs Current Mix vs Primary Benchmark).
-// - Top-Right: Adaptive Gradient + Pattern-Slash Column Chart (`7d ≥80% Cycles` ⇄ `5h Windows inside 7d`)
-//              with dashed capacity baseline & click-to-select cycle switching.
-// - Bot-Left:  GPU Cubic-Bezier Sankey / Alluvial Flow Diagram (`Model ──▶ Thinking Effort`).
-// - Bot-Right: Synchronized Single-Use Capacity + Diverging Value-Efficiency (`1.0×` centerline) Chart.
+// - Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline (click any bar to inspect cycle).
+// - Band 2 (Full Width): Unified Usage Breakdown Studio:
+//     - Left Rail: 3 clickable Stat-Tab Cards (`Peak full` / `Avg full` / `Avg usage`) showing
+//       core 7d tokens, effort-segmented bars, 5h estimates, and costs at a glance.
+//     - Right Panel: Synchronized GPU Cubic-Bezier Sankey Flow (`Model ──▶ Thinking Effort`),
+//       plus a Historical 7d Cycle Picker.
 import { Background, PathBuilder, div } from "gpui-kit";
-import { Button, h_flex, v_flex } from "gpui-base";
+import { Button, Popover, h_flex, v_flex } from "gpui-base";
 import {
-  clockAt,
   dayKeyAt,
-  dayLabel,
   formatCompact,
   formatCost,
   formatInt,
@@ -22,35 +20,30 @@ import {
 import { G, H, R, T, card, mutedText } from "./ui.js";
 import { sharePct } from "./viz.js";
 import { effortColor, effortLabel, effortRank } from "../shared/effort.js";
-import { agentColor } from "../shared/chart.js";
+import { agentColor, modelColorMap } from "../shared/chart.js";
+import { MIN_7D_ANALYSIS_PCT } from "./plan-usage.js";
 import { formatTooltipNumber, modelDisplayName, tr } from "../shared/i18n.js";
 
-const RING_SIZE = 146;
-const RING_CX = RING_SIZE / 2;
-const RING_CY = RING_SIZE / 2;
-const OUTER_R = 58;
-const OUTER_W = 11;
-const INNER_R = 44;
-const INNER_W = 3;
-
-const COL_CHART_H = 148;
-const SANKEY_H = 176;
+const HERO_CHART_H = 108;
+const HERO_TOP_PAD = 28;
+const HERO_DRAW_H = HERO_CHART_H - HERO_TOP_PAD;
+const UNIFIED_CARD_H = 96;
+const CARD_GAP = 6;
+const BODY_FIXED_H = UNIFIED_CARD_H * 3 + CARD_GAP * 2; // 300px exact
 const MINOR_SHARE_THRESHOLD = 0.005;
 
 const AMBER = "#d99b26";
 const EST_COLOR = "#f59e0b";
-const BENCH_COLOR = "#14b8a6";
 const EMERALD = "#22c55e";
-const CYAN = "#06b6d4";
+
+const pctCoord = (v) => `${Math.max(0, Math.min(100, v)).toFixed(3)}%`;
+const tint = (hex, alpha) => `${String(hex || "#888888").slice(0, 7)}${alpha}`;
 
 function trueCacheHitRate(obj) {
   if (!obj) return 0;
   const totalIn = (obj.input ?? 0) + (obj.cacheRead ?? 0) + (obj.cacheWrite ?? 0);
   return totalIn > 0 ? (obj.cacheRead ?? 0) / totalIn : 0;
 }
-
-const pctCoord = (v) => `${Math.max(0, Math.min(100, v)).toFixed(3)}%`;
-const tint = (hex, alpha) => `${String(hex || "#888888").slice(0, 7)}${alpha}`;
 
 function pickTokens(obj, includeCache) {
   if (!obj) return 0;
@@ -96,39 +89,34 @@ function statusColor(win, c, accent) {
   return c.mutedForeground;
 }
 
-function tintedPill(label, color, { dot = false } = {}) {
+function rateTone(ratio, c) {
+  if (!Number.isFinite(ratio) || ratio <= 0) return c.dim;
+  const diff = Math.log2(ratio);
+  if (diff >= 0.03) return EST_COLOR;
+  if (diff <= -0.03) return EMERALD;
+  return c.mutedForeground;
+}
+
+function tintedPill(label, color, { dot = false, truncate = false } = {}) {
   return h_flex().items_center().gap(5).px(7).py(2).rounded_full()
+    .when(truncate, (el) => el.min_w(0))
     .bg(tint(color, "1c")).border_1().border_color(tint(color, "50"))
-    .when(dot, (el) => el.child(div().size(5).rounded_full().bg(color)))
-    .child(div().text_size(T.label).font_semibold().text_color(color).whitespace_nowrap().child(label));
+    .when(dot, (el) => el.child(div().size(5).flex_none().rounded_full().bg(color)))
+    .child(div().text_size(T.label).font_semibold().text_color(color)
+      .when(truncate, (el) => el.min_w(0).truncate())
+      .when(!truncate, (el) => el.whitespace_nowrap())
+      .child(label));
+}
+
+function microTag(label, color) {
+  return div().px(4).py(0.5).rounded_full()
+    .bg(tint(color, "1e")).border_1().border_color(tint(color, "55"))
+    .text_size(8).font_semibold().text_color(color).whitespace_nowrap()
+    .child(label);
 }
 
 // ---------------------------------------------------------------------------
 // GPU Vector Geometry Helpers (PathBuilder + Background)
-
-function buildArcStrokePath(cx, cy, r, startDeg, endDeg, strokeWidth) {
-  const span = endDeg - startDeg;
-  if (span <= 0.3) return null;
-  const steps = Math.max(3, Math.ceil(span / 4));
-  const pb = PathBuilder.stroke(strokeWidth);
-  for (let i = 0; i <= steps; i += 1) {
-    const deg = startDeg + (span * i) / steps;
-    const rad = (deg * Math.PI) / 180;
-    const x = cx + r * Math.cos(rad);
-    const y = cy + r * Math.sin(rad);
-    if (i === 0) pb.move_to(x, y);
-    else pb.line_to(x, y);
-  }
-  return pb.build();
-}
-
-function buildRadialTickPath(cx, cy, rInner, rOuter, deg, strokeWidth) {
-  const rad = (deg * Math.PI) / 180;
-  return PathBuilder.stroke(strokeWidth)
-    .move_to(cx + rInner * Math.cos(rad), cy + rInner * Math.sin(rad))
-    .line_to(cx + rOuter * Math.cos(rad), cy + rOuter * Math.sin(rad))
-    .build();
-}
 
 function buildPctRectPath(x0Pct, y0Pct, x1Pct, y1Pct) {
   if (x1Pct <= x0Pct || y1Pct <= y0Pct) return null;
@@ -141,19 +129,11 @@ function buildPctRectPath(x0Pct, y0Pct, x1Pct, y1Pct) {
     .build();
 }
 
-function buildDashedHLinePath(yPct, dash = [4, 4], strokeWidth = 1.25) {
+function buildDashedHLinePath(yPct, dash = [5, 4], strokeWidth = 1.35) {
   return PathBuilder.stroke(strokeWidth)
     .dash_array(dash)
     .move_to("0%", pctCoord(yPct))
     .line_to("100%", pctCoord(yPct))
-    .build();
-}
-
-function buildDashedVLinePath(xPct, dash = [3, 3], strokeWidth = 1.1) {
-  return PathBuilder.stroke(strokeWidth)
-    .dash_array(dash)
-    .move_to(pctCoord(xPct), "0%")
-    .line_to(pctCoord(xPct), "100%")
     .build();
 }
 
@@ -170,491 +150,449 @@ function buildSankeyRibbonPath(x0, yL0, yL1, x1, yR0, yR1) {
 }
 
 // ---------------------------------------------------------------------------
-// Chart 1 (Top-Left): Concentric Effort-Segmented Ring Gauge + Shared-Axis Bullet Scale
+// Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline
 
-function concentricRingGauge(account, win7d, ctx) {
-  const { c, lang, includeCache } = ctx;
+function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
+  const { c, lang, includeCache, width = 960, onSelect7d } = ctx;
   const s = tr(lang);
   const accent = agentColor(account.harness);
-  const actTok = pickTokens(win7d.actual, includeCache);
-  const pctNum = win7d.exhausted
-    ? 100
-    : (win7d.peakPercent !== null ? win7d.peakPercent : null);
-  const totalSweep = pctNum !== null ? Math.max(8, (Math.min(100, pctNum) / 100) * 360) : 360;
+  const cal7d = pool.calibration?.["7d"] ?? {};
 
-  const effList = (win7d.efforts ?? [])
-    .map((e) => ({
-      effort: e.effort,
-      tok: pickTokens(e, includeCache),
-      share: actTok > 0 ? pickTokens(e, includeCache) / actTok : 0,
-    }))
-    .filter((e) => e.tok > 0)
-    .sort((a, b) => effortRank(a.effort) - effortRank(b.effort));
+  const maxVisible = width >= 1020 ? 12 : (width >= 760 ? 9 : 7);
+  const sliceCount = Math.min(windows7d.length, maxVisible);
+  const bars = [];
+  for (let i = sliceCount - 1; i >= 0; i -= 1) {
+    const w = windows7d[i];
+    const actual = pickTokens(w.actual, includeCache);
+    const est = w.estimatedFull ? pickTokens(w.estimatedFull, includeCache) : null;
+    const pct = w.exhausted ? 100 : w.peakPercent;
+    const hit = trueCacheHitRate(w.actual);
+    const fhCount = w.fiveHourStats?.cycleCount ?? 0;
+    const rangeStr = format7dRange(w);
+    const reqStr = lang === "zh" ? `${formatInt(w.actual.requests)}次` : `${formatInt(w.actual.requests)} reqs`;
+    const subMeta = fhCount > 0
+      ? `${fhCount}×5h · ${formatPctRate(hit)}`
+      : `${reqStr} · ${formatPctRate(hit)}`;
 
-  const outerTrack = buildArcStrokePath(RING_CX, RING_CY, OUTER_R, -90, 270, OUTER_W);
-  const innerTrack = buildArcStrokePath(RING_CX, RING_CY, INNER_R, -90, 270, INNER_W);
-
-  // Effort-colored segments along the swept quota arc
-  const gapDeg = effList.length > 1 ? 2.2 : 0;
-  const usableSweep = Math.max(4, totalSweep - gapDeg * effList.length);
-  const effortArcs = [];
-  let cursor = -90;
-  for (const e of effList) {
-    const span = e.share * usableSweep;
-    if (span >= 0.8) {
-      const path = buildArcStrokePath(RING_CX, RING_CY, OUTER_R, cursor, cursor + span, OUTER_W);
-      if (path) {
-        effortArcs.push({ path, color: effortColor(e.effort), alpha: pctNum !== null ? "ff" : "bb" });
-      }
-    }
-    cursor += span + gapDeg;
+    bars.push({
+      key: `7d-${i}`,
+      idx: i,
+      selected: selectedIdx !== null && i === selectedIdx,
+      actual,
+      est,
+      exhausted: w.exhausted,
+      qualified: Boolean(w.qualified),
+      pct,
+      current: w.isCurrent,
+      rangeStr,
+      startShort: shortDate(w.startMs),
+      subMeta,
+      tip: [
+        `${rangeStr}${w.isCurrent ? ` (${s("planCurrentShort")})` : ""} · ${pct !== null ? `${Math.round(pct)}%` : s("planNotRecorded")}`,
+        `${s("planActualShort")}: ${formatTooltipNumber(actual, lang)} ${s("unitTokens")} (${formatInt(w.actual.requests)} ${s("unitRequests")})`,
+        est !== null ? `${s("planEstCurrentMix")}: ${formatTooltipNumber(est, lang)} ${s("unitTokens")}${w.exhausted ? ` (${s("planExactEqualShort")})` : ""}` : `${s("planEstShort")}: ${s("planNoEstimate")}`,
+        `${s("cacheHit")} ${formatPctRate(hit)}${fhCount > 0 ? ` · ${s("planCyclesTriggeredShort").replace("{n}", formatInt(fhCount))}` : ""}${w.actual.cost > 0 ? ` · ${formatCost(w.actual.cost)}` : ""}`,
+      ].join("\n"),
+    });
   }
 
-  // 80% qualification threshold notch at -90 + 288 = 198 deg
-  const notchBg = buildRadialTickPath(RING_CX, RING_CY, OUTER_R - 7, OUTER_R + 7, 198, 3);
-  const notchFg = buildRadialTickPath(RING_CX, RING_CY, OUTER_R - 6, OUTER_R + 6, 198, 1.2);
+  const refLineVal = cal7d.calibrated ? (includeCache ? cal7d.fullTokens : cal7d.fullNonCache) : null;
+  let maxY = Math.max(1, refLineVal ?? 0);
+  for (const b of bars) maxY = Math.max(maxY, b.actual, b.est ?? 0);
+  maxY *= 1.06;
 
-  // Inner cache-hit telemetry arc
-  const totalIn = win7d.actual.input + win7d.actual.cacheRead + win7d.actual.cacheWrite;
-  const hitRate = totalIn > 0 ? win7d.actual.cacheRead / totalIn : 0;
-  const cacheArc = hitRate > 0.01
-    ? buildArcStrokePath(RING_CX, RING_CY, INNER_R, -90, -90 + Math.min(1, hitRate) * 359, INNER_W)
-    : null;
+  const valToY = (v) => Math.round(HERO_CHART_H - (Math.max(0, Math.min(maxY, v)) / maxY) * HERO_DRAW_H);
+  const valToYPct = (v) => (valToY(v) / HERO_CHART_H) * 100;
 
-  const pctColor = statusColor(win7d, c, accent);
-  const pctStr = pctNum !== null ? `${Math.round(pctNum)}%` : s("planStatusUnmeasured");
-  const hitText = formatPctRate(hitRate);
-  const rsnPct = win7d.actual.output > 0 ? Math.round((win7d.actual.reasoning / win7d.actual.output) * 100) : 0;
+  const refY = refLineVal ? valToY(refLineVal) : null;
+  const refYPct = refLineVal ? valToYPct(refLineVal) : null;
+  const refPath = refYPct !== null ? buildDashedHLinePath(refYPct, [5, 4], 1.35) : null;
+  const axisW = lang === "zh" ? 72 : 66;
+  const n = bars.length;
+  const gap = n >= 10 ? 6 : (n >= 6 ? 10 : 14);
+  const wideCols = (width - 160) / Math.max(1, n) >= 96;
+  const barInsetPct = n >= 9 ? 14 : (n >= 5 ? 18 : 24);
 
-  const ringTip = [
-    `${dayLabel(dayKeyAt(win7d.startMs), { lang })} ${format7dRange(win7d)} · ${statusText(win7d, s)}`,
-    `${s("planActualUsed")}: ${formatTooltipNumber(actTok, lang)} ${s("unitTokens")} (${formatInt(win7d.actual.requests)} ${s("unitRequests")})`,
-    `${s("planNonCache")}: ${formatTooltipNumber(win7d.actual.nonCacheTokens, lang)} · ${s("cacheHit")} ${hitText}`,
-    win7d.actual.reasoning > 0 ? `${s("planReasoningShare")}: ${rsnPct}%` : null,
-    win7d.actual.cost > 0 ? `${s("planApiEquivShort")}: ${formatCost(win7d.actual.cost)}` : null,
-    s("planRingLegendTip"),
-  ].filter(Boolean).join("\n");
+  const yTicks = [
+    { y: HERO_TOP_PAD, label: formatCompact(maxY, lang) },
+    { y: HERO_TOP_PAD + Math.round(HERO_DRAW_H / 2), label: formatCompact(maxY / 2, lang) },
+    { y: HERO_CHART_H, label: "0" },
+  ];
 
-  return div().size(RING_SIZE).flex_none().relative().tooltip(ringTip)
-    .when(Boolean(outerTrack), (el) => el.child(window.paint_path(outerTrack, tint(c.mutedForeground, "24")).absolute().top(0).left(0).size_full()))
-    .when(Boolean(innerTrack), (el) => el.child(window.paint_path(innerTrack, tint(c.mutedForeground, "14")).absolute().top(0).left(0).size_full()))
-    .children(effortArcs.map((arc) => window.paint_path(arc.path, tint(arc.color, arc.alpha)).absolute().top(0).left(0).size_full()))
-    .when(Boolean(cacheArc), (el) => el.child(window.paint_path(cacheArc, tint(CYAN, "b8")).absolute().top(0).left(0).size_full()))
-    .child(window.paint_path(notchBg, c.card).absolute().top(0).left(0).size_full())
-    .child(window.paint_path(notchFg, tint(c.text, "aa")).absolute().top(0).left(0).size_full())
-    .child(v_flex().absolute().top(0).left(0).size_full().items_center().justify_center().gap(1)
-      .child(div().text_size(19).font_semibold().text_color(c.text).whitespace_nowrap()
-        .child(formatCompact(actTok, lang)))
-      .child(div().text_size(10.5).font_semibold().text_color(pctColor).whitespace_nowrap()
-        .child(pctStr))
-      .child(div().text_size(9).text_color(c.dim).whitespace_nowrap()
-        .child(`${formatInt(win7d.actual.requests)}r · ${hitText}`)));
+  return v_flex().w_full().rounded(R.card).bg(c.card).border_1().border_color(c.border).overflow_hidden()
+    .child(div().w_full().h(2).bg(accent))
+    .child(v_flex().w_full().px(14).py(10).gap(6)
+      // Minimal Graphic Header
+      .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
+        .child(h_flex().items_center().gap(8)
+          .child(div().text_size(T.card).font_semibold().text_color(c.text).child(s("planColChart7dTitle")))
+          .child(h_flex().items_center().gap(4).px(8).py(2).rounded_full()
+            .bg(tint(accent, "14")).border_1().border_color(tint(accent, "3d"))
+            .child(div().size(4.5).flex_none().rounded_full().bg(accent))
+            .child(lang === "zh"
+              ? h_flex().items_baseline().gap(2)
+                .child(div().text_size(9.5).text_color(c.mutedForeground).child("累计"))
+                .child(div().text_size(10).font_semibold().text_color(c.text).child(formatInt(windows7d.length)))
+                .child(div().text_size(9.5).text_color(c.mutedForeground).child("个周期"))
+              : h_flex().items_baseline().gap(3)
+                .child(div().text_size(10).font_semibold().text_color(c.text).child(formatInt(windows7d.length)))
+                .child(div().text_size(9.5).text_color(c.mutedForeground).child(s("planCyclesTotalUnit"))))))
+        .child(h_flex().flex_wrap().items_center().gap(10)
+          .child(h_flex().items_center().gap(4)
+            .child(div().size(7).rounded(2).bg(accent))
+            .child(mutedText(s("planActualShort"), c, T.label)))
+          .child(h_flex().items_center().gap(4)
+            .child(div().size(7).rounded(2).bg(tint(EST_COLOR, "30")).border_1().border_color(EST_COLOR))
+            .child(mutedText(s("planHeadroomLegend"), c, T.label)))
+          .when(Boolean(refLineVal), (el) => el.child(h_flex().items_center().gap(4)
+            .child(div().w(10).h(1.5).bg(EST_COLOR))
+            .child(mutedText(s("planRefShort"), c, T.label))))
+          .child(mutedText(`· ${includeCache ? s("cacheIncluded") : s("cacheExcluded")}`, c, T.label))
+          .when(n > 1, (el) => el.child(mutedText(`· ${s("planClickBarHint")}`, c, 9.5)))))
+      // Hero Direct-Labeled Plot
+      .when(n === 0, (el) => el.child(v_flex().w_full().h(HERO_CHART_H + 28).items_center().justify_center()
+        .child(mutedText(s("planNoWindowsYet"), c, T.small))))
+      .when(n > 0, (el) => el.child(
+        v_flex().w_full().gap(5)
+          .child(h_flex().w_full().gap(4).items_stretch()
+            // Y-axis with direct inline baseline callout tag
+            .child(div().w(axisW).flex_none().h(HERO_CHART_H).relative()
+              .children(yTicks
+                .filter((tk) => refY === null || Math.abs(tk.y - refY) >= 16)
+                .map((tk) => div().absolute().top(Math.max(0, Math.min(HERO_CHART_H - 12, tk.y - 6))).right(6)
+                  .text_size(9).text_color(c.dim).whitespace_nowrap()
+                  .child(tk.label)))
+              .when(refY !== null, (el) => el.child(
+                div().absolute().top(Math.max(0, Math.min(HERO_CHART_H - 18, refY - 9))).right(4)
+                  .px(5).py(1).rounded(4)
+                  .bg(tint(EST_COLOR, "24")).border_1().border_color(tint(EST_COLOR, "78"))
+                  .text_size(9).font_semibold().text_color(EST_COLOR).whitespace_nowrap()
+                  .tooltip(`${s("planRefBaseline7d")}: ${formatTooltipNumber(refLineVal, lang)} ${s("unitTokens")}`)
+                  .child(`${s("planRefShort")} ${formatCompact(refLineVal, lang)}`),
+              )))
+            // Plot Canvas
+            .child(div().flex_1().min_w(0).h(HERO_CHART_H).relative()
+              .child(div().absolute().top(HERO_TOP_PAD).left(0).w_full().h(1).bg(c.border).opacity(0.28))
+              .child(div().absolute().top(HERO_TOP_PAD + Math.round(HERO_DRAW_H / 2)).left(0).w_full().h(1).bg(c.border).opacity(0.28))
+              .child(div().absolute().bottom(0).left(0).w_full().h(1).bg(c.border))
+              .when(Boolean(refPath), (p) => p.child(
+                window.paint_path(refPath, EST_COLOR).absolute().top(0).left(0).size_full(),
+              ))
+              .child(h_flex().absolute().top(0).left(0).size_full().gap(gap).px(4)
+                .children(bars.map((b) => {
+                  const actY = valToY(b.actual);
+                  const actH = HERO_CHART_H - actY;
+                  const actYPct = (actY / HERO_CHART_H) * 100;
+                  const estTarget = b.est !== null ? Math.max(b.actual, b.est) : b.actual;
+                  const estY = valToY(estTarget);
+                  const estYPct = (estY / HERO_CHART_H) * 100;
+                  const showHatch = !b.exhausted && b.est !== null && (actY - estY) >= 4;
+                  const barClr = b.exhausted ? c.destructive : accent;
+                  const x0 = barInsetPct;
+                  const x1 = 100 - barInsetPct;
+                  const actPath = actH >= 1 ? buildPctRectPath(x0, actYPct, x1, 100) : null;
+                  const actRim = actH >= 2 ? buildPctRectPath(x0, actYPct, x1, Math.min(100, actYPct + 1.2)) : null;
+                  const hatchPath = showHatch ? buildPctRectPath(x0, estYPct, x1, actYPct) : null;
+                  const capLine = showHatch ? buildPctRectPath(x0, estYPct, x1, Math.min(100, estYPct + 1.4)) : null;
+
+                  const topY = showHatch ? estY : actY;
+                  const hasPct = b.pct !== null;
+                  const actualPillH = 15;
+                  const actualInside = actH >= 22;
+                  const actualTop = actualInside
+                    ? actY + Math.min(6, Math.max(3, Math.floor((actH - actualPillH) / 3)))
+                    : Math.max(0, Math.min(HERO_CHART_H - actualPillH - 2, actY - actualPillH - 3));
+
+                  const showEstCrown = showHatch;
+                  const crownLines = (hasPct ? 1 : 0) + (showEstCrown ? 1 : 0);
+                  const crownH = crownLines === 2 ? 29 : (crownLines === 1 ? 15 : 0);
+                  const crownAnchorY = !actualInside ? Math.min(topY, actualTop) : topY;
+                  const crownTop = Math.max(0, crownAnchorY - crownH - 3);
+                  const pctColor = b.exhausted ? c.destructive : (b.selected ? c.text : c.mutedForeground);
+
+                  return div().id(`ins-plan-col-${account.id}-${b.key}`).flex_grow(1.0).flex_basis(0).min_w(0).h_full().relative().rounded_t(6)
+                    .cursor_pointer()
+                    .hover((st) => st.bg(tint(accent, "10")))
+                    .on_click((_ev, clickCx) => onSelect7d?.(b.selected ? null : b.idx, clickCx))
+                    .tooltip(b.tip)
+                    .when(b.selected, (x) => x.child(
+                      div().absolute().top(0).left(0).size_full().rounded_t(6)
+                        .bg(tint(accent, "12")).border_1().border_color(tint(accent, "36")),
+                    ))
+                    .when(Boolean(hatchPath), (x) => x.child(
+                      window.paint_path(hatchPath, Background.pattern_slash(EST_COLOR, 1.5, 5)).absolute().top(0).left(0).size_full(),
+                    ))
+                    .when(Boolean(capLine), (x) => x.child(
+                      window.paint_path(capLine, EST_COLOR).absolute().top(0).left(0).size_full(),
+                    ))
+                    .when(Boolean(actPath), (x) => x.child(
+                      window.paint_path(
+                        actPath,
+                        Background.linear_gradient(180, barClr, tint(barClr, b.selected ? "99" : "58")),
+                      ).absolute().top(0).left(0).size_full(),
+                    ))
+                    .when(Boolean(actRim), (x) => x.child(
+                      window.paint_path(actRim, barClr).absolute().top(0).left(0).size_full(),
+                    ))
+                    .when(crownLines > 0, (x) => x.child(
+                      v_flex().absolute().top(crownTop).left(0).w_full().items_center().gap(1)
+                        .when(hasPct, (col) => col.child(
+                          h_flex().items_center().gap(3).px(4).rounded(3).bg(c.card)
+                            .when(b.exhausted, (d) => d.child(div().size(4.5).rounded_full().bg(c.destructive)))
+                            .child(div().text_size(9.5).font_semibold().text_color(pctColor).whitespace_nowrap()
+                              .child(`${Math.round(b.pct)}%`)),
+                        ))
+                        .when(showEstCrown, (col) => col.child(
+                          div().max_w_full().px(4).rounded(3).bg(c.card)
+                            .text_center().truncate().text_size(9).font_medium().text_color(EST_COLOR)
+                            .child(formatCompact(b.est, lang)),
+                        )),
+                    ))
+                    .child(
+                      div().absolute().top(actualTop).left(0).w_full()
+                        .flex().justify_center()
+                        .child(div().px(5).py(1).rounded(3)
+                          .bg("#0b0f17b8")
+                          .when(!actualInside, (p) => p.border_1().border_color(tint(barClr, "66")))
+                          .text_size(8.5).font_semibold().text_color("#f8fafc").whitespace_nowrap()
+                          .child(formatCompact(b.actual, lang))),
+                    )
+                    .when(b.selected, (x) => x.child(
+                      div().absolute().bottom(0).left(pctCoord(x0)).w(pctCoord(x1 - x0)).h(2.5).rounded_full().bg(accent),
+                    ));
+                })))))
+          // Bottom X-Axis
+          .child(h_flex().w_full().gap(4)
+            .child(div().w(axisW).flex_none())
+            .child(h_flex().flex_1().min_w(0).gap(gap).px(4).overflow_hidden()
+              .children(bars.map((b) => {
+                const dateText = b.current
+                  ? (wideCols ? `${s("planCurrentShort")} · ${b.rangeStr}` : s("planCurrentShort"))
+                  : (wideCols ? b.rangeStr : b.startShort);
+                return v_flex().flex_grow(1.0).flex_basis(0).min_w(0).items_center().gap(1)
+                  .cursor_pointer()
+                  .on_click((_ev, clickCx) => onSelect7d?.(b.selected ? null : b.idx, clickCx))
+                  .child(div().w_full().text_center().truncate().text_size(9.5)
+                    .text_color(b.selected ? c.text : (b.current ? accent : c.mutedForeground))
+                    .when(b.selected || b.current, (x) => x.font_semibold())
+                    .child(dateText))
+                  .child(div().w_full().text_center().truncate().text_size(8.5).text_color(c.dim)
+                    .child(b.subMeta));
+              })))))));
 }
 
-function bulletRow({ label, value7d, pill5h, deltaBadge = null, barFrac, solidFrac = null, colorFrom, colorTo, hatchColor = null, note, tooltip, c }) {
-  const safeBar = Math.max(0, Math.min(1, barFrac ?? 0));
-  const safeSolid = solidFrac !== null ? Math.max(0, Math.min(safeBar, solidFrac)) : safeBar;
-  const solidPath = safeSolid > 0.005 ? buildPctRectPath(0, 0, safeSolid * 100, 100) : null;
-  const hatchPath = (hatchColor && safeBar > safeSolid + 0.01)
-    ? buildPctRectPath(safeSolid * 100, 0, safeBar * 100, 100)
-    : null;
+// ---------------------------------------------------------------------------
+// Band 2 (Full Width): Unified Model → Thinking Effort Studio
+// Combines the 3 aggregate modes (Peak Full / Avg Full / Avg Usage) + Historical 7d Cycle
+// selector, visualized KPI Ribbon (effort-segmented quota bar, benchmark comparison, 5h spark
+// bars, cache/cost gauge), and full-width GPU Cubic-Bezier Sankey flow.
 
-  return v_flex().w_full().gap(4).tooltip(tooltip)
-    .child(h_flex().w_full().items_center().justify_between().gap(G.xs)
-      .child(h_flex().items_center().gap(6).min_w(0)
-        .child(div().size(6).flex_none().rounded_full().bg(colorTo))
-        .child(div().truncate().text_size(T.label).font_medium().text_color(c.mutedForeground).child(label)))
-      .child(h_flex().flex_none().items_center().gap(6)
-        .child(div().text_size(T.body).font_semibold().text_color(value7d === "—" ? c.dim : c.text).child(value7d))
-        .when(Boolean(deltaBadge), (el) => el.child(deltaBadge))
-        .when(Boolean(pill5h), (el) => el.child(
-          div().px(6).py(1).rounded_full().bg(c.canvas).border_1().border_color(c.border)
-            .text_size(9.5).font_medium().text_color(c.mutedForeground).whitespace_nowrap()
-            .child(pill5h),
-        ))))
-    .child(div().w_full().h(8).rounded_full().bg(c.muted).relative().overflow_hidden()
-      .when(Boolean(solidPath), (el) => el.child(
-        window.paint_path(solidPath, Background.linear_gradient(90, colorFrom, colorTo)).absolute().top(0).left(0).size_full(),
-      ))
-      .when(Boolean(hatchPath), (el) => el.child(
-        window.paint_path(hatchPath, Background.pattern_slash(hatchColor, 1.5, 5)).absolute().top(0).left(0).size_full(),
-      )))
-    .when(Boolean(note), (el) => el.child(
-      div().w_full().truncate().text_size(9.5).text_color(c.dim).child(note),
+function effortSegmentedBar(efforts, fillPct, includeCache, { show30Tick = false, height = 7, c, tooltip = null }) {
+  const safeFill = Math.max(0, Math.min(100, Number(fillPct) || 0));
+  const items = (efforts ?? [])
+    .map((e) => ({ effort: e.effort, val: pickTokens(e, includeCache) }))
+    .filter((e) => e.val > 0)
+    .sort((a, b) => effortRank(a.effort) - effortRank(b.effort));
+  const total = items.reduce((sum, e) => sum + e.val, 0);
+
+  const segments = [];
+  if (safeFill > 0.4 && total > 0) {
+    let cursor = 0;
+    const gap = items.length > 1 ? 0.6 : 0;
+    const avail = Math.max(0.5, safeFill - gap * (items.length - 1));
+    for (let i = 0; i < items.length; i += 1) {
+      const span = (items[i].val / total) * avail;
+      if (span >= 0.35) {
+        const path = buildPctRectPath(cursor, 0, Math.min(100, cursor + span), 100);
+        if (path) segments.push({ path, color: effortColor(items[i].effort) });
+      }
+      cursor += span + gap;
+    }
+  }
+
+  return div().w_full().h(height).rounded_full().bg(c.muted).relative().overflow_hidden()
+    .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+    .children(segments.map((seg) => window.paint_path(
+      seg.path,
+      Background.linear_gradient(90, tint(seg.color, "cc"), seg.color),
+    ).absolute().top(0).left(0).size_full()))
+    .when(show30Tick, (el) => el.child(
+      div().absolute().top(0).left(`${MIN_7D_ANALYSIS_PCT}%`).w(1).h_full().bg(c.text).opacity(0.45),
     ));
 }
 
-function capacityGaugeCard(account, pool, win7d, ctx) {
-  const { c, lang, includeCache, width = 960, onToggleManualExhausted, manualBusy = false } = ctx;
-  const s = tr(lang);
-  const accent = agentColor(account.harness);
-  const cal7d = pool.calibration?.["7d"] ?? {};
-  const cal5h = pool.calibration?.["5h"] ?? {};
-  const fh = win7d.fiveHourStats ?? {};
-  const pb = win7d.primaryBenchmark ?? null;
-
-  const actTok = pickTokens(win7d.actual, includeCache);
-  const estTok = win7d.estimatedFull ? pickTokens(win7d.estimatedFull, includeCache) : null;
-  const fallback7d = cal7d.calibrated ? (includeCache ? cal7d.fullTokens : cal7d.fullNonCache) : null;
-  const curMix7d = estTok ?? fallback7d;
-  const curMix5h = includeCache ? fh.derivedFullTokens : fh.derivedFullNonCache;
-  const peak5hTok = includeCache ? (fh.peakTokens ?? 0) : (fh.peakNonCache ?? 0);
-
-  const pb7d = pb ? (includeCache ? pb.est7dTokens : pb.est7dNonCache) : null;
-  const pb5h = pb ? (includeCache ? pb.est5hTokens : pb.est5hNonCache) : null;
-  const pbModelName = pb ? modelDisplayName(pb.model, lang) : "";
-  const pbEffortName = pb ? effortLabel(pb.effort) : "";
-
-  const axisMax = Math.max(1, actTok, curMix7d ?? 0, pb7d ?? 0);
-  const actFrac = actTok / axisMax;
-  const curMixFrac = curMix7d !== null ? curMix7d / axisMax : 0;
-  const pbFrac = pb7d !== null ? pb7d / axisMax : 0;
-
-  let deltaBadge = null;
-  if (pb7d !== null && curMix7d !== null && curMix7d > 0) {
-    const deltaPct = ((pb7d - curMix7d) / curMix7d) * 100;
-    if (Math.abs(deltaPct) >= 0.5) {
-      const sign = deltaPct > 0 ? "+" : "";
-      const clr = deltaPct > 0 ? c.done : AMBER;
-      deltaBadge = div().px(5).py(1).rounded_full()
-        .bg(tint(clr, "1c")).border_1().border_color(tint(clr, "48"))
-        .text_size(9).font_semibold().text_color(clr)
-        .child(`${sign}${deltaPct.toFixed(1)}%`);
-    }
-  }
-
-  const showManualToggle = Boolean(onToggleManualExhausted) && (win7d.manualExhausted || (win7d.telemetry !== "measured" && !win7d.exhausted));
-
-  const curMix5hPill = curMix5h !== null
-    ? `5h ≈ ${formatCompact(curMix5h, lang)}`
-    : (cal5h.calibrated ? `5h ≈ ${formatCompact(includeCache ? cal5h.fullTokens : cal5h.fullNonCache, lang)}` : (peak5hTok > 0 ? `${s("planPeak5hShort")} ${formatCompact(peak5hTok, lang)}` : "5h —"));
-  const pb5hPill = pb5h !== null ? `5h ≈ ${formatCompact(pb5h, lang)}` : "5h —";
-
-  const curMixTip = [
-    s("planEstCurrentMix"),
-    s("planEstCurrentMixTip"),
-    curMix7d !== null ? `7d: ${formatTooltipNumber(curMix7d, lang)} ${s("unitTokens")}` : s("planNeeds80Note"),
-    curMix5h !== null ? `5h: ${formatTooltipNumber(curMix5h, lang)} ${s("unitTokens")}` : null,
-  ].filter(Boolean).join("\n");
-
-  const pbTip = pb
-    ? [
-      `${s("planEstPrimaryPure")} (${pbModelName} · ${pbEffortName})`,
-      s("planEstPrimaryPureTip"),
-      pb7d !== null ? `7d: ${formatTooltipNumber(pb7d, lang)} ${s("unitTokens")}${pb.est7dRequests ? ` (~${formatInt(pb.est7dRequests)}r)` : ""}` : s("planNeeds80Note"),
-      pb5h !== null ? `5h: ${formatTooltipNumber(pb5h, lang)} ${s("unitTokens")}${pb.est5hRequests ? ` (~${formatInt(pb.est5hRequests)}r)` : ""}` : null,
-      `${s("inShort")} ${formatCompact(pb.avgInputPerReq, lang)} · ${s("outShort")} ${formatCompact(pb.avgOutputPerReq, lang)} · ${s("cacheHit")} ${formatPctRate(pb.cacheHitRate)}`,
-    ].join("\n")
-    : s("planNeeds80Note");
-
-  const pbProfileNote = pb
-    ? s("planPrimaryShortBasis")
-      .replace("{model}", pbModelName)
-      .replace("{effort}", pbEffortName)
-      .replace("{in}", formatCompact(pb.avgInputPerReq, lang))
-      .replace("{out}", formatCompact(pb.avgOutputPerReq, lang))
-      .replace("{hit}", formatPctRate(pb.cacheHitRate))
-    : s("planNeeds80Short");
-
-  const narrowCard = width < 960;
-
-  return v_flex().flex_grow(1.18).flex_basis(0).min_w(0).rounded(R.card).bg(c.card).border_1().border_color(c.border).overflow_hidden()
-    .child(div().w_full().h(2).bg(accent))
-    .child(v_flex().w_full().p(14).gap(12)
-      // Header
-      .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.xs)
-        .child(h_flex().items_center().gap(8)
-          .child(div().text_size(T.card).font_semibold().text_color(c.text)
-            .child(`${s("planGaugeTitle")} · ${format7dRange(win7d)}`))
-          .child(tintedPill(statusText(win7d, s), statusColor(win7d, c, accent), { dot: true })))
-        .child(h_flex().items_center().gap(6)
-          .when(showManualToggle, (el) => el.child(
-            Button.new(`ins-plan-manual-exh-${account.id}-${win7d.endMs}`)
-              .h(H.compact).px(8).items_center().justify_center().rounded_full()
-              .bg(win7d.manualExhausted ? tint(c.destructive, "1c") : c.secondary)
-              .border_1().border_color(win7d.manualExhausted ? tint(c.destructive, "55") : c.border)
-              .cursor_pointer().hover((st) => st.bg(c.subtle))
-              .tooltip(win7d.manualExhausted ? s("planUnmarkExhaustedTip") : s("planMarkExhaustedTip"))
-              .on_click((_ev, clickCx) => {
-                if (manualBusy) return;
-                onToggleManualExhausted({
-                  accountId: account.id,
-                  harness: account.harness,
-                  poolId: pool.poolId,
-                  windowKind: "7d",
-                  resetsAtMs: win7d.endMs,
-                  exhausted: !win7d.manualExhausted,
-                }, clickCx);
-              })
-              .child(div().text_size(T.label).font_medium()
-                .text_color(win7d.manualExhausted ? c.destructive : c.text)
-                .child(win7d.manualExhausted ? s("planUnmarkExhausted") : s("planMarkExhausted"))),
-          ))
-          .child(mutedText(includeCache ? s("cacheIncluded") : s("cacheExcluded"), c, T.label))))
-      // Ring Gauge + Shared-Axis 3-Bar Bullet Comparison
-      .child((narrowCard ? v_flex() : h_flex()).w_full().gap(16).items_center()
-        .child(concentricRingGauge(account, win7d, { c, lang, includeCache }))
-        .child(v_flex().flex_1().min_w(0).w_full().gap(10)
-          .child(bulletRow({
-            label: s("planActualUsed"),
-            value7d: formatCompact(actTok, lang),
-            pill5h: win7d.actual.cost > 0 ? formatCost(win7d.actual.cost) : null,
-            barFrac: actFrac,
-            colorFrom: tint(accent, "aa"),
-            colorTo: accent,
-            note: `${formatInt(win7d.actual.requests)} ${s("unitRequests")} · ${s("cacheHit")} ${formatPctRate(trueCacheHitRate(win7d.actual))}`,
-            tooltip: `${s("planActualUsed")}: ${formatTooltipNumber(actTok, lang)} ${s("unitTokens")}`,
-            c,
-          }))
-          .child(bulletRow({
-            label: s("planEstCurrentMix"),
-            value7d: curMix7d !== null ? formatCompact(curMix7d, lang) : "—",
-            pill5h: curMix5hPill,
-            barFrac: curMixFrac,
-            solidFrac: win7d.exhausted ? curMixFrac : Math.min(curMixFrac, actFrac),
-            colorFrom: tint(win7d.exhausted ? c.destructive : EST_COLOR, "aa"),
-            colorTo: win7d.exhausted ? c.destructive : EST_COLOR,
-            hatchColor: win7d.exhausted ? null : EST_COLOR,
-            note: win7d.exhausted ? s("planExactEqualShort") : (curMix7d !== null ? s("planCurrentMixNote") : s("planNeeds80Short")),
-            tooltip: curMixTip,
-            c,
-          }))
-          .child(bulletRow({
-            label: s("planEstPrimaryPure"),
-            value7d: pb7d !== null ? formatCompact(pb7d, lang) : "—",
-            pill5h: pb5hPill,
-            deltaBadge,
-            barFrac: pbFrac,
-            colorFrom: tint(BENCH_COLOR, "aa"),
-            colorTo: BENCH_COLOR,
-            note: pbProfileNote,
-            tooltip: pbTip,
-            c,
-          })))));
-}
-
-// ---------------------------------------------------------------------------
-// Chart 2 (Top-Right): Adaptive Vector Column Chart (`7d 周期` ⇄ `本周 5h`)
-
-function cycleColumnChartCard(account, pool, windows7d, safeIdx, ctx) {
-  const { c, lang, includeCache, chartMode, onChangeChartMode, onSelect7d } = ctx;
-  const s = tr(lang);
-  const win7d = windows7d[safeIdx];
-  const accent = agentColor(account.harness);
-  const fh = win7d.fiveHourStats ?? {};
-  const fhWindows = fh.windows ?? [];
-
-  const hasMulti7d = windows7d.length >= 2;
-  const effectiveMode = chartMode === "5h" || (!hasMulti7d && fhWindows.length > 0) ? "5h" : "7d";
-  const cal7d = pool.calibration?.["7d"] ?? {};
-  const cal5h = pool.calibration?.["5h"] ?? {};
-
-  const bars = [];
-  let refLineVal = null;
-  let refLabel = "";
-
-  if (effectiveMode === "7d") {
-    const sliceCount = Math.min(windows7d.length, 8);
-    for (let i = sliceCount - 1; i >= 0; i -= 1) {
-      const w = windows7d[i];
-      bars.push({
-        key: `7d-${i}`,
-        originalIdx: i,
-        selected: i === safeIdx,
-        actual: pickTokens(w.actual, includeCache),
-        est: w.estimatedFull ? pickTokens(w.estimatedFull, includeCache) : null,
-        exhausted: w.exhausted,
-        pct: w.exhausted ? 100 : w.peakPercent,
-        xLabel: shortDate(w.startMs),
-        clickable: true,
-        tip: [
-          `${dayLabel(dayKeyAt(w.startMs), { lang })} ${format7dRange(w)} · ${statusText(w, s)}${w.peakPercent !== null ? ` (${Math.round(w.peakPercent)}%)` : ""}`,
-          `${s("planActualShort")}: ${formatTooltipNumber(pickTokens(w.actual, includeCache), lang)} ${s("unitTokens")} (${formatInt(w.actual.requests)}r)`,
-          w.estimatedFull ? `${s("planEstCurrentMix")}: ${formatTooltipNumber(pickTokens(w.estimatedFull, includeCache), lang)}` : null,
-        ].filter(Boolean).join("\n"),
-      });
-    }
-    if (cal7d.calibrated) {
-      refLineVal = includeCache ? cal7d.fullTokens : cal7d.fullNonCache;
-      refLabel = `${s("planRefBaseline7d")} ${formatCompact(refLineVal, lang)}`;
-    }
-  } else {
-    const allow5hEst = Boolean(cal7d.calibrated);
-    for (let i = 0; i < fhWindows.length; i += 1) {
-      const w5 = fhWindows[i];
-      const act = includeCache ? w5.tokens : w5.nonCacheTokens;
-      const est = allow5hEst ? (includeCache ? w5.estimatedFullTokens : w5.estimatedFullNonCache) : null;
-      const d = shortDate(w5.startMs);
-      const t = clockAt(w5.startMs);
-      bars.push({
-        key: `5h-${i}`,
-        originalIdx: i,
-        selected: false,
-        actual: act,
-        est,
-        exhausted: w5.exhausted,
-        pct: w5.exhausted ? 100 : w5.peakPercent,
-        xLabel: `${d.slice(3)} ${t.slice(0, 2)}h`,
-        clickable: false,
-        tip: [
-          `${dayLabel(dayKeyAt(w5.startMs), { lang })} ${t}–${clockAt(w5.endMs)}${w5.peakPercent !== null ? ` (${Math.round(w5.peakPercent)}%)` : ""}`,
-          `${s("planActualShort")}: ${formatTooltipNumber(act, lang)} ${s("unitTokens")} (${formatInt(w5.requests)}r)`,
-          est !== null ? `${s("planEstShort")}: ${formatTooltipNumber(est, lang)}${w5.exhausted ? ` (${s("planExactEqualShort")})` : ""}` : null,
-        ].filter(Boolean).join("\n"),
-      });
-    }
-    const derived5h = allow5hEst ? (includeCache ? fh.derivedFullTokens : fh.derivedFullNonCache) : null;
-    const cal5hFull = allow5hEst && cal5h.calibrated ? (includeCache ? cal5h.fullTokens : cal5h.fullNonCache) : null;
-    refLineVal = derived5h ?? cal5hFull;
-    if (refLineVal) refLabel = `${s("planRefBaseline5h")} ${formatCompact(refLineVal, lang)}`;
-  }
-
-  let maxY = Math.max(1, refLineVal ?? 0);
-  for (const b of bars) {
-    const estCap = b.est !== null && refLineVal ? Math.min(b.est, refLineVal * 2.1) : (b.est ?? 0);
-    maxY = Math.max(maxY, b.actual, estCap);
-  }
-  maxY *= 1.08;
-
-  const refYPct = refLineVal ? Math.max(4, Math.min(96, (1 - refLineVal / maxY) * 100)) : null;
-  const refPath = refYPct !== null ? buildDashedHLinePath(refYPct, [4, 4], 1.3) : null;
-  const axisW = lang === "zh" ? 42 : 36;
-  const n = bars.length;
-  const stride = n <= 6 ? 1 : (n <= 12 ? 2 : 3);
-
-  const modeBtn = (mode, label) => {
-    const active = effectiveMode === mode;
-    return Button.new(`ins-plan-col-mode-${account.id}-${mode}`)
-      .h(22).px(8).items_center().justify_center().rounded(R.control)
-      .bg(active ? c.card : c.secondary)
-      .border_1().border_color(active ? c.border : c.secondary)
-      .cursor_pointer()
-      .on_click((_ev, clickCx) => {
-        if (!active) onChangeChartMode?.(mode, clickCx);
-      })
-      .child(div().text_size(T.label).font_medium().text_color(active ? c.text : c.mutedForeground).child(label));
+function shortComboParts(pb, lang) {
+  if (!pb) return null;
+  const model = modelDisplayName(pb.model, lang).replace(/^Claude\s+/i, "");
+  const effort = effortLabel(pb.effort);
+  return {
+    model,
+    effort,
+    text: `${model} ${effort}`,
+    effortColor: effortColor(pb.effort),
   };
-
-  return card(c, 14, 10).flex_grow(1.0).flex_basis(0).min_w(0)
-    // Header with adaptive mode switcher
-    .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.xs)
-      .child(h_flex().items_baseline().gap(6)
-        .child(div().text_size(T.card).font_semibold().text_color(c.text)
-          .child(effectiveMode === "7d" ? s("planColChart7dTitle") : s("planColChart5hTitle")))
-        .child(mutedText(
-          effectiveMode === "7d"
-            ? `${formatInt(n)} ${s("planCyclesUnit")}`
-            : s("planCyclesTriggeredShort").replace("{n}", formatInt(fh.cycleCount ?? n)),
-          c,
-          T.label,
-        )))
-      .child(h_flex().items_center().gap(6)
-        .when(hasMulti7d && fhWindows.length > 0, (el) => el.child(
-          h_flex().p(2).gap(2).rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
-            .child(modeBtn("7d", s("planTab7dCycles")))
-            .child(modeBtn("5h", s("planTab5hInside"))),
-        ))
-        .when(Boolean(refLabel), (el) => el.child(
-          div().px(6).py(1).rounded_full().bg(tint(EST_COLOR, "18")).border_1().border_color(tint(EST_COLOR, "48"))
-            .text_size(9.5).font_medium().text_color(EST_COLOR).whitespace_nowrap()
-            .child(refLabel),
-        ))))
-    // Vector Column Plot
-    .when(n === 0, (el) => el.child(v_flex().w_full().h(COL_CHART_H + 22).items_center().justify_center()
-      .child(mutedText(s("planNoWindowsYet"), c, T.small))))
-    .when(n > 0, (el) => el.child(
-      v_flex().w_full().gap(4)
-        .child(h_flex().w_full().gap(G.xs).items_stretch()
-          // Y axis
-          .child(v_flex().w(axisW).flex_none().h(COL_CHART_H).py(2).justify_between()
-            .child(div().text_size(9).text_color(c.dim).whitespace_nowrap().child(formatCompact(maxY, lang)))
-            .child(div().text_size(9).text_color(c.dim).whitespace_nowrap().child(formatCompact(maxY / 2, lang)))
-            .child(div().text_size(9).text_color(c.dim).whitespace_nowrap().child("0")))
-          // Plot canvas
-          .child(div().flex_1().min_w(0).h(COL_CHART_H).relative()
-            // Gridlines
-            .child(div().absolute().top(0).left(0).w_full().h(1).bg(c.border).opacity(0.35))
-            .child(div().absolute().top(Math.round(COL_CHART_H / 2)).left(0).w_full().h(1).bg(c.border).opacity(0.35))
-            .child(div().absolute().bottom(0).left(0).w_full().h(1).bg(c.border))
-            // Columns
-            .child(h_flex().absolute().top(0).left(0).size_full().gap(n > 10 ? 3 : 6).px(2)
-              .children(bars.map((b) => {
-                const actPct = Math.max(0, Math.min(100, (b.actual / maxY) * 100));
-                const estClamped = b.est !== null ? Math.min(b.est, maxY) : 0;
-                const estPct = Math.max(actPct, Math.min(100, (estClamped / maxY) * 100));
-                const showHatch = !b.exhausted && b.est !== null && estPct > actPct + 2;
-                const barClr = b.exhausted ? c.destructive : accent;
-                const actPath = actPct > 0.5 ? buildPctRectPath(14, 100 - actPct, 86, 100) : null;
-                const hatchPath = showHatch ? buildPctRectPath(14, 100 - estPct, 86, 100 - actPct) : null;
-                const capLine = showHatch ? buildPctRectPath(14, 100 - estPct, 86, Math.min(100, 100 - estPct + 1.5)) : null;
-
-                const col = div().id(`ins-plan-col-${account.id}-${b.key}`).flex_1().h_full().relative().rounded_t(4)
-                  .when(b.selected, (x) => x.bg(tint(accent, "16")))
-                  .when(b.clickable, (x) => x.cursor_pointer().hover((st) => st.bg(tint(accent, "1c")))
-                    .on_click((_ev, clickCx) => onSelect7d?.(b.originalIdx, clickCx)))
-                  .when(!b.clickable, (x) => x.hover((st) => st.bg("#ffffff0e")))
-                  .tooltip(b.tip)
-                  .when(Boolean(hatchPath), (x) => x.child(
-                    window.paint_path(hatchPath, Background.pattern_slash(EST_COLOR, 1.4, 5)).absolute().top(0).left(0).size_full(),
-                  ))
-                  .when(Boolean(capLine), (x) => x.child(
-                    window.paint_path(capLine, EST_COLOR).absolute().top(0).left(0).size_full(),
-                  ))
-                  .when(Boolean(actPath), (x) => x.child(
-                    window.paint_path(actPath, Background.linear_gradient(180, barClr, tint(barClr, b.selected || !hasMulti7d ? "88" : "55"))).absolute().top(0).left(0).size_full(),
-                  ))
-                  .when(b.selected, (x) => x.child(
-                    div().absolute().bottom(0).left("14%").w("72%").h(2).rounded_full().bg(accent),
-                  ))
-                  .when(b.exhausted, (x) => x.child(
-                    div().absolute().top(Math.max(2, Math.round((1 - actPct / 100) * COL_CHART_H) - 8)).left(0).w_full().flex().justify_center()
-                      .child(div().size(5).rounded_full().bg(c.destructive)),
-                  ));
-                return col;
-              })))
-            // Dashed reference baseline painted cleanly over columns
-            .when(Boolean(refPath), (p) => p.child(
-              window.paint_path(refPath, EST_COLOR).absolute().top(0).left(0).size_full(),
-            ))))
-        // X-axis labels
-        .child(h_flex().w_full().gap(G.xs)
-          .child(div().w(axisW).flex_none())
-          .child(h_flex().flex_1().min_w(0).gap(n > 10 ? 3 : 6).px(2).overflow_hidden()
-            .children(bars.map((b, idx) => {
-              const show = idx === 0 || idx === n - 1 || idx % stride === 0;
-              return div().flex_1().min_w(0).text_center().text_size(9)
-                .text_color(b.selected ? c.text : c.dim)
-                .when(b.selected, (x) => x.font_semibold())
-                .whitespace_nowrap()
-                .child(show ? b.xLabel : "");
-            }))))
-        // Compact legend
-        .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(8).pt(2)
-          .child(h_flex().items_center().gap(10)
-            .child(h_flex().items_center().gap(4)
-              .child(div().size(7).rounded(2).bg(accent))
-              .child(mutedText(s("planActualShort"), c, T.label)))
-            .child(h_flex().items_center().gap(4)
-              .child(div().size(7).rounded(2).bg(tint(EST_COLOR, "30")).border_1().border_color(EST_COLOR))
-              .child(mutedText(s("planHeadroomLegend"), c, T.label)))
-            .child(h_flex().items_center().gap(4)
-              .child(div().size(5).rounded_full().bg(c.destructive))
-              .child(mutedText(s("planStatusExhausted"), c, T.label))))
-          .when(effectiveMode === "7d" && hasMulti7d, (el) => el.child(
-            mutedText(s("planClickBarHint"), c, 9.5),
-          )))));
 }
 
-// ---------------------------------------------------------------------------
-// Chart 3 (Bottom-Left): Native GPU Cubic-Bezier Sankey Flow (`Model ──▶ Effort`)
+function tokenComboRow({
+  prefix = "",
+  valueText,
+  valueColor,
+  valueSize = 15,
+  combo,
+  shareText = null,
+  shareColor = null,
+  rowH = 21,
+  lang,
+  c,
+}) {
+  const isHero = valueSize >= 14;
+  const dotSize = isHero ? 4.5 : 4;
+  return h_flex().w_full().h(rowH).flex_none().items_center().justify_between().gap(3)
+    .child(h_flex().items_center().gap(isHero ? 4 : 3.5).min_w(0)
+      .child(h_flex().flex_none().items_center().gap(1)
+        .when(Boolean(prefix), (el) => el.child(
+          div().flex_none().text_size(Math.max(8.5, valueSize - 5)).text_color(c.mutedForeground).child(prefix),
+        ))
+        .child(div().flex_none().text_size(valueSize).font_semibold().text_color(valueColor).whitespace_nowrap()
+          .child(valueText)))
+      .when(Boolean(combo), (el) => el.child(
+        h_flex().items_center().gap(2.5).min_w(0)
+          .child(div().size(dotSize).flex_none().rounded_full().bg(combo.effortColor))
+          .child(div().truncate().text_size(8.5).font_medium().text_color(c.mutedForeground)
+            .child(combo.model))
+          .child(div().flex_none().text_size(8.5).font_semibold().text_color(combo.effortColor).whitespace_nowrap()
+            .child(combo.effort)),
+      )))
+    .when(Boolean(shareText), (el) => el.child(
+      h_flex().flex_none().items_center().gap(1.5)
+        .child(div().text_size(7.5).text_color(c.dim).whitespace_nowrap()
+          .child(lang === "zh" ? "使用占比" : "Share"))
+        .child(div().text_size(8.5).font_semibold().text_color(shareColor || c.mutedForeground).whitespace_nowrap()
+          .child(shareText)),
+    ));
+}
 
-function prepareFlowData(win7d, includeCache) {
-  const totalTok = pickTokens(win7d.actual, includeCache);
+function buildCycleSelectMenu(account, windows7d, selectedIdx, ctx) {
+  const { c, lang, includeCache, cycleMenuOpen, onToggleCycleMenu, onSelect7d } = ctx;
+  const s = tr(lang);
+  const accent = agentColor(account.harness);
+  const selectedWin = selectedIdx !== null ? windows7d[selectedIdx] ?? null : null;
+
+  const triggerLabel = selectedWin
+    ? `${selectedWin.isCurrent ? `${s("planCurrentShort")} · ` : ""}${format7dRange(selectedWin)}`
+    : s("planCycleSelectPlaceholder");
+  const triggerPct = selectedWin
+    ? (selectedWin.exhausted ? "100%" : (selectedWin.peakPercent !== null ? `${Math.round(selectedWin.peakPercent)}%` : null))
+    : null;
+
+  const menuTotalW = 186;
+  const triggerW = selectedWin ? menuTotalW - 30 : menuTotalW;
+  const trigger = Button.new(`ins-plan-cycle-trigger-${account.id}`)
+    .w(triggerW).h(26).px(9).gap(6).items_center().justify_between().rounded(R.control)
+    .bg(selectedWin ? tint(accent, "1a") : c.secondary)
+    .border_1().border_color(selectedWin ? tint(accent, "68") : c.border)
+    .cursor_pointer().hover((st) => st.bg(c.subtle))
+    .child(h_flex().items_center().gap(5.5).min_w(0)
+      .when(Boolean(selectedWin), (el) => el.child(
+        div().size(5.5).flex_none().rounded_full().bg(selectedWin.exhausted ? c.destructive : accent),
+      ))
+      .child(div().truncate().text_size(T.label).font_medium()
+        .text_color(selectedWin ? c.text : c.mutedForeground)
+        .child(triggerLabel)))
+    .child(h_flex().flex_none().items_center().gap(4)
+      .when(Boolean(triggerPct), (el) => el.child(
+        div().text_size(9).font_semibold()
+          .text_color(selectedWin.exhausted ? c.destructive : accent).whitespace_nowrap()
+          .child(triggerPct),
+      ))
+      .child(div().text_size(9).text_color(c.dim).child("▾")));
+
+  const menu = Popover.new(`ins-plan-cycle-select-${account.id}`)
+    .trigger(trigger)
+    .open(Boolean(cycleMenuOpen))
+    .on_open_change((open, changeCx) => onToggleCycleMenu?.(open, changeCx));
+
+  if (cycleMenuOpen) {
+    menu.content(
+      v_flex().w(276).max_h(320).overflow_y_scrollbar().p(4).gap(2).rounded(R.card)
+        .bg(c.popover).border_1().border_color(c.border)
+        // Clear selection -> back to the 3 summary tabs
+        .child(
+          Button.new(`ins-plan-cycle-opt-summary-${account.id}`)
+            .w_full().h(28).px(8).gap(6).items_center().justify_between().rounded(R.control)
+            .cursor_pointer()
+            .when(selectedIdx === null, (el) => el.bg(c.selected))
+            .hover((st) => st.bg(c.subtle))
+            .on_click((_ev, clickCx) => {
+              onSelect7d?.(null, clickCx);
+              onToggleCycleMenu?.(false, clickCx);
+            })
+            .child(h_flex().items_center().gap(6).min_w(0)
+              .child(div().size(5.5).flex_none().rounded_full().bg(selectedIdx === null ? accent : c.dim))
+              .child(div().truncate().text_size(T.label).font_medium()
+                .text_color(selectedIdx === null ? c.text : c.mutedForeground)
+                .child(s("planCycleSelectNone"))))
+            .when(selectedIdx === null, (el) => el.child(
+              div().text_size(9.5).font_semibold().text_color(accent).child("✓"),
+            )),
+        )
+        .child(div().w_full().h(1).my(2).bg(c.border).opacity(0.65))
+        .children(windows7d.map((w, idx) => {
+          const isSel = selectedIdx === idx;
+          const tok = pickTokens(w.actual, includeCache);
+          const pctStr = w.exhausted
+            ? "100%"
+            : (w.peakPercent !== null ? `${Math.round(w.peakPercent)}%` : "—");
+          const dotClr = w.exhausted ? c.destructive : (w.isCurrent ? accent : c.dim);
+          return Button.new(`ins-plan-cycle-opt-${account.id}-${idx}`)
+            .w_full().h(30).px(8).gap(6).items_center().justify_between().rounded(R.control)
+            .cursor_pointer()
+            .when(isSel, (el) => el.bg(c.selected))
+            .hover((st) => st.bg(c.subtle))
+            .on_click((_ev, clickCx) => {
+              onSelect7d?.(idx, clickCx);
+              onToggleCycleMenu?.(false, clickCx);
+            })
+            .child(h_flex().items_center().gap(6).min_w(0)
+              .child(div().size(5.5).flex_none().rounded_full().bg(dotClr))
+              .child(div().truncate().text_size(T.label)
+                .font_medium().text_color(isSel ? c.text : c.mutedForeground)
+                .child(format7dRange(w)))
+              .when(w.isCurrent, (el) => el.child(microTag(s("planCurrentShort"), accent)))
+              .when(w.exhausted, (el) => el.child(microTag(s("planPeakFullBadgeShort"), c.destructive))))
+            .child(h_flex().flex_none().items_baseline().gap(6)
+              .child(div().text_size(T.label).font_semibold().text_color(c.text).whitespace_nowrap()
+                .child(formatCompact(tok, lang)))
+              .child(div().w(30).text_right().text_size(9).font_medium()
+                .text_color(w.exhausted ? c.destructive : c.mutedForeground).whitespace_nowrap()
+                .child(pctStr)));
+        })),
+    );
+  }
+
+  return h_flex().w(menuTotalW).flex_none().items_center().gap(4)
+    .child(menu)
+    .when(Boolean(selectedWin), (el) => el.child(
+      Button.new(`ins-plan-cycle-clear-${account.id}`)
+        .size(26).flex_none().items_center().justify_center().rounded(R.control)
+        .bg(c.secondary).border_1().border_color(c.border)
+        .cursor_pointer().hover((st) => st.bg(c.subtle))
+        .tooltip(s("planCycleClearTip"))
+        .on_click((_ev, clickCx) => {
+          onSelect7d?.(null, clickCx);
+          onToggleCycleMenu?.(false, clickCx);
+        })
+        .child(div().text_size(11).font_medium().text_color(c.mutedForeground).child("×")),
+    ));
+}
+
+function prepareFlowData(viewObj, includeCache) {
+  const totalTok = pickTokens(viewObj.actual, includeCache);
   const rawModels = new Map();
   const minorItems = [];
   let minorTokens = 0;
 
-  for (const row of win7d.models ?? []) {
+  for (const row of viewObj.models ?? []) {
     const tok = pickTokens(row, includeCache);
     if (tok <= 0) continue;
     let entry = rawModels.get(row.model);
@@ -736,7 +674,6 @@ function layoutVerticalNodes(nodes, totalVal, gapPct = 4) {
   const avail = Math.max(20, 100 - totalGap);
   const minH = Math.min(8, avail / Math.max(1, n * 2));
 
-  // Allocate proportional heights with minimum readability floor, then re-normalize cleanly.
   const rawHeights = nodes.map((nd) => Math.max(minH, (nd.val / totalVal) * avail));
   const rawSum = rawHeights.reduce((s, h) => s + h, 0);
   const scale = rawSum > 0 ? avail / rawSum : 1;
@@ -755,18 +692,16 @@ function solveLabelPositions(nodes, totalH, labelH = 34, minGap = 4) {
   if (!nodes.length) return [];
   const step = labelH + minGap;
   const effH = nodes.length * step - minGap > totalH
-    ? Math.max(24, Math.floor((totalH - minGap * (nodes.length - 1)) / nodes.length))
+    ? Math.max(15, Math.floor((totalH - minGap * (nodes.length - 1)) / nodes.length))
     : labelH;
   const effStep = effH + minGap;
   const tops = nodes.map((nd) => {
     const midPx = ((nd.y0 + nd.y1) / 200) * totalH;
     return Math.max(0, Math.min(totalH - effH, midPx - effH / 2));
   });
-  // Push downward to remove overlaps
   for (let i = 1; i < tops.length; i += 1) {
     if (tops[i] < tops[i - 1] + effStep) tops[i] = tops[i - 1] + effStep;
   }
-  // Pull back inside bottom edge
   const last = tops.length - 1;
   if (tops[last] > totalH - effH) {
     tops[last] = Math.max(0, totalH - effH);
@@ -777,11 +712,176 @@ function solveLabelPositions(nodes, totalH, labelH = 34, minGap = 4) {
   return tops.map((y) => Math.round(y));
 }
 
-function sankeyFlowCard(win7d, ctx) {
-  const { c, lang, includeCache, logo } = ctx;
-  const s = tr(lang);
-  const { keptModels, effortNodes, links, keptTotal, totalTok, minorItems, minorTokens } = prepareFlowData(win7d, includeCache);
+function comboShareRate(pb, actual, includeCache) {
+  if (!pb) return null;
+  if (includeCache) {
+    return Number.isFinite(pb.tokenShare) && pb.tokenShare > 0 ? Math.min(1, pb.tokenShare) : null;
+  }
+  const totNC = actual?.nonCacheTokens ?? 0;
+  if (totNC > 0 && pb.nonCacheTokens > 0) return Math.min(1, pb.nonCacheTokens / totNC);
+  return Number.isFinite(pb.tokenShare) && pb.tokenShare > 0 ? Math.min(1, pb.tokenShare) : null;
+}
 
+function summaryTabCard(account, tabId, view, { active, wide = true, includeCache, lang, c, s, onClick }) {
+  const accent = agentColor(account.harness);
+  const tok = view ? pickTokens(view.actual, includeCache) : 0;
+  const estTok = view?.estimatedFull ? pickTokens(view.estimatedFull, includeCache) : null;
+  const pctNum = view?.exhausted
+    ? 100
+    : (view?.peakPercent !== null && Number.isFinite(view?.peakPercent) ? view.peakPercent : null);
+  const fillPct = tabId === "avg_full"
+    ? 100
+    : (pctNum !== null
+      ? Math.max(0, Math.min(100, pctNum))
+      : (estTok && estTok > 0 ? Math.max(0, Math.min(100, (tok / estTok) * 100)) : 100));
+
+  const hitText = formatPctRate(trueCacheHitRate(view?.actual));
+  const costVal = view?.actual?.cost ?? 0;
+  const pb = view?.primaryBenchmark ?? null;
+  const combo = shortComboParts(pb, lang);
+  const pbShare = comboShareRate(pb, view?.actual, includeCache);
+
+  let title = s("planTabPeakFull");
+  let badgeText = null;
+  let badgeColor = accent;
+  let subLeft = "";
+  if (tabId === "peak_full") {
+    title = view?.sourceKind === "exhausted" || view?.sourceKind === "near_full"
+      ? s("planTabPeakFull")
+      : s("planPeakObservedTitle");
+    badgeText = view?.exhausted
+      ? s("planPeakFullBadge")
+      : (pctNum !== null ? `${Math.round(pctNum)}%` : s("planStatusUnmeasured"));
+    badgeColor = view?.exhausted ? c.destructive : (pctNum !== null && pctNum >= 80 ? AMBER : accent);
+    subLeft = `${format7dRange(view)} · ${s("hitShort")} ${hitText}`;
+  } else if (tabId === "avg_full") {
+    title = s("planTabAvgFull");
+    badgeText = s("planSampleCyclesBadge").replace("{n}", formatInt(view?.sampleCount ?? 0));
+    badgeColor = EST_COLOR;
+    subLeft = `${s("planAvgRequestsShort").replace("{n}", formatInt(view?.actual?.requests ?? 0))} · ${hitText}`;
+  } else {
+    title = s("planTabAvgActual");
+    badgeText = pctNum !== null
+      ? s("planOfFullPct").replace("{pct}", `${Math.round(pctNum)}%`)
+      : s("planSampleCyclesBadge").replace("{n}", formatInt(view?.sampleCount ?? 0));
+    badgeColor = accent;
+    subLeft = `${s("planAvgActualSub").replace("{n}", formatInt(view?.sampleCount ?? 0))} · ${hitText}`;
+  }
+
+  const tip = [
+    `${title} · ${formatTooltipNumber(tok, lang)} ${s("unitTokens")}`,
+    combo ? `${combo.text}${pbShare !== null ? ` (${s("planUsageShareTag").replace("{pct}", formatPctRate(pbShare))})` : ""}` : null,
+    ...(view?.efforts ?? [])
+      .filter((e) => pickTokens(e, includeCache) > 0)
+      .sort((a, b) => effortRank(a.effort) - effortRank(b.effort))
+      .map((e) => `${effortLabel(e.effort)}: ${formatCompact(pickTokens(e, includeCache), lang)} (${sharePct(e.tokenShare)})`),
+  ].filter(Boolean).join("\n");
+
+  return v_flex().id(`ins-plan-tab-card-${account.id}-${tabId}`)
+    .h(UNIFIED_CARD_H).min_w(0).overflow_hidden().px(10.5).py(7).justify_between()
+    .when(wide, (el) => el.w_full().flex_none())
+    .when(!wide, (el) => el.flex_grow(1.0).flex_basis(0))
+    .rounded(R.control).cursor_pointer().tooltip(tip)
+    .bg(active ? tint(accent, "16") : c.canvas)
+    .border_1().border_color(active ? tint(accent, "88") : c.border)
+    .hover((st) => st.bg(active ? tint(accent, "1e") : c.subtle))
+    .on_click((_ev, clickCx) => onClick?.(tabId, clickCx))
+    // Row 1: Title + Status/Sample Pill (aligned with Right Cards Row 1)
+    .child(h_flex().w_full().h(14).items_center().justify_between().gap(4)
+      .child(h_flex().items_center().gap(4.5).min_w(0)
+        .child(div().size(5).flex_none().rounded_full().bg(active ? accent : badgeColor))
+        .child(div().truncate().text_size(9.5).font_semibold()
+          .text_color(active ? c.text : c.mutedForeground).child(title)))
+      .when(Boolean(badgeText), (el) => el.child(microTag(badgeText, badgeColor))))
+    // Row 2: Unified `Token · Model Effort   Usage Share %` (no 5h on right)
+    .child(tokenComboRow({
+      valueText: formatCompact(tok, lang),
+      valueColor: c.text,
+      valueSize: 15,
+      combo,
+      shareText: pbShare !== null ? formatPctRate(pbShare) : null,
+      shareColor: combo?.effortColor || c.mutedForeground,
+      rowH: 22,
+      lang,
+      c,
+    }))
+    // Row 3: Effort-segmented horizontal visual bar
+    .child(effortSegmentedBar(view?.efforts ?? [], fillPct, includeCache, { height: 4.5, c }))
+    // Row 4: Sub-metadata + Cost
+    .child(h_flex().w_full().h(13).items_center().justify_between().gap(4)
+      .child(div().truncate().text_size(8.5).text_color(c.dim).child(subLeft))
+      .when(costVal > 0, (el) => el.child(
+        div().flex_none().text_size(8.5).font_semibold().text_color(c.mutedForeground).whitespace_nowrap()
+          .child(formatCost(costVal)),
+      )));
+}
+
+function unifiedModelFlowCard(account, pool, windows7d, ctx) {
+  const {
+    c, lang, includeCache, width = 960, logo,
+    summaryTab = "peak_full",
+    selected7dIndex = null,
+    cycleMenuOpen = false,
+    onSelectSummaryTab,
+    onSelect7d,
+    onToggleCycleMenu,
+    onToggleManualExhausted,
+    manualBusy = false,
+  } = ctx;
+  const s = tr(lang);
+  const accent = agentColor(account.harness);
+  const cal5h = pool.calibration?.["5h"] ?? {};
+
+  const isSingleCycle = selected7dIndex !== null && Boolean(windows7d[selected7dIndex]);
+  const summaryViews = pool.summaryViews ?? {};
+  const peakView = summaryViews.peakFull ?? windows7d[0] ?? null;
+  const avgFullView = summaryViews.avgFull ?? peakView;
+  const avgActualView = summaryViews.avgActual ?? peakView;
+
+  const activeView = isSingleCycle
+    ? { ...windows7d[selected7dIndex], mode: "cycle", sampleCount: 1, totalCycles: windows7d.length }
+    : (summaryTab === "avg_full"
+      ? avgFullView
+      : (summaryTab === "avg_actual" ? avgActualView : peakView));
+
+  if (!activeView) {
+    return card(c, G.lg, G.sm).child(mutedText(s("planNoWindowsYet"), c));
+  }
+
+  const mode = activeView.mode ?? "cycle";
+  const actTok = pickTokens(activeView.actual, includeCache);
+  const bl = activeView.baseline ?? pool.baseline ?? null;
+  const baselineName = bl ? `${modelDisplayName(bl.model, lang)} · ${effortLabel(bl.effort)}` : null;
+  const baselineShort = bl
+    ? `${modelDisplayName(bl.model, lang).replace(/^Claude\s+/i, "")} · ${effortLabel(bl.effort)}`
+    : null;
+
+  // Left Header Active Scope Pill
+  let activeChipText = "";
+  let activeChipColor = accent;
+  if (mode === "peak_full") {
+    activeChipText = `${s("planTabPeakFull")} · ${format7dRange(activeView)}`;
+    activeChipColor = activeView.exhausted ? c.destructive : accent;
+  } else if (mode === "avg_full") {
+    activeChipText = `${s("planTabAvgFull")} · ${s("planSampleCyclesBadge").replace("{n}", formatInt(activeView.sampleCount))}`;
+    activeChipColor = EST_COLOR;
+  } else if (mode === "avg_actual") {
+    activeChipText = `${s("planTabAvgActual")} · ${s("planSampleCyclesBadge").replace("{n}", formatInt(activeView.sampleCount))}`;
+    activeChipColor = accent;
+  } else {
+    activeChipText = `${activeView.isCurrent ? `${s("planCurrentShort")} · ` : ""}${format7dRange(activeView)}`;
+    activeChipColor = statusColor(activeView, c, accent);
+  }
+
+  const showManualToggle = isSingleCycle
+    && Boolean(onToggleManualExhausted)
+    && (activeView.manualExhausted || (activeView.telemetry !== "measured" && !activeView.exhausted));
+
+  // Constant Sankey height across all modes (summary tabs and historical 7d cycles) — zero jump!
+  const sankeyH = BODY_FIXED_H;
+
+  // Synchronized GPU Cubic-Bezier Sankey Data
+  const { keptModels, effortNodes, links, keptTotal } = prepareFlowData(activeView, includeCache);
   const leftNodes = layoutVerticalNodes(
     keptModels.map((m) => ({ key: m.model, val: m.keptTokens, data: m })),
     keptTotal,
@@ -792,18 +892,20 @@ function sankeyFlowCard(win7d, ctx) {
     keptTotal,
     effortNodes.length > 4 ? 3 : 5,
   );
-  const leftLabelTops = solveLabelPositions(leftNodes, SANKEY_H);
-  const rightLabelTops = solveLabelPositions(rightNodes, SANKEY_H);
+  const compactLeft = leftNodes.length >= 6;
+  const compactRight = rightNodes.length >= 6;
+  const leftLabelTops = solveLabelPositions(leftNodes, sankeyH, compactLeft ? 20 : 34, compactLeft ? 1 : 4);
+  const rightLabelTops = solveLabelPositions(rightNodes, sankeyH, compactRight ? 20 : 34, compactRight ? 1 : 4);
 
   const leftByKey = new Map(leftNodes.map((n) => [n.key, n]));
   const rightByKey = new Map(rightNodes.map((n) => [n.key, n]));
-
-  // Sort links consistently (left order then right order) to minimize crossings!
   const leftOrder = new Map(leftNodes.map((n, i) => [n.key, i]));
   const rightOrder = new Map(rightNodes.map((n, i) => [n.key, i]));
   const orderedLinks = [...links].sort(
     (a, b) => (leftOrder.get(a.model) - leftOrder.get(b.model)) || (rightOrder.get(a.effort) - rightOrder.get(b.effort)),
   );
+
+  const modelColors = modelColorMap(leftNodes.map((ln) => ln.key));
 
   const ribbonPaths = [];
   for (const lk of orderedLinks) {
@@ -818,228 +920,242 @@ function sankeyFlowCard(win7d, ctx) {
     const yR0 = rn.cursor;
     const yR1 = yR0 + hR;
     rn.cursor = yR1;
-    const path = buildSankeyRibbonPath(4, yL0, yL1, 96, yR0, yR1);
-    const clr = effortColor(lk.effort);
-    ribbonPaths.push({ path, color: clr });
+    ribbonPaths.push({
+      path: buildSankeyRibbonPath(2.6, yL0, yL1, 97.4, yR0, yR1),
+      leftColor: modelColors.get(lk.model) ?? accent,
+      rightColor: effortColor(lk.effort),
+    });
   }
 
   const leftNodeRects = leftNodes.map((ln) => ({
-    path: buildPctRectPath(0, ln.y0, 4, ln.y1),
-    color: c.mutedForeground,
+    path: buildPctRectPath(0, ln.y0, 2.6, ln.y1),
+    color: modelColors.get(ln.key) ?? accent,
   }));
   const rightNodeRects = rightNodes.map((rn) => ({
-    path: buildPctRectPath(96, rn.y0, 100, rn.y1),
+    path: buildPctRectPath(97.4, rn.y0, 100, rn.y1),
     color: effortColor(rn.key),
   }));
 
-  const minorShare = totalTok > 0 ? minorTokens / totalTok : 0;
-  const minorTip = minorItems.length > 0
-    ? minorItems.map((it) => {
-      const name = it.effort ? `${modelDisplayName(it.model, lang)} · ${effortLabel(it.effort)}` : modelDisplayName(it.model, lang);
-      return `${name}: ${formatTooltipNumber(it.tokens, lang)} (${sharePct(it.share)})`;
-    }).join("\n")
-    : "";
-  const minorNames = [...new Set(minorItems.map((it) => (
-    it.effort === "unspecified" ? s("planMinorUnlabelled") : modelDisplayName(it.model, lang)
-  )))].slice(0, 2).join(" / ");
+  const wide = width >= 880;
+  const leftColW = wide ? 186 : 134;
+  const rightColW = wide ? 174 : 126;
 
-  return card(c, 14, 10).flex_1().min_w(0)
-    .child(h_flex().w_full().items_baseline().justify_between().gap(G.xs)
-      .child(div().text_size(T.card).font_semibold().text_color(c.text).child(s("planSankeyTitle")))
-      .child(mutedText(s("planSankeySub"), c, T.label)))
-    .when(leftNodes.length === 0, (el) => el.child(v_flex().w_full().h(SANKEY_H).items_center().justify_center()
-      .child(mutedText(s("noModelUsageWindow"), c, T.small))))
-    .when(leftNodes.length > 0, (el) => el.child(
-      h_flex().w_full().h(SANKEY_H).gap(8).items_stretch()
-        // Left: Model labels aligned to each node's actual vertical center
-        .child(div().w(136).flex_none().h_full().relative()
-          .children(leftNodes.map((ln, idx) => {
-            const m = ln.data;
-            const icon = logo?.(m.model);
-            const tip = [
-              `${modelDisplayName(m.model, lang)} · ${sharePct(m.share)}`,
-              `${formatTooltipNumber(m.keptTokens, lang)} ${s("unitTokens")} (${formatInt(m.requests)} ${s("unitRequests")})`,
-              `${s("cacheHit")} ${formatPctRate(trueCacheHitRate(m))}`,
-            ].join("\n");
-            return v_flex().absolute().top(leftLabelTops[idx]).left(0).w_full()
-              .gap(1).px(6).py(2).rounded(R.control).hover((st) => st.bg(c.subtle)).tooltip(tip)
-              .child(h_flex().w_full().items_center().gap(5)
-                .when(Boolean(icon), (x) => x.child(icon))
-                .child(div().min_w(0).truncate().text_size(T.small).font_semibold().text_color(c.text)
-                  .child(modelDisplayName(m.model, lang))))
-              .child(h_flex().items_baseline().gap(6)
-                .child(div().text_size(T.label).font_semibold().text_color(c.mutedForeground).child(formatCompact(m.keptTokens, lang)))
-                .child(mutedText(sharePct(m.share), c, 9.5)));
-          })))
-        // Center: GPU Cubic-Bezier Flow Ribbons
-        .child(div().flex_1().min_w(80).h_full().relative()
-          .children(ribbonPaths.map((rb) => window.paint_path(
-            rb.path,
-            Background.linear_gradient(90, tint(rb.color, "30"), tint(rb.color, "78")),
-          ).absolute().top(0).left(0).size_full()))
-          .children(leftNodeRects.filter((r) => r.path).map((r) => window.paint_path(
-            r.path,
-            tint(r.color, "aa"),
-          ).absolute().top(0).left(0).size_full()))
-          .children(rightNodeRects.filter((r) => r.path).map((r) => window.paint_path(
-            r.path,
-            r.color,
-          ).absolute().top(0).left(0).size_full())))
-        // Right: Effort labels aligned to each node's actual vertical center
-        .child(div().w(122).flex_none().h_full().relative()
-          .children(rightNodes.map((rn, idx) => {
-            const e = rn.data;
-            const effClr = effortColor(e.effort);
-            const rsnPct = e.output > 0 ? Math.round((e.reasoning / e.output) * 100) : 0;
-            const tip = [
-              `${effortLabel(e.effort)} · ${sharePct(e.share)}`,
-              `${formatTooltipNumber(e.tokens, lang)} ${s("unitTokens")} (${formatInt(e.requests)} ${s("unitRequests")})`,
-              `${s("cacheHit")} ${formatPctRate(trueCacheHitRate(e))}${e.reasoning > 0 ? ` · ${s("planReasoningShare")} ${rsnPct}%` : ""}`,
-            ].join("\n");
-            return v_flex().absolute().top(rightLabelTops[idx]).left(0).w_full()
-              .gap(1).px(6).py(2).rounded(R.control).hover((st) => st.bg(c.subtle)).tooltip(tip)
-              .child(h_flex().w_full().items_center().justify_between().gap(4)
-                .child(h_flex().items_center().gap(4)
-                  .child(div().size(6).rounded_full().bg(effClr))
-                  .child(div().text_size(T.small).font_semibold().text_color(c.text).child(effortLabel(e.effort))))
-                .child(mutedText(sharePct(e.share), c, 9.5)))
-              .child(div().text_size(T.label).font_semibold().text_color(c.mutedForeground)
-                .child(formatCompact(e.tokens, lang)));
-          }))),
-    ))
-    .when(minorTokens > 0, (el) => el.child(
-      div().w_full().pt(4).border_t(1).border_color(c.border).tooltip(minorTip)
-        .child(mutedText(
-          s("planMinorFooter")
-            .replace("{names}", minorNames || s("otherModel"))
-            .replace("{tokens}", formatCompact(minorTokens, lang))
-            .replace("{share}", sharePct(minorShare)),
-          c,
-          9.5,
-        )),
-    ));
-}
+  // Left Integrated 3-Card Tab Stack (Peak Full / Avg Full / Avg Usage)
+  const leftTabCards = [
+    summaryTabCard(account, "peak_full", peakView, {
+      active: !isSingleCycle && summaryTab === "peak_full",
+      wide, cal5h, includeCache, lang, c, s,
+      onClick: onSelectSummaryTab,
+    }),
+    summaryTabCard(account, "avg_full", avgFullView, {
+      active: !isSingleCycle && summaryTab === "avg_full",
+      wide, cal5h, includeCache, lang, c, s,
+      onClick: onSelectSummaryTab,
+    }),
+    summaryTabCard(account, "avg_actual", avgActualView, {
+      active: !isSingleCycle && summaryTab === "avg_actual",
+      wide, cal5h, includeCache, lang, c, s,
+      onClick: onSelectSummaryTab,
+    }),
+  ];
 
-// ---------------------------------------------------------------------------
-// Chart 4 (Bottom-Right): Synchronized Single-Use Capacity + Diverging Value-Efficiency Chart
+  const rightPanel = v_flex().flex_1().min_w(0).h(BODY_FIXED_H).justify_between().overflow_hidden()
+    // Synchronized GPU Cubic-Bezier Sankey Flow (`Model ──▶ Thinking Effort`), spanning the full left-rail height
+    .child(v_flex().w_full().h(sankeyH).flex_none().overflow_hidden()
+      .when(leftNodes.length === 0, (el) => el.child(v_flex().w_full().h(sankeyH).items_center().justify_center()
+        .child(mutedText(s("noModelUsageWindow"), c, T.small))))
+      .when(leftNodes.length > 0, (el) => el.child(
+        h_flex().w_full().h(sankeyH).gap(8).items_stretch()
+          .child(div().w(leftColW).flex_none().h_full().relative()
+            .children(leftNodes.map((ln, idx) => {
+              const m = ln.data;
+              const mClr = modelColors.get(m.model) ?? accent;
+              const icon = logo?.(m.model, mClr);
+              const tip = [
+                `${modelDisplayName(m.model, lang)} · ${sharePct(m.share)}`,
+                `${formatTooltipNumber(m.keptTokens, lang)} ${s("unitTokens")} (${formatInt(m.requests)} ${s("unitRequests")})`,
+                `${s("cacheHit")} ${formatPctRate(trueCacheHitRate(m))}`,
+              ].join("\n");
+              if (compactLeft) {
+                return h_flex().absolute().top(leftLabelTops[idx]).left(0).w_full().h(19)
+                  .items_center().justify_between().gap(5).px(4).rounded(R.control)
+                  .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                  .child(h_flex().items_center().gap(4).min_w(0)
+                    .when(Boolean(icon), (x) => x.child(icon))
+                    .child(div().min_w(0).truncate().text_size(9.5).font_semibold().text_color(c.text)
+                      .child(modelDisplayName(m.model, lang))))
+                  .child(h_flex().flex_none().items_baseline().gap(5)
+                    .child(div().text_size(9).font_semibold().text_color(c.text).whitespace_nowrap()
+                      .child(formatCompact(m.keptTokens, lang)))
+                    .child(div().w(26).text_right().text_size(8.5).font_semibold().text_color(mClr).whitespace_nowrap()
+                      .child(sharePct(m.share))));
+              }
+              return v_flex().absolute().top(leftLabelTops[idx]).left(0).w_full()
+                .gap(1.5).px(5).py(2).rounded(R.control)
+                .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                .child(h_flex().w_full().items_center().justify_between().gap(5)
+                  .child(h_flex().items_center().gap(5).min_w(0)
+                    .when(Boolean(icon), (x) => x.child(icon))
+                    .child(div().min_w(0).truncate().text_size(T.label).font_semibold().text_color(c.text)
+                      .child(modelDisplayName(m.model, lang))))
+                  .child(div().flex_none().text_size(9.5).font_semibold().text_color(mClr).whitespace_nowrap()
+                    .child(sharePct(m.share))))
+                .child(h_flex().w_full().items_baseline().justify_between().gap(5)
+                  .child(div().text_size(10).font_semibold().text_color(c.text).child(formatCompact(m.keptTokens, lang)))
+                  .child(mutedText(`${formatInt(m.requests)} ${s("unitRequests")}`, c, 8.5)));
+            })))
+          .child(div().flex_1().min_w(72).h_full().relative()
+            .children(ribbonPaths.map((rb) => window.paint_path(
+              rb.path,
+              Background.linear_gradient(90, tint(rb.leftColor, "3c"), tint(rb.rightColor, "82")),
+            ).absolute().top(0).left(0).size_full()))
+            .children(leftNodeRects.filter((r) => r.path).map((r) => window.paint_path(
+              r.path,
+              r.color,
+            ).absolute().top(0).left(0).size_full()))
+            .children(rightNodeRects.filter((r) => r.path).map((r) => window.paint_path(
+              r.path,
+              r.color,
+            ).absolute().top(0).left(0).size_full())))
+          .child(div().w(rightColW).flex_none().h_full().relative()
+            .children(rightNodes.map((rn, idx) => {
+              const e = rn.data;
+              const effClr = effortColor(e.effort);
+              const rsnPct = e.output > 0 ? Math.round((e.reasoning / e.output) * 100) : 0;
+              const hitStr = formatPctRate(trueCacheHitRate(e));
+              const tip = [
+                `${effortLabel(e.effort)} · ${sharePct(e.share)}`,
+                `${formatTooltipNumber(e.tokens, lang)} ${s("unitTokens")} (${formatInt(e.requests)} ${s("unitRequests")})`,
+                `${s("cacheHit")} ${hitStr}${e.reasoning > 0 ? ` · ${s("planReasoningShare")} ${rsnPct}%` : ""}`,
+              ].join("\n");
+              if (compactRight) {
+                return h_flex().absolute().top(rightLabelTops[idx]).left(0).w_full().h(19)
+                  .items_center().justify_between().gap(5).px(4).rounded(R.control)
+                  .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                  .child(h_flex().items_center().gap(4.5).flex_none()
+                    .child(div().size(5.5).flex_none().rounded_full().bg(effClr))
+                    .child(div().text_size(9.5).font_semibold().text_color(c.text).whitespace_nowrap()
+                      .child(effortLabel(e.effort))))
+                  .child(h_flex().flex_none().items_baseline().gap(5)
+                    .child(div().text_size(9).font_semibold().text_color(c.text).whitespace_nowrap()
+                      .child(formatCompact(e.tokens, lang)))
+                    .child(div().w(28).text_right().text_size(8.5).font_semibold().text_color(effClr).whitespace_nowrap()
+                      .child(sharePct(e.share))));
+              }
+              return v_flex().absolute().top(rightLabelTops[idx]).left(0).w_full()
+                .gap(1.5).px(5).py(2).rounded(R.control).hover((st) => st.bg(c.subtle)).tooltip(tip)
+                .child(h_flex().w_full().items_center().justify_between().gap(5)
+                  .child(h_flex().items_center().gap(5)
+                    .child(div().size(6).flex_none().rounded_full().bg(effClr))
+                    .child(div().text_size(T.label).font_semibold().text_color(c.text).whitespace_nowrap()
+                      .child(effortLabel(e.effort))))
+                  .child(div().flex_none().text_size(9.5).font_semibold().text_color(effClr).whitespace_nowrap()
+                    .child(sharePct(e.share))))
+                .child(h_flex().w_full().items_baseline().justify_between().gap(5)
+                  .child(div().text_size(10).font_semibold().text_color(c.text).child(formatCompact(e.tokens, lang)))
+                  .child(mutedText(
+                    e.reasoning > 0 && rsnPct >= 5
+                      ? `${s("planReasoningShort")} ${rsnPct}%`
+                      : `${s("hitShort")} ${hitStr}`,
+                    c,
+                    8.5,
+                  )));
+            }))),
+      )));
 
-function efficiencyDivergingCard(win7d, ctx) {
-  const { c, lang, includeCache, logo } = ctx;
-  const s = tr(lang);
-
-  const qualified = (win7d.models ?? [])
-    .filter((m) => m.eligible && m.effort !== "unspecified")
-    .map((m) => ({
-      ...m,
-      est7dTok: m.est7d ? pickTokens(m.est7d, includeCache) : null,
-      est5hTok: m.est5h ? pickTokens(m.est5h, includeCache) : null,
-      ratio: includeCache ? m.valueRatio : m.valueRatioNonCache,
+  // Right Header Left Group: Historical 7d Cycle Picker aligned flush to the Right Panel's top-left + optional Manual Exhausted action
+  const cycleControls = h_flex().flex_none().h(26).items_center().gap(6)
+    .child(buildCycleSelectMenu(account, windows7d, isSingleCycle ? selected7dIndex : null, {
+      c, lang, includeCache, cycleMenuOpen, onToggleCycleMenu, onSelect7d,
     }))
-    .sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0) || (b.est7dTok ?? 0) - (a.est7dTok ?? 0))
-    .slice(0, 6);
-
-  const hasEstimates = qualified.some((r) => r.est7dTok !== null && r.est7dTok > 0);
-  const curMixRefTok = win7d.estimatedFull ? pickTokens(win7d.estimatedFull, includeCache) : null;
-  let maxCap = Math.max(1, curMixRefTok ?? 0);
-  let maxDev = 0.25;
-  for (const r of qualified) {
-    if (r.est7dTok) maxCap = Math.max(maxCap, r.est7dTok);
-    if (Number.isFinite(r.ratio) && r.ratio > 0) {
-      maxDev = Math.max(maxDev, Math.abs(r.ratio - 1));
-    }
-  }
-  const refCapPct = curMixRefTok && hasEstimates ? Math.max(4, Math.min(96, (curMixRefTok / maxCap) * 100)) : null;
-  const refVLine = refCapPct !== null ? buildDashedVLinePath(refCapPct, [3, 3], 1.1) : null;
-
-  return card(c, 14, 10).flex_1().min_w(0)
-    .child(h_flex().w_full().flex_wrap().items_baseline().justify_between().gap(G.xs)
-      .child(div().text_size(T.card).font_semibold().text_color(c.text).child(s("planEffChartTitle")))
-      .child(mutedText(s("planEffChartSub"), c, T.label)))
-    .when(qualified.length === 0, (el) => el.child(v_flex().w_full().h(SANKEY_H).items_center().justify_center()
-      .child(mutedText(s("planInsufficientModelData"), c, T.small))))
-    .when(qualified.length > 0, (el) => el.child(
-      v_flex().w_full().gap(6)
-        // Column headers
-        .child(h_flex().w_full().items_center().gap(8).pb(3).border_b(1).border_color(c.border)
-          .child(div().w(140).flex_none().text_size(9.5).text_color(c.dim).child(s("planColModelEffort")))
-          .child(div().flex_1().min_w(0).text_size(9.5).text_color(c.dim)
-            .child(hasEstimates ? s("planColPureCapacity") : s("planNeeds80Short")))
-          .child(div().w(118).flex_none().text_center().text_size(9.5).text_color(c.dim).child(s("planColValueAxis"))))
-        // Rows with synchronized capacity + diverging efficiency bars
-        .child(v_flex().w_full().gap(7)
-          .children(qualified.map((r) => {
-            const effClr = effortColor(r.effort);
-            const capFrac = hasEstimates && r.est7dTok ? Math.max(0.05, Math.min(1, r.est7dTok / maxCap)) : 0;
-            const capBarPath = capFrac > 0 ? buildPctRectPath(0, 14, capFrac * 100, 86) : null;
-
-            const ratio = Number.isFinite(r.ratio) && r.ratio > 0 ? r.ratio : 1;
-            const diff = ratio - 1;
-            const divSpan = Math.min(48, (Math.abs(diff) / maxDev) * 46);
-            const divColor = diff >= 0.02 ? EMERALD : (diff <= -0.02 ? EST_COLOR : c.mutedForeground);
-            const divPath = divSpan >= 1
-              ? (diff >= 0
-                ? buildPctRectPath(50, 20, 50 + divSpan, 80)
-                : buildPctRectPath(50 - divSpan, 20, 50, 80))
-              : null;
-
-            const rsnPct = r.output > 0 ? Math.round((r.reasoning / r.output) * 100) : 0;
-            const icon = logo?.(r.model);
-            const tip = [
-              `${modelDisplayName(r.model, lang)} · ${effortLabel(r.effort)} (${formatInt(r.requests)} ${s("unitRequests")})`,
-              r.est7dTok ? `${s("planSingleUseShort")} 7d: ${formatTooltipNumber(r.est7dTok, lang)} (~${formatInt(r.est7d.requests)}r)` : s("planNeeds80Note"),
-              r.est5hTok ? `${s("planSingleUseShort")} 5h: ${formatTooltipNumber(r.est5hTok, lang)} (~${formatInt(r.est5h.requests)}r)` : null,
-              `${s("planColValue")}: ${formatRatio(ratio)} (${s("planValueRatioTip")})`,
-              `${s("cacheHit")} ${formatPctRate(trueCacheHitRate(r))}${r.reasoning > 0 ? ` · ${s("planReasoningShare")} ${rsnPct}%` : ""}`,
-            ].filter(Boolean).join("\n");
-
-            return h_flex().w_full().items_center().gap(8).py(3).px(4).rounded(R.control)
-              .hover((st) => st.bg(c.subtle)).tooltip(tip)
-              // Model + Effort identity
-              .child(v_flex().w(140).flex_none().min_w(0).gap(2)
-                .child(h_flex().w_full().items_center().gap(4)
-                  .when(Boolean(icon), (x) => x.child(icon))
-                  .child(div().min_w(0).truncate().text_size(T.label).font_semibold().text_color(c.text)
-                    .child(modelDisplayName(r.model, lang))))
-                .child(h_flex().items_center().gap(4)
-                  .child(div().size(5).rounded_full().bg(effClr))
-                  .child(div().text_size(9.5).font_medium().text_color(c.mutedForeground).child(effortLabel(r.effort)))
-                  .child(mutedText(`· ${formatCompact(pickTokens(r, includeCache), lang)}`, c, 9))))
-              // Single-use capacity bar + dashed 1.0x reference line
-              .child(v_flex().flex_1().min_w(0).gap(2)
-                .child(div().w_full().h(12).rounded(3).bg(c.muted).relative().overflow_hidden()
-                  .when(Boolean(capBarPath), (el) => el.child(
-                    window.paint_path(capBarPath, Background.linear_gradient(90, tint(effClr, "80"), effClr)).absolute().top(0).left(0).size_full(),
-                  ))
-                  .when(Boolean(refVLine), (el) => el.child(
-                    window.paint_path(refVLine, tint(c.text, "88")).absolute().top(0).left(0).size_full(),
-                  )))
-                .child(div().w_full().truncate().text_size(9.5).text_color(hasEstimates ? c.mutedForeground : c.dim)
-                  .child(r.est7dTok !== null
-                    ? `7d ${formatCompact(r.est7dTok, lang)}${r.est5hTok !== null ? ` · 5h ${formatCompact(r.est5hTok, lang)}` : ""}`
-                    : "—")))
-              // Diverging efficiency bar around 1.0x center axis + numeric pill
-              .child(h_flex().w(118).flex_none().items_center().gap(6)
-                .child(div().flex_1().h(14).rounded(3).bg(c.canvas).border_1().border_color(c.border).relative().overflow_hidden()
-                  .child(div().absolute().top(0).left("50%").w(1).h_full().bg(c.mutedForeground).opacity(0.45))
-                  .when(Boolean(divPath), (el) => el.child(
-                    window.paint_path(divPath, divColor).absolute().top(0).left(0).size_full(),
-                  )))
-                .child(div().w(40).flex_none().text_right().text_size(T.label).font_semibold().text_color(divColor)
-                  .child(formatRatio(ratio))));
-          }))),
+    .when(showManualToggle, (el) => el.child(
+      Button.new(`ins-plan-manual-exh-${account.id}-${activeView.endMs}`)
+        .h(26).px(8).items_center().justify_center().rounded(R.control)
+        .bg(activeView.manualExhausted ? tint(c.destructive, "1c") : c.secondary)
+        .border_1().border_color(activeView.manualExhausted ? tint(c.destructive, "55") : c.border)
+        .cursor_pointer().hover((st) => st.bg(c.subtle))
+        .tooltip(activeView.manualExhausted ? s("planUnmarkExhaustedTip") : s("planMarkExhaustedTip"))
+        .on_click((_ev, clickCx) => {
+          if (manualBusy) return;
+          onToggleManualExhausted({
+            accountId: account.id,
+            harness: account.harness,
+            poolId: pool.poolId,
+            windowKind: "7d",
+            resetsAtMs: activeView.endMs,
+            exhausted: !activeView.manualExhausted,
+          }, clickCx);
+        })
+        .child(div().text_size(9.5).font_medium()
+          .text_color(activeView.manualExhausted ? c.destructive : c.text)
+          .child(activeView.manualExhausted ? s("planUnmarkExhausted") : s("planMarkExhausted"))),
     ));
+
+  // Right Header Far-Right Telemetry: Daily pace + 1× Baseline reference + Mix-Rate pill
+  const dailyTok = Math.round(actTok / 7);
+  const farRightMeta = h_flex().min_w(0).h(26).items_center().justify_end().gap(8)
+    .when(dailyTok > 0, (el) => el.child(
+      div().flex_none().text_size(9.5).font_medium().text_color(c.mutedForeground).whitespace_nowrap()
+        .child(s("planDailyAvgShort").replace("{val}", formatCompact(dailyTok, lang))),
+    ))
+    .when(Boolean(baselineShort), (el) => el.child(
+      div().truncate().text_size(9.5).text_color(c.dim)
+        .tooltip(s("planBaselineTip").replace("{baseline}", baselineName))
+        .child(s("planBaselineLine").replace("{baseline}", baselineShort)),
+    ))
+    .when(Number.isFinite(activeView.mixRate) && Boolean(baselineName), (el) => el.child(
+      div().h(22).flex_none().flex().items_center().px(7).rounded_full().bg(c.secondary).border_1().border_color(c.border)
+        .tooltip(s("planBaselineTip").replace("{baseline}", baselineName))
+        .text_size(9.5).font_semibold().text_color(rateTone(activeView.mixRate, c)).whitespace_nowrap()
+        .child((isSingleCycle ? s("planMixRate") : s("planViewMixRate")).replace("{rate}", formatRatio(activeView.mixRate))),
+    ));
+
+  return card(c, 12, 9).w_full()
+    // Fixed-height 2-Column Aligned Studio Header Row (28px exact, zero jump):
+    // Left (w(234)): Studio Title + Active Scope Pill (aligned above Left 3 Stat-Tab Cards)
+    // Right (flex_1): Cycle Select flush at Right Panel top-left | Essential Telemetry anchored far right
+    .child(wide
+      ? h_flex().w_full().h(28).flex_none().gap(10).items_center().overflow_hidden()
+        .child(h_flex().w(234).flex_none().items_center().justify_between().gap(6)
+          .child(div().flex_none().text_size(T.card).font_semibold().text_color(c.text).whitespace_nowrap()
+            .child(s("planStudioTitle")))
+          .child(tintedPill(activeChipText, activeChipColor, { dot: true, truncate: true })))
+        .child(div().w(1).flex_none())
+        .child(h_flex().flex_1().min_w(0).items_center().justify_between().gap(8)
+          .child(cycleControls)
+          .child(farRightMeta))
+      : v_flex().w_full().gap(6)
+        .child(h_flex().w_full().h(26).items_center().justify_between().gap(8)
+          .child(h_flex().items_center().gap(8).min_w(0)
+            .child(div().flex_none().text_size(T.card).font_semibold().text_color(c.text).whitespace_nowrap()
+              .child(s("planStudioTitle")))
+            .child(tintedPill(activeChipText, activeChipColor, { dot: true, truncate: true })))
+          .child(farRightMeta))
+        .child(cycleControls))
+    // Split Body: Left 3 Unified-Height Cards | Hairline | Right Full-Height Sankey Flow
+    .child(wide
+      ? h_flex().w_full().h(BODY_FIXED_H).flex_none().gap(10).items_stretch()
+        .child(v_flex().w(234).h(BODY_FIXED_H).flex_none().gap(CARD_GAP).children(leftTabCards))
+        .child(div().w(1).h(BODY_FIXED_H).flex_none().bg(c.border).opacity(0.6))
+        .child(rightPanel)
+      : v_flex().w_full().gap(8)
+        .child(h_flex().w_full().h(UNIFIED_CARD_H).flex_none().gap(6).items_stretch().children(leftTabCards))
+        .child(div().w_full().h(1).bg(c.border).opacity(0.6))
+        .child(rightPanel));
 }
 
 export function planUsageBody(planUsage, ctx) {
   const {
     c, lang, width = 960,
     selectedAccount,
-    selected7dIndex = 0,
-    chartMode = null,
+    summaryTab = "peak_full",
+    selected7dIndex = null,
+    cycleMenuOpen = false,
     includeCache,
     logo,
+    onSelectSummaryTab,
     onSelect7d,
-    onChangeChartMode,
+    onToggleCycleMenu,
     onToggleManualExhausted,
     manualBusy = false,
   } = ctx;
@@ -1056,25 +1172,33 @@ export function planUsageBody(planUsage, ctx) {
   }
 
   const windows7d = pool.windows7d ?? [];
-  const safeIdx = Math.max(0, Math.min(Math.max(0, windows7d.length - 1), selected7dIndex));
-  const win7d = windows7d[safeIdx] ?? null;
-  if (!win7d) {
+  if (windows7d.length === 0) {
     return card(c, G.lg, G.sm).child(mutedText(s("planNoWindowsYet"), c));
   }
 
-  const stacked = width < 860;
+  const safeIdx = Number.isInteger(selected7dIndex) && selected7dIndex >= 0 && selected7dIndex < windows7d.length
+    ? selected7dIndex
+    : null;
 
-  return v_flex().w_full().gap(G.md)
-    // Row 1: Concentric Ring Gauge + Bullet Compare  |  Adaptive 7d/5h Vector Column Chart
-    .child((stacked ? v_flex() : h_flex()).w_full().gap(G.md).items_stretch()
-      .child(capacityGaugeCard(account, pool, win7d, {
-        c, lang, includeCache, width, onToggleManualExhausted, manualBusy,
-      }))
-      .child(cycleColumnChartCard(account, pool, windows7d, safeIdx, {
-        c, lang, includeCache, chartMode, onChangeChartMode, onSelect7d,
-      })))
-    // Row 2: GPU Cubic-Bezier Sankey Flow  |  Capacity + Diverging Value-Efficiency Chart
-    .child((stacked ? v_flex() : h_flex()).w_full().gap(G.md).items_stretch()
-      .child(sankeyFlowCard(win7d, { c, lang, includeCache, logo }))
-      .child(efficiencyDivergingCard(win7d, { c, lang, includeCache, logo })));
+  return v_flex().w_full().gap(10)
+    // Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline
+    .child(fullWidthCyclesCard(account, pool, windows7d, safeIdx, {
+      c, lang, includeCache, width, onSelect7d,
+    }))
+    // Band 2 (Full Width): Unified Usage Breakdown Studio (Left 3 Stat-Tab Cards + Right Sankey)
+    .child(unifiedModelFlowCard(account, pool, windows7d, {
+      c,
+      lang,
+      includeCache,
+      width,
+      logo,
+      summaryTab,
+      selected7dIndex: safeIdx,
+      cycleMenuOpen,
+      onSelectSummaryTab,
+      onSelect7d,
+      onToggleCycleMenu,
+      onToggleManualExhausted,
+      manualBusy,
+    }));
 }

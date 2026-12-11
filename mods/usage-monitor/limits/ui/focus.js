@@ -24,13 +24,19 @@ const CLOSE_DELAY_MS = 180;
 const text = (s, w, color) => div().w(w).flex_none().flex().justify_end().whitespace_nowrap()
   .text_size(TEXT).line_height(`${LINE}px`).text_color(color).child(s);
 
-function line(h, t) {
-  const pct = h.percent == null ? "" : `${h.percent}%`;
+// One quota line: percent, bar with pace tick, time to reset. Shared with the
+// account flyout cards so both draw a limit the same way.
+export const QUOTA_LINE_H = LINE;
+export const QUOTA_LINE_GAP = LINE_GAP;
+
+export function quotaLine({ pct, fill, tick, level, left }, t, barW = BAR_W) {
   return h_flex().h(LINE).gap(5).items_center().flex_none()
-    .child(text(pct, PCT_W, levelColor(h.level, t)))
-    .child(usageBar(BAR_W, h.fill, h.tick ?? null, levelColor(h.level, t), t))
-    .child(text(h.left, TIME_W, t.muted));
+    .child(text(pct ?? "", PCT_W, levelColor(level, t)))
+    .child(usageBar(barW, fill ?? 0, tick ?? null, levelColor(level, t), t))
+    .child(text(left ?? "", TIME_W, t.muted));
 }
+
+const line = (h, t) => quotaLine({ ...h, pct: h.percent == null ? "" : `${h.percent}%` }, t);
 
 const block = (g, t) => v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().flex_none()
   .when(g.five != null, (e) => e.child(line(g.five, t)))
@@ -86,7 +92,9 @@ function statsSummary(usage, onHoverSection, t) {
       .child(usageValue(usage.totalText, t.muted, { bold: true })));
 }
 
-const ANCHOR = { left: "bottom_left", center: "bottom_center", right: "bottom_right" };
+// Keep the horizontal edge pinned when a side-by-side account flyout opens:
+// left/center popovers expand rightward from bottom_left; right expands left.
+const ANCHOR = { left: "bottom_left", center: "bottom_left", right: "bottom_right" };
 const EDGE_DIVIDER_H = 16;
 
 export function focusBar({ model, models, stats, border, align = "left", lang = "en", panel, onResize, onHoverSection, onOpenStats }, t) {
