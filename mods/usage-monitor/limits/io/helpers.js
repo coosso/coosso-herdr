@@ -8,10 +8,14 @@ import { detectNodeBinary, isSupportedNodeVersion, parseRuntimeNode } from "../.
 import { MOD } from "../../shared/mod.js";
 
 const SPEND_HELPER_DEADLINE_MS = 15 * 1000;
+const AGY_QUOTA_DEADLINE_MS = 35 * 1000;
+const AGY_SWITCH_DEADLINE_MS = 15 * 1000;
+const AGY_LOGIN_DEADLINE_MS = 190 * 1000;
 const SESSION_HELPER_DEADLINE_MS = 15 * 1000;
 const STATS_HELPER_DEADLINE_MS = 15 * 1000;
 const ACTIVITY_HELPER_DEADLINE_MS = 10 * 1000;
 const BALANCE_HELPER = "helpers/account-balances.mjs";
+const AGY_ACCOUNTS_HELPER = "helpers/agy-accounts.mjs";
 const SESSION_MODE_BY_APP = { "claude-code": "claude", codex: "codex" };
 const CLAUDE_MODE = SESSION_MODE_BY_APP["claude-code"];
 const NO_SESSION = { session: null, choices: null, manual: false };
@@ -21,9 +25,33 @@ const folderName = (cwd) => (cwd ?? "").split("/").pop();
 
 export async function runProviderHelper(p) {
   if (isApiQuota(p)) return runBalanceHelper("read", apiVendorOf(p), p.id);
+  if (p.nodeHelper) {
+    return exec(await resolveNodeBinary(), [
+      "--no-warnings", helperPath(p.nodeHelper), ...(p.nodeArgs ?? []), ledgerDataDir(), home(),
+    ], { timeout: AGY_QUOTA_DEADLINE_MS });
+  }
   const args = [helperPath(p.helper), ...(p.args ?? [])];
   return p.kind === "spend" ? runSh(args, { timeout: SPEND_HELPER_DEADLINE_MS }) : runSh(args);
 }
+
+async function runAgyAccountsHelper(action, extraArgs = [], timeout = AGY_SWITCH_DEADLINE_MS) {
+  try {
+    const res = await exec(await resolveNodeBinary(), [
+      "--no-warnings", helperPath(AGY_ACCOUNTS_HELPER), action, ledgerDataDir(), home(), ...extraArgs,
+    ], { timeout });
+    const text = String(res.stdout ?? "").trim();
+    if (text) return JSON.parse(text);
+    return { ok: false, error: String(res.stderr ?? "").trim() || `Exit code ${res.code}` };
+  } catch (err) {
+    return { ok: false, error: String(err?.message ?? err) };
+  }
+}
+
+export const listAgyAccounts = () => runAgyAccountsHelper("list", [], AGY_SWITCH_DEADLINE_MS);
+export const switchAgyAccount = (accountId) => runAgyAccountsHelper("switch", [accountId], AGY_SWITCH_DEADLINE_MS);
+export const removeAgyAccount = (accountId) => runAgyAccountsHelper("remove", [accountId], AGY_SWITCH_DEADLINE_MS);
+export const importCurrentAgyAccount = () => runAgyAccountsHelper("import-current", [], AGY_SWITCH_DEADLINE_MS);
+export const addAgyAccount = () => runAgyAccountsHelper("add", [], AGY_LOGIN_DEADLINE_MS);
 
 async function runBalanceHelper(action, ...ids) {
   return exec(await resolveNodeBinary(), [helperPath(BALANCE_HELPER), action, ledgerDataDir(), ...ids], {
@@ -196,5 +224,36 @@ export async function runWebdavSync({ force = false } = {}) {
     return { ok: false, error: res.stderr.trim() || `Exit code ${res.code}` };
   } catch (err) {
     return { ok: false, error: String(err?.message ?? err) };
+  }
+}
+
+export async function recordLiveQuotaSnapshot(providerId, report) {
+  try {
+    if (!providerId || !report || report.status !== "ok") return null;
+    const nodeBin = await resolveNodeBinary();
+    const payload = JSON.stringify({ providerId, report });
+    const res = await exec(
+      nodeBin,
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "record-quota", "--data-dir", ledgerDataDir(), "--home", home(), "--payload", payload],
+      { timeout: 10000 },
+    );
+    return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setManualExhaustedCycle(spec) {
+  try {
+    if (!spec?.accountId || !spec?.harness || !spec?.resetsAtMs) return null;
+    const nodeBin = await resolveNodeBinary();
+    const res = await exec(
+      nodeBin,
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "mark-exhausted", "--data-dir", ledgerDataDir(), "--home", home(), "--payload", JSON.stringify(spec)],
+      { timeout: 10000 },
+    );
+    return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
+  } catch {
+    return null;
   }
 }

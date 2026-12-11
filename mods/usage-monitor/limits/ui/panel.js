@@ -12,7 +12,12 @@ const PANEL_W = 376;
 const SESSION_BAR_W = 60;
 
 export function panelShell(panel) {
-  const { t, act } = panel;
+  const { t, act, standalone } = panel;
+  if (standalone) {
+    return v_flex().id("ul-panel-body").size_full().p(12).gap(8).bg(t.popover)
+      .text_size(12).text_color(t.foreground)
+      .on_hover((on, cx) => act.hoverPanel(on, cx));
+  }
   return v_flex().id("ul-panel-body").w(PANEL_W).min_h(panel.minH || 0).p(12).gap(8).rounded(8).border(1).border_color(t.border).bg(t.popover).shadow_lg()
     .text_size(12).text_color(t.foreground)
     .when(Boolean(panel.onPanelSize), (el) => el.on_size_change((size, cx) => panel.onPanelSize(size, cx)))
@@ -66,14 +71,16 @@ function panelSwitcher(active, act, s, t) {
 }
 
 function footer(active, panel, s) {
-  const { t, act, cooling } = panel;
-  return h_flex().w_full().gap(6).items_center()
+  const { t, act, cooling, standalone } = panel;
+  const row = h_flex().w_full().gap(6).items_center()
     .child(div().flex_1())
     .child(panelSwitcher(active, act, s, t))
     .child(h_flex().flex_1().gap(2).justify_end().items_center()
       .child(iconButton({ id: "ul-refresh", icon: "refresh", label: cooling ? s("refreshing") : s("refreshNow"), enabled: !cooling, onClick: act.refresh }, t))
       .child(iconButton({ id: "ul-open-stats", icon: "open-tab", label: s("openFullStats"), enabled: true, onClick: act.openFullStats }, t))
       .child(iconButton({ id: "ul-settings", icon: "gear", label: s("openSettingsTab"), enabled: true, onClick: act.openSettings }, t)));
+  if (!standalone) return row;
+  return row.flex_none().when(Boolean(panel.onFooterSize), (el) => el.on_size_change((size, cx) => panel.onFooterSize(size, cx)));
 }
 
 function emptyLimitsBlock(panel, s) {
@@ -87,24 +94,43 @@ function emptyLimitsBlock(panel, s) {
 }
 
 export function limitsPanel(model, session, panel) {
-  const { t } = panel;
+  const { t, standalone } = panel;
   const s = tr(panel.prefs?.language ?? "en");
   const body = panelShell(panel);
+  const container = standalone
+    ? v_flex().id("ul-panel-content").w_full().flex_shrink_0().gap(8)
+      .when(Boolean(panel.onContentSize), (el) => el.on_size_change((size, cx) => panel.onContentSize(size, cx)))
+    : body;
   const sessionInPanel = inPanel(panel.prefs, "session");
-  if (session) body.child(sessionBlock(session, s, t)).child(rule(t));
-  if (sessionInPanel && panel.manual) body.child(changeSession(panel, s));
-  if (sessionInPanel && panel.choices) body.child(sessionPicker(panel, s)).child(rule(t));
+  if (session) container.child(sessionBlock(session, s, t)).child(rule(t));
+  if (sessionInPanel && panel.manual) container.child(changeSession(panel, s));
+  if (sessionInPanel && panel.choices) container.child(sessionPicker(panel, s)).child(rule(t));
   if (model.groups.length === 0 && !session && !(sessionInPanel && (panel.choices || panel.manual))) {
-    body.child(emptyLimitsBlock(panel, s));
+    container.child(emptyLimitsBlock(panel, s));
   } else {
     quotaSections(model.groups, panel.prefs).forEach(({ label, cards }, index) => {
-      if (index > 0) body.child(rule(t));
-      body.child(div().text_size(11).font_medium().text_color(t.muted).child(s(label)));
+      if (index > 0) container.child(rule(t));
+      container.child(div().text_size(11).font_medium().text_color(t.muted).child(s(label)));
       cards.forEach((g, i) => {
-        if (i > 0) body.child(rule(t));
-        body.child(g.kind === "spend" ? spendLine(g, t, s) : limitsGroup(g, model.arrows, panel));
+        if (i > 0) container.child(rule(t));
+        const atTop = index === 0 && i === 0;
+        container.child(g.kind === "spend"
+          ? spendLine(g, t, s)
+          : limitsGroup(g, model.arrows, panel, {
+            inlineOverlay: !standalone,
+            inlineOpensDown: atTop,
+            hoverAnchor: atTop ? "top_center" : "bottom_center",
+            hoverWidth: 352,
+            hoverBarW: 96,
+          }));
       });
     });
+  }
+  if (standalone) {
+    return body
+      .child(v_flex().id("ul-panel-scroll").flex_1().min_h(0).w_full().overflow_y_scrollbar().child(container))
+      .child(rule(t))
+      .child(footer(PANEL.LIMITS, panel, s));
   }
   return body.child(div().flex_1()).child(rule(t)).child(footer(PANEL.LIMITS, panel, s));
 }

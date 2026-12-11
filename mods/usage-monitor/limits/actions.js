@@ -1,9 +1,19 @@
-import { checking, setShared, shared } from "herdr";
-import { setStatsTimeZone } from "./io/helpers.js";
+import { checking, notify, setShared, shared } from "herdr";
+import {
+  addAgyAccount,
+  importCurrentAgyAccount,
+  removeAgyAccount,
+  runProviderHelper,
+  setStatsTimeZone,
+  switchAgyAccount,
+} from "./io/helpers.js";
+import agy, { optimisticSwitchAgyState } from "./providers/agy.js";
+import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
+import { tr } from "../shared/i18n.js";
 import { rememberZone } from "../shared/zone.js";
 import { PANEL, hoveredAfter } from "./lib/view.js";
 import { KEY_BINDINGS } from "./lib/session-binding.js";
-import { openUnifiedTab } from "../shared/nav.js";
+import { openMenubarWindow, openUnifiedTab } from "../shared/nav.js";
 import { spendBarOn } from "./lib/settings.js";
 import {
   setBarAlign,
@@ -30,8 +40,11 @@ export const KEY_LEGACY_PREFS = "usage-limits.prefs";
 export const KEY_REFRESH = "usage-monitor.refresh";
 export const KEY_STATS = "usage-monitor.stats";
 export const KEY_SYNC_STATUS = "usage-monitor.syncStatus";
+export const KEY_AGY_BUSY = "usage-monitor.agyBusy";
+export const KEY_AGY_REV = "usage-monitor.agyRevision";
 const REFRESH_COOLDOWN_S = 30;
 const SESSION_REREAD_ON_OPEN_MS = 10 * 1000;
+const AGY_BUSY_MAX_MS = { switch: 35_000, remove: 35_000, import: 35_000, add: 200_000 };
 
 export const nowS = () => Math.floor(Date.now() / 1000);
 export const states = () => shared(KEY_STATE) ?? {};
@@ -39,6 +52,50 @@ export const savedPrefs = () => shared(KEY_PREFS) ?? shared(KEY_LEGACY_PREFS) ??
 export const statsState = () => shared(KEY_STATS) ?? null;
 export const syncStatusState = () => shared(KEY_SYNC_STATUS) ?? null;
 export const refreshCooling = () => nowS() - Math.floor((shared(KEY_REFRESH) ?? 0) / 1000) < REFRESH_COOLDOWN_S;
+
+export function agyBusyState() {
+  const raw = shared(KEY_AGY_BUSY);
+  if (!raw || typeof raw !== "object") return null;
+  const maxMs = AGY_BUSY_MAX_MS[raw.kind] ?? 35_000;
+  if (!Number.isFinite(raw.startedAt) || Date.now() - raw.startedAt > maxMs) return null;
+  return raw;
+}
+
+function bumpAgyRevision() {
+  const next = (shared(KEY_AGY_REV) ?? 0) + 1;
+  setShared(KEY_AGY_REV, next);
+  return next;
+}
+
+function optimisticRemoveAgyState(prevState, accountId) {
+  if (!prevState || !accountId) return prevState;
+  const prune = (report) => {
+    if (!report || !Array.isArray(report.accounts)) return report;
+    const accounts = report.accounts.filter((a) => a.id !== accountId);
+    const active = accounts.find((a) => a.active) ?? null;
+    const primary = (active?.status === "ok" ? active : null) ?? accounts.find((a) => a.status === "ok") ?? null;
+    return {
+      ...report,
+      accounts,
+      activeAccountId: active?.id ?? null,
+      activeAccountLabel: active?.label ?? primary?.label ?? null,
+      ...(primary?.windows ? { windows: primary.windows } : {}),
+    };
+  };
+  return { ...prevState, report: prune(prevState.report), lastGood: prune(prevState.lastGood) };
+}
+
+function refreshAgyQuota(expectedRev, cx) {
+  cx.spawn(async (later) => {
+    const prev = states().agy ?? NEVER_FETCHED;
+    const next = await runProviderHelper(agy)
+      .then((r) => fetchedState(prev, agy, r, nowS()))
+      .catch((e) => crashedState(prev, agy, e, nowS()));
+    if ((shared(KEY_AGY_REV) ?? 0) !== expectedRev) return;
+    setShared(KEY_STATE, { ...states(), agy: next });
+    later.notify();
+  });
+}
 
 export function providerKeyChanged(id) {
   const revisions = shared(KEY_PROVIDER_KEYS) ?? {};
@@ -77,6 +134,42 @@ function sessionActions(view) {
 }
 
 function pointerActions(view) {
+  const clearAccountTimer = () => {
+    try { view.accountMenuTimer?.cancel(); } catch { /* already gone */ }
+    view.accountMenuTimer = null;
+  };
+  const closeAccountMenu = (cx) => {
+    clearAccountTimer();
+    view.accountTriggerHovered = null;
+    view.accountPopupHovered = null;
+    if (view.accountMenu != null) {
+      view.accountMenu = null;
+      cx?.notify();
+    }
+  };
+  const scheduleAccountSync = (cx) => {
+    clearAccountTimer();
+    const target = view.accountTriggerHovered ?? view.accountPopupHovered;
+    if (target) {
+      if (view.accountMenu === target) return;
+      view.accountMenuTimer = cx.timer.after(110, (later) => {
+        view.accountMenuTimer = null;
+        const active = view.accountTriggerHovered ?? view.accountPopupHovered;
+        if (active && view.accountMenu !== active) {
+          view.accountMenu = active;
+          later.notify();
+        }
+      });
+    } else if (view.accountMenu != null) {
+      view.accountMenuTimer = cx.timer.after(200, (later) => {
+        view.accountMenuTimer = null;
+        if (!view.accountTriggerHovered && !view.accountPopupHovered && view.accountMenu != null) {
+          view.accountMenu = null;
+          later.notify();
+        }
+      });
+    }
+  };
   return {
     hoverSection(panel, cx) {
       view.panel = panel;
@@ -85,10 +178,26 @@ function pointerActions(view) {
       cx.notify();
     },
     hoverPanel(on, cx) {
-      if (!on && view.hovered != null) {
-        view.hovered = null;
-        cx.notify();
+      if (!on) {
+        let dirty = false;
+        if (view.hovered != null) {
+          view.hovered = null;
+          dirty = true;
+        }
+        if (view.accountMenu != null || view.accountTriggerHovered != null || view.accountPopupHovered != null) {
+          closeAccountMenu(null);
+          dirty = true;
+        }
+        if (dirty) cx.notify();
       }
+    },
+    hoverAccountTrigger(id, on, cx) {
+      view.accountTriggerHovered = on ? id : (view.accountTriggerHovered === id ? null : view.accountTriggerHovered);
+      scheduleAccountSync(cx);
+    },
+    hoverAccountPopup(id, on, cx) {
+      view.accountPopupHovered = on ? id : (view.accountPopupHovered === id ? null : view.accountPopupHovered);
+      scheduleAccountSync(cx);
     },
     hoverHeader(id, on, cx) {
       view.hovered = hoveredAfter(view.hovered, id, on);
@@ -105,20 +214,25 @@ function panelActions(view) {
   return {
     show(panel, cx) {
       view.panel = panel;
+      view.accountMenu = null;
       if (panel === PANEL.STATS) view.readStats(cx, false);
       cx.notify();
     },
     openSettings(cx) {
       view.open = false;
       view.hovered = null;
+      view.accountMenu = null;
       view.panel = PANEL.LIMITS;
-      openUnifiedTab("settings");
+      if (view.isPanel) openMenubarWindow("settings");
+      else openUnifiedTab("settings");
       cx.notify();
     },
     openFullStats(cx) {
       view.open = false;
       view.hovered = null;
-      openUnifiedTab("dashboard");
+      view.accountMenu = null;
+      if (view.isPanel) openMenubarWindow("dashboard");
+      else openUnifiedTab("dashboard");
       cx.notify();
     },
     refresh(cx) {
@@ -176,6 +290,119 @@ function prefsActions(view) {
   };
 }
 
+function agyAccountActions(view) {
+  const s = () => tr(view.prefs?.()?.language ?? "en");
+  const startBusy = (kind, accountId, cx) => {
+    setShared(KEY_AGY_BUSY, { kind, accountId: accountId ?? null, startedAt: Date.now() });
+    cx?.notify();
+  };
+  const endBusy = () => setShared(KEY_AGY_BUSY, null);
+
+  return {
+    switchAgyAccount(accountId, label, cx) {
+      if (!cx || checking() || !accountId || agyBusyState()) return;
+      startBusy("switch", accountId, cx);
+      cx.spawn(async (later) => {
+        const res = await switchAgyAccount(accountId);
+        endBusy();
+        const t = s();
+        if (!res?.ok) {
+          const msg = res?.error || t("agySwitchFailed");
+          notify({ title: t("agySwitchFailed"), body: msg, level: "error", timeout: 5000 });
+          view.onAgyActionResult?.({ ok: false, action: "switch", error: msg }, later);
+          later.notify();
+          return;
+        }
+        const rev = bumpAgyRevision();
+        const cur = states();
+        if (cur.agy) {
+          setShared(KEY_STATE, { ...cur, agy: optimisticSwitchAgyState(cur.agy, accountId) });
+        }
+        const shown = res.label || label || accountId;
+        notify({
+          title: t("agySwitchedTitle").replace("{account}", shown),
+          body: t("agySwitchedBody"),
+          level: "success",
+          timeout: 4500,
+        });
+        view.onAgyActionResult?.({ ok: true, action: "switch", res }, later);
+        later.notify();
+        refreshAgyQuota(rev, later);
+      });
+    },
+    addAgyAccount(cx) {
+      if (!cx || checking() || agyBusyState()) return;
+      startBusy("add", null, cx);
+      cx.spawn(async (later) => {
+        const res = await addAgyAccount();
+        endBusy();
+        const t = s();
+        if (!res?.ok) {
+          const msg = res?.error || t("agyAddFailed");
+          notify({ title: t("agyAddFailed"), body: msg, level: "error", timeout: 5000 });
+          view.onAgyActionResult?.({ ok: false, action: "add", error: msg }, later);
+          later.notify();
+          return;
+        }
+        const rev = bumpAgyRevision();
+        const shown = res.added?.label || res.added?.email || "";
+        notify({
+          title: shown ? t("agyAddedTitle").replace("{account}", shown) : t("agyAddedGeneric"),
+          level: "success",
+          timeout: 4000,
+        });
+        view.onAgyActionResult?.({ ok: true, action: "add", res }, later);
+        later.notify();
+        refreshAgyQuota(rev, later);
+      });
+    },
+    removeAgyAccount(accountId, cx) {
+      if (!cx || checking() || !accountId || agyBusyState()) return;
+      startBusy("remove", accountId, cx);
+      cx.spawn(async (later) => {
+        const res = await removeAgyAccount(accountId);
+        endBusy();
+        const t = s();
+        if (!res?.ok) {
+          const msg = res?.error || t("agyRemoveFailed");
+          notify({ title: t("agyRemoveFailed"), body: msg, level: "error", timeout: 5000 });
+          view.onAgyActionResult?.({ ok: false, action: "remove", error: msg }, later);
+          later.notify();
+          return;
+        }
+        const rev = bumpAgyRevision();
+        const cur = states();
+        if (cur.agy) {
+          setShared(KEY_STATE, { ...cur, agy: optimisticRemoveAgyState(cur.agy, accountId) });
+        }
+        view.onAgyActionResult?.({ ok: true, action: "remove", res }, later);
+        later.notify();
+        refreshAgyQuota(rev, later);
+      });
+    },
+    importCurrentAgyAccount(cx) {
+      if (!cx || checking() || agyBusyState()) return;
+      startBusy("import", null, cx);
+      cx.spawn(async (later) => {
+        const res = await importCurrentAgyAccount();
+        endBusy();
+        const t = s();
+        if (!res?.ok) {
+          const msg = res?.error || t("agyImportFailed");
+          notify({ title: t("agyImportFailed"), body: msg, level: "error", timeout: 5000 });
+          view.onAgyActionResult?.({ ok: false, action: "import", error: msg }, later);
+          later.notify();
+          return;
+        }
+        const rev = bumpAgyRevision();
+        view.onAgyActionResult?.({ ok: true, action: "import", res }, later);
+        later.notify();
+        refreshAgyQuota(rev, later);
+      });
+    },
+  };
+}
+
 export function viewActions(view) {
-  return { ...sessionActions(view), ...pointerActions(view), ...panelActions(view), ...prefsActions(view) };
+  return { ...sessionActions(view), ...pointerActions(view), ...panelActions(view), ...prefsActions(view), ...agyAccountActions(view) };
 }

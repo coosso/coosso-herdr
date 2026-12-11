@@ -46,3 +46,8 @@ fi
 
 ask -p /usage --output-format json --log-file "$dir/log"
 grep -m1 '^{' out || exit "$NO_REPLY"
+acct=$(sed -n 's/.*applyAuthResult: email=\([^,[:space:]]*\).*/\1/p' "$dir/log" 2>/dev/null | tail -n 1)
+case "$acct" in
+  ""|*'"'*|*'\\'*) ;;
+  *) printf '{"account":"%s"}\n' "$acct" ;;
+esac

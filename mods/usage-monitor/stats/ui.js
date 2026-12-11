@@ -169,6 +169,7 @@ export function segmented(id, items, value, onChange, c) {
         .set_position(index + 1, items.length)
         .cursor_pointer()
         .accessibility_label(item.label)
+        .when(Boolean(item.tooltip), (el) => el.tooltip(item.tooltip))
         .when(!selected, (el) => el.hover((style) => style.bg(c.subtle)))
         .focus((style) => style.border_color(c.ring))
         .on_click((_event, cx) => {
@@ -176,7 +177,11 @@ export function segmented(id, items, value, onChange, c) {
           onChange(item.key, cx);
           cx.notify();
         })
-        .child(div().text_size(T.small).font_medium().text_color(selected ? c.text : c.mutedForeground).child(item.label));
+        .child(item.icon
+          ? h_flex().items_center().gap(5)
+            .child(item.icon)
+            .child(div().text_size(T.small).font_medium().text_color(selected ? c.text : c.mutedForeground).child(item.label))
+          : div().text_size(T.small).font_medium().text_color(selected ? c.text : c.mutedForeground).child(item.label));
     }));
 }
 

@@ -9,7 +9,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { seedBuiltinPricing } from "./pricing.mjs";
 
-export const LEDGER_SCHEMA_VERSION = 1;
+export const LEDGER_SCHEMA_VERSION = 2;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -47,7 +47,9 @@ CREATE TABLE IF NOT EXISTS usage_events (
   active_ms INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL,
   external_ref TEXT NOT NULL DEFAULT '',
-  updated_ms INTEGER NOT NULL DEFAULT 0
+  updated_ms INTEGER NOT NULL DEFAULT 0,
+  effort TEXT NOT NULL DEFAULT '',
+  account_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_machine_month ON usage_events(machine_id, month_utc);
@@ -97,6 +99,27 @@ CREATE TABLE IF NOT EXISTS sync_shards (
   synced_ms INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (machine_id, shard_key, direction)
 );
+
+CREATE TABLE IF NOT EXISTS quota_snapshots (
+  snapshot_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  pool_id TEXT NOT NULL DEFAULT 'default',
+  window_kind TEXT NOT NULL,
+  window_id TEXT NOT NULL,
+  duration_sec INTEGER NOT NULL DEFAULT 0,
+  resets_at_ms INTEGER NOT NULL,
+  observed_at_ms INTEGER NOT NULL,
+  used_percent REAL NOT NULL DEFAULT 0,
+  latest_percent REAL NOT NULL DEFAULT 0,
+  exhausted INTEGER NOT NULL DEFAULT 0,
+  plan TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'live',
+  machine_id TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_quota_account_window ON quota_snapshots(account_id, window_id, resets_at_ms);
+CREATE INDEX IF NOT EXISTS idx_quota_harness_resets ON quota_snapshots(harness, resets_at_ms);
 
 CREATE TABLE IF NOT EXISTS model_pricing (
   model_id TEXT PRIMARY KEY,
@@ -199,6 +222,20 @@ export function syncConfigPathForDir(dataDir) {
   return path.join(path.resolve(dataDir), "sync-config.json");
 }
 
+function ensureLedgerMigrations(db) {
+  const cols = new Set(db.prepare("PRAGMA table_info(usage_events)").all().map((c) => c.name));
+  if (!cols.has("effort")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN effort TEXT NOT NULL DEFAULT '';");
+  }
+  if (!cols.has("account_id")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN account_id TEXT NOT NULL DEFAULT '';");
+  }
+  const quotaCols = new Set(db.prepare("PRAGMA table_info(quota_snapshots)").all().map((c) => c.name));
+  if (quotaCols.size > 0 && !quotaCols.has("latest_percent")) {
+    db.exec("ALTER TABLE quota_snapshots ADD COLUMN latest_percent REAL NOT NULL DEFAULT 0;");
+  }
+}
+
 /** Opens and initializes the standalone SQLite ledger database. */
 export function openLedger(dbPath, { readOnly = false } = {}) {
   const resolved = path.resolve(dbPath);
@@ -212,10 +249,13 @@ export function openLedger(dbPath, { readOnly = false } = {}) {
     db.exec("PRAGMA synchronous = NORMAL;");
     db.exec("PRAGMA busy_timeout = 8000;");
     db.exec(SCHEMA_SQL);
-    const ver = getMeta(db, "schema_version");
+    ensureLedgerMigrations(db);
+    const ver = Number(getMeta(db, "schema_version") || 0);
     if (!ver) {
       setMeta(db, "schema_version", String(LEDGER_SCHEMA_VERSION));
       seedBuiltinPricing(db);
+    } else if (ver < LEDGER_SCHEMA_VERSION) {
+      setMeta(db, "schema_version", String(LEDGER_SCHEMA_VERSION));
     }
   } else {
     db.exec("PRAGMA busy_timeout = 5000;");
@@ -338,8 +378,8 @@ export function createEventWriter(db) {
       event_id, machine_id, ts_ms, month_utc, day_utc, harness, provider, model,
       session_id, project, input_tokens, output_tokens, cache_read_tokens,
       cache_write_tokens, reasoning_tokens, cost_usd, cost_source, active_ms,
-      source, external_ref, updated_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      source, external_ref, updated_ms, effort, account_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(event_id) DO UPDATE SET
       ts_ms = CASE WHEN usage_events.source = 'native' AND excluded.source != 'native' THEN usage_events.ts_ms ELSE excluded.ts_ms END,
       provider = CASE WHEN usage_events.provider = 'unknown' AND excluded.provider != 'unknown' THEN excluded.provider ELSE usage_events.provider END,
@@ -372,7 +412,13 @@ export function createEventWriter(db) {
       active_ms = MAX(usage_events.active_ms, excluded.active_ms),
       source = CASE WHEN usage_events.source = 'native' OR excluded.source = 'native' THEN 'native' ELSE usage_events.source END,
       external_ref = CASE WHEN excluded.external_ref != '' THEN excluded.external_ref ELSE usage_events.external_ref END,
-      updated_ms = excluded.updated_ms
+      updated_ms = excluded.updated_ms,
+      effort = CASE WHEN excluded.effort != '' THEN excluded.effort ELSE usage_events.effort END,
+      account_id = CASE
+        WHEN excluded.account_id LIKE '%:%' THEN excluded.account_id
+        WHEN usage_events.account_id = '' AND excluded.account_id != '' THEN excluded.account_id
+        ELSE usage_events.account_id
+      END
   `);
 
   const findMatchStmt = db.prepare(`
@@ -406,7 +452,13 @@ export function createEventWriter(db) {
       END,
       source = CASE WHEN source = 'native' OR ? = 'native' THEN 'native' ELSE source END,
       external_ref = CASE WHEN ? != '' THEN ? ELSE external_ref END,
-      updated_ms = ?
+      updated_ms = ?,
+      effort = CASE WHEN ? != '' THEN ? ELSE effort END,
+      account_id = CASE
+        WHEN ? LIKE '%:%' THEN ?
+        WHEN account_id = '' AND ? != '' THEN ?
+        ELSE account_id
+      END
     WHERE event_id = ?
   `);
 
@@ -440,6 +492,8 @@ export function createEventWriter(db) {
     const activeMs = nonNegInt(ev.activeMs);
     const source = String(ev.source || "native");
     const externalRef = String(ev.externalRef || "");
+    const effort = String(ev.effort || "").trim().toLowerCase();
+    const accountId = String(ev.accountId || "").trim();
     const nowMs = nonNegInt(ev.updatedMs) || Date.now();
 
     const existedById = Boolean(existsStmt.get(ev.eventId));
@@ -470,6 +524,8 @@ export function createEventWriter(db) {
           source,
           externalRef, externalRef,
           nowMs,
+          effort, effort,
+          accountId, accountId, accountId, accountId,
           matched.event_id,
         );
         return { inserted: false, merged: true, eventId: matched.event_id };
@@ -498,11 +554,152 @@ export function createEventWriter(db) {
       source,
       externalRef,
       nowMs,
+      effort,
+      accountId,
     );
     return { inserted: !existedById, merged: existedById, eventId: ev.eventId };
   }
 
   return { upsert };
+}
+
+export function createQuotaWriter(db) {
+  const findNearStmt = db.prepare(`
+    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source
+    FROM quota_snapshots
+    WHERE account_id = ?
+      AND window_id = ?
+      AND resets_at_ms BETWEEN ? AND ?
+    ORDER BY ABS(resets_at_ms - ?) ASC
+    LIMIT 1
+  `);
+
+  const updateStmt = db.prepare(`
+    UPDATE quota_snapshots SET
+      resets_at_ms = CASE WHEN ? >= observed_at_ms THEN ? ELSE resets_at_ms END,
+      observed_at_ms = MAX(observed_at_ms, ?),
+      used_percent = MAX(used_percent, ?),
+      latest_percent = CASE WHEN ? >= observed_at_ms THEN ? ELSE latest_percent END,
+      exhausted = MAX(exhausted, ?),
+      plan = CASE WHEN ? != '' THEN ? ELSE plan END,
+      source = CASE WHEN source = 'live' OR ? = 'live' THEN 'live' ELSE source END
+    WHERE snapshot_id = ?
+  `);
+
+  const insertStmt = db.prepare(`
+    INSERT INTO quota_snapshots (
+      snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+      duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+      exhausted, plan, source, machine_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(snapshot_id) DO UPDATE SET
+      observed_at_ms = MAX(quota_snapshots.observed_at_ms, excluded.observed_at_ms),
+      used_percent = MAX(quota_snapshots.used_percent, excluded.used_percent),
+      latest_percent = CASE WHEN excluded.observed_at_ms >= quota_snapshots.observed_at_ms THEN excluded.latest_percent ELSE quota_snapshots.latest_percent END,
+      exhausted = MAX(quota_snapshots.exhausted, excluded.exhausted),
+      plan = CASE WHEN excluded.plan != '' THEN excluded.plan ELSE quota_snapshots.plan END
+  `);
+
+  const deleteManualStmt = db.prepare(`
+    DELETE FROM quota_snapshots
+    WHERE account_id = ?
+      AND pool_id = ?
+      AND window_kind = ?
+      AND source = 'manual'
+      AND resets_at_ms BETWEEN ? AND ?
+  `);
+
+  function record(snap) {
+    const accountId = String(snap?.accountId || "").trim();
+    const harness = String(snap?.harness || "").trim();
+    const windowKind = String(snap?.windowKind || "").trim();
+    const windowId = String(snap?.windowId || "").trim();
+    const resetsAtMs = nonNegInt(snap?.resetsAtMs);
+    const observedAtMs = nonNegInt(snap?.observedAtMs) || Date.now();
+    const durationSec = nonNegInt(snap?.durationSec) || (windowKind === "7d" ? 7 * 86400 : 5 * 3600);
+    const pct = Number(snap?.usedPercent);
+    if (!accountId || !harness || !windowKind || !windowId || resetsAtMs <= 0 || !Number.isFinite(pct)) {
+      return { recorded: false };
+    }
+    const clampedPct = Math.max(0, Math.min(100, pct));
+    const exhausted = (snap?.exhausted || clampedPct >= 99.5) ? 1 : 0;
+    const poolId = String(snap?.poolId || "default").trim() || "default";
+    const plan = String(snap?.plan || "").trim();
+    const source = String(snap?.source || "live").trim() || "live";
+    const machineId = String(snap?.machineId || "").trim();
+    const jitterMs = windowKind === "7d" ? 30 * 60 * 1000 : 5 * 60 * 1000;
+
+    const existing = findNearStmt.get(accountId, windowId, resetsAtMs - jitterMs, resetsAtMs + jitterMs, resetsAtMs);
+    if (existing) {
+      updateStmt.run(
+        observedAtMs,
+        resetsAtMs,
+        observedAtMs,
+        clampedPct,
+        observedAtMs,
+        clampedPct,
+        exhausted,
+        plan,
+        plan,
+        source,
+        existing.snapshot_id,
+      );
+      return { recorded: true, updated: true, snapshotId: existing.snapshot_id };
+    }
+
+    const bucket = Math.round(resetsAtMs / (windowKind === "7d" ? 3600_000 : 300_000));
+    const snapshotId = `${accountId}:${windowId}:${bucket}`;
+    insertStmt.run(
+      snapshotId,
+      accountId,
+      harness,
+      poolId,
+      windowKind,
+      windowId,
+      durationSec,
+      resetsAtMs,
+      observedAtMs,
+      clampedPct,
+      clampedPct,
+      exhausted,
+      plan,
+      source,
+      machineId,
+    );
+    return { recorded: true, updated: false, snapshotId };
+  }
+
+  function setManualExhausted({ accountId, harness, poolId = "default", windowKind = "7d", resetsAtMs, exhausted = true, machineId = "" } = {}) {
+    const acc = String(accountId || "").trim();
+    const h = String(harness || "").trim();
+    const pool = String(poolId || "default").trim() || "default";
+    const kind = windowKind === "5h" ? "5h" : "7d";
+    const endMs = nonNegInt(resetsAtMs);
+    if (!acc || !h || endMs <= 0) return { changed: false };
+    const jitterMs = kind === "7d" ? 30 * 60 * 1000 : 5 * 60 * 1000;
+    if (!exhausted) {
+      const info = deleteManualStmt.run(acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
+      return { changed: Number(info.changes) > 0, exhausted: false };
+    }
+    const windowId = `manual:${pool}:${kind}`;
+    const res = record({
+      accountId: acc,
+      harness: h,
+      poolId: pool,
+      windowKind: kind,
+      windowId,
+      durationSec: kind === "7d" ? 7 * 86400 : 5 * 3600,
+      resetsAtMs: endMs,
+      observedAtMs: endMs,
+      usedPercent: 100,
+      exhausted: true,
+      source: "manual",
+      machineId,
+    });
+    return { changed: Boolean(res.recorded), exhausted: true, snapshotId: res.snapshotId };
+  }
+
+  return { record, setManualExhausted };
 }
 
 export function createRollupWriter(db) {

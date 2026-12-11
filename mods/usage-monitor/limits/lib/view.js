@@ -129,13 +129,62 @@ function foldedLabel(name, plan, w) {
 
 const planOf = (report) => (report?.status === "ok" && report.plan ? capitalized(report.plan) : null);
 
+export function hasMultiAccountSwitcher(g) {
+  return Array.isArray(g?.accounts)
+    && (g.accounts.length > 1 || (g.accounts.length === 1 && !g.accounts[0].active));
+}
+
+export function compactAccountLabel(acct, accounts = []) {
+  const full = String(acct?.label ?? acct?.email ?? "").trim();
+  if (!full) return "";
+  const at = full.indexOf("@");
+  if (at <= 0) return full;
+  const local = full.slice(0, at);
+  const collides = accounts.some((other) => other !== acct
+    && String(other?.label ?? other?.email ?? "").split("@")[0].toLowerCase() === local.toLowerCase());
+  return collides ? full : local;
+}
+
+function accountViews(p, source, st, now, prefs, remaining) {
+  if (!Array.isArray(source?.accounts) || source.accounts.length === 0) return null;
+  const canSwitch = source.canSwitch === true;
+  return source.accounts.map((a) => {
+    const ok = a.status === "ok";
+    const observedAt = a.observedAt ?? source.observedAt ?? now;
+    const acctWindows = (a.windows ?? []).filter((w) => isWindowShown(prefs, p.id, w.id, w.offBarByDefault === true));
+    const status = ok
+      ? {
+        status: a.cached ? `cached ${ago(observedAt, now)}` : `updated ${ago(observedAt, now)}`,
+        failed: false,
+        dim: isStale({ observedAt }, now, a.active ? st?.confirmedAt : null),
+      }
+      : {
+        status: a.message || "agy could not read usage",
+        failed: true,
+        dim: false,
+      };
+    return {
+      id: a.id,
+      label: a.label || a.email || a.id,
+      email: a.email ?? null,
+      active: Boolean(a.active),
+      cached: Boolean(a.cached),
+      canSwitch,
+      ...status,
+      rows: ok ? acctWindows.map((w) => cardRow(w, now, remaining)) : [],
+    };
+  });
+}
+
 function limitsGroup(p, st, now, prefs) {
   const { report = null, lastGood = null } = st ?? {};
-  const allWindows = (report?.status === "ok" ? report.windows : lastGood?.windows) ?? [];
+  const source = report?.status === "ok" ? report : lastGood;
+  const allWindows = source?.windows ?? [];
   const windows = allWindows.filter((w) => isWindowShown(prefs, p.id, w.id, w.offBarByDefault === true));
   const remaining = prefs.showRemaining === true;
   const closest = tightest(windows, now);
   const plan = planOf(report);
+  const accounts = report ? accountViews(p, source, st, now, prefs, remaining) : null;
   return {
     providerId: p.id, name: p.name, icon: p.icon,
     plan,
@@ -145,6 +194,12 @@ function limitsGroup(p, st, now, prefs) {
     folded: isFolded(prefs, p.id),
     summary: report && closest ? cardRow(closest, now, remaining) : null,
     foldedLabel: foldedLabel(p.name, plan, closest),
+    ...(accounts ? {
+      accounts,
+      canSwitch: source?.canSwitch === true,
+      activeAccountId: source?.activeAccountId ?? null,
+      activeAccountLabel: source?.activeAccountLabel ?? null,
+    } : {}),
   };
 }
 

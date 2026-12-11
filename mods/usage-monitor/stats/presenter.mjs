@@ -28,7 +28,9 @@ import { loadStore, saveStore } from "./core/store.mjs";
 import { withStoreLock } from "./core/util.mjs";
 import { mergeSnapshots } from "./merge.mjs";
 import { timeZoneStoreKey } from "./remote.mjs";
+import { loadAccountResolver } from "../ledger/account-resolver.mjs";
 import { refreshLocalLedger } from "../ledger/cli.mjs";
+import { derivePlanUsageFromLedger } from "../ledger/plan-query.mjs";
 import { snapshotFromLedger } from "../ledger/query.mjs";
 import { getMeta, ledgerPathForStore, openLedger, setMeta } from "../ledger/schema.mjs";
 import { readSyncConfig } from "../ledger/sync.mjs";
@@ -228,7 +230,7 @@ function deriveOverviewQuick(rows, includeCache) {
   };
 }
 
-function derive(snapshot, options) {
+function derive(snapshot, options, planUsage = null) {
   try {
     const dashboard = deriveDashboard(snapshot, options);
     const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
@@ -256,6 +258,7 @@ function derive(snapshot, options) {
       includeCache: dashboard.includeCache,
       weekStartsOn: dashboard.config?.weekStartsOn,
     });
+    dashboard.planUsage = planUsage;
     dashboard.overviewQuick = deriveOverviewQuick(dashboard.rows, dashboard.includeCache);
     return { dashboard, error: null };
   } catch (error) {
@@ -422,6 +425,9 @@ async function loadLedgerSnapshot(storePath, home, {
   ingest = false,
   touchTimestamps = false,
   budgetMs = 10_000,
+  includePlanUsage = false,
+  liveLimits = null,
+  planMachine = "all",
 } = {}) {
   const effectiveConfig = config ?? await loadSavedConfig(storePath, home);
   const dataDir = path.dirname(storePath);
@@ -488,7 +494,17 @@ async function loadLedgerSnapshot(storePath, home, {
         error: null,
       },
     };
-    return snapshotFromLedger(db, baseSnapshot, { touchTimestamps });
+    const snapshot = snapshotFromLedger(db, baseSnapshot, { touchTimestamps });
+    if (includePlanUsage) {
+      const resolver = await loadAccountResolver(home);
+      snapshot._planUsage = derivePlanUsageFromLedger(db, {
+        liveLimits,
+        machine: planMachine || "all",
+        persistLive: true,
+        resolver,
+      });
+    }
+    return snapshot;
   } finally {
     db.close();
   }
@@ -560,9 +576,16 @@ export async function run(argv, environment = {}) {
   }
 
   if (command === "prepare" || command === "status") {
-    const base = await loadLedgerSnapshot(storePath, home, { ingest: false });
+    const base = await loadLedgerSnapshot(storePath, home, {
+      ingest: false,
+      includePlanUsage: true,
+      liveLimits: dashboardOptions.liveLimits ?? null,
+      planMachine: dashboardOptions.planMachine ?? "all",
+    });
+    const planUsage = base._planUsage ?? null;
+    delete base._planUsage;
     const snapshot = await withMachines(base, storePath);
-    const derived = derive(snapshot, dashboardOptions);
+    const derived = derive(snapshot, dashboardOptions, planUsage);
     return {
       exitCode: 0,
       stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,
@@ -572,9 +595,18 @@ export async function run(argv, environment = {}) {
 
   if (command === "configure") {
     const config = await persistConfig(storePath, options.config);
-    const base = await loadLedgerSnapshot(storePath, home, { config, ingest: true, touchTimestamps: true });
+    const base = await loadLedgerSnapshot(storePath, home, {
+      config,
+      ingest: true,
+      touchTimestamps: true,
+      includePlanUsage: true,
+      liveLimits: dashboardOptions.liveLimits ?? null,
+      planMachine: dashboardOptions.planMachine ?? "all",
+    });
+    const planUsage = base._planUsage ?? null;
+    delete base._planUsage;
     const snapshot = await withMachines(base, storePath);
-    const derived = derive(snapshot, dashboardOptions);
+    const derived = derive(snapshot, dashboardOptions, planUsage);
     return {
       exitCode: 0,
       stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,
@@ -583,9 +615,17 @@ export async function run(argv, environment = {}) {
   }
 
   // `snapshot`: incremental native ingest + read-only CC Switch bridge -> ledger snapshot.
-  const base = await loadLedgerSnapshot(storePath, home, { ingest: true, touchTimestamps: true });
+  const base = await loadLedgerSnapshot(storePath, home, {
+    ingest: true,
+    touchTimestamps: true,
+    includePlanUsage: true,
+    liveLimits: dashboardOptions.liveLimits ?? null,
+    planMachine: dashboardOptions.planMachine ?? "all",
+  });
+  const planUsage = base._planUsage ?? null;
+  delete base._planUsage;
   const snapshot = await withMachines(base, storePath);
-  const derived = derive(snapshot, dashboardOptions);
+  const derived = derive(snapshot, dashboardOptions, planUsage);
   return {
     exitCode: 0,
     stdout: `${JSON.stringify(presentation(command, snapshot, dashboardOptions, derived.dashboard, derived.error, zone))}\n`,

@@ -1132,24 +1132,64 @@
                     h("span", { style: { color: g.week == null ? "var(--dim)" : "var(--muted-fg)" } }, g.week ?? "—"))));
             }
 
+            const renderRows = (rows, dim) => ((rows || []).length > 0 ? h("div", { class: `um-limit-rows${dim ? " is-dim" : ""}` },
+              rows.map((r) => {
+                const color = levelColor(r.level);
+                const pctColor = r.percent === "—" ? "var(--dim)" : color;
+                const hint = localizeTickHint(r.hint, lang);
+                return h("div", { style: { display: "flex", flexDirection: "column", gap: "2px" } },
+                  h("div", { class: "um-limit-row", tip: hint || null },
+                    h("span", { class: "um-limit-row-label" }, localizeWindowLabel(r.long, lang)),
+                    h("div", { class: "um-limit-bar" },
+                      h("div", { class: "um-limit-bar-fill", style: { width: `${Math.max(0, Math.min(100, (r.fill || 0) * 100))}%`, background: color } }),
+                      r.tick != null ? h("div", { class: "um-limit-bar-tick", style: { left: `${Math.max(0, Math.min(100, r.tick * 100))}%` } }) : null),
+                    h("span", { class: "um-limit-pct", style: { color: pctColor } }, r.percent),
+                    h("span", { class: "um-limit-left" }, localizeTimeLeft(r.left, lang))),
+                  r.detail ? h("div", { style: { fontSize: "11px", color: "var(--dim)" }, class: "um-trunc" }, localizeLimitStatus(r.detail, lang)) : null);
+              })) : null);
+
+            if (Array.isArray(g.accounts) && g.accounts.length > 1) {
+              const activeAcct = g.accounts.find((a) => a.active) || null;
+              const compactLabel = (acct) => {
+                const full = String(acct?.label || "").trim();
+                const at = full.indexOf("@");
+                if (at <= 0) return full;
+                const local = full.slice(0, at);
+                const dup = g.accounts.some((o) => o !== acct && String(o?.label || "").split("@")[0].toLowerCase() === local.toLowerCase());
+                return dup ? full : local;
+              };
+              const multiHead = h("div", { class: "um-limit-head", tip: statusText || null },
+                limitIconEl(g, 13),
+                h("span", { class: "um-limit-name" }, g.name || g.providerId),
+                h("span", { class: "um-limit-acct-pill" },
+                  h("span", { class: `um-limit-acct-dot${activeAcct ? " is-active" : ""}` }),
+                  h("span", { class: "um-trunc" }, activeAcct ? compactLabel(activeAcct) : s("signedOutShort")),
+                  h("span", { class: "um-dim" }, `· ${g.accounts.length} ▾`)),
+                statusText ? h("span", { class: `um-limit-status${g.failed ? " is-failed" : ""}` }, statusText) : null);
+
+              return h("div", { class: "um-limit-card um-limit-card-multi" },
+                multiHead,
+                renderRows(g.rows, g.dim),
+                h("div", { class: "um-limit-hover-pop" },
+                  h("div", { class: "um-limit-head" },
+                    limitIconEl(g, 12),
+                    h("span", { class: "um-limit-name", style: { fontSize: "11px", color: "var(--muted-fg)" } }, g.name || g.providerId),
+                    h("span", { class: "um-limit-status" }, s("agyAccountsCount").replace("{n}", String(g.accounts.length)))),
+                  h("div", { class: "um-limit-accounts" },
+                    g.accounts.map((a) => h("div", { class: `um-limit-acct${a.active ? " is-active" : ""}` },
+                      h("div", { class: "um-limit-acct-head" },
+                        h("span", { class: `um-limit-acct-dot${a.active ? " is-active" : ""}` }),
+                        h("span", { class: "um-limit-acct-label" }, a.label),
+                        a.active ? h("span", { class: "um-limit-acct-tag" }, s("activeAccount")) : null),
+                      a.failed
+                        ? h("div", { style: { fontSize: "11px", color: "var(--destructive)" } }, `! ${localizeLimitStatus(a.status || "", lang)}`)
+                        : renderRows(a.rows, a.dim))))));
+            }
+
             return h("div", { class: "um-limit-card" },
               head,
               g.age ? h("div", { style: { fontSize: "11px", color: "var(--dim)" } }, localizeLimitStatus(g.age, lang)) : null,
-              (g.rows || []).length > 0 ? h("div", { class: `um-limit-rows${g.dim ? " is-dim" : ""}` },
-                g.rows.map((r) => {
-                  const color = levelColor(r.level);
-                  const pctColor = r.percent === "—" ? "var(--dim)" : color;
-                  const hint = localizeTickHint(r.hint, lang);
-                  return h("div", { style: { display: "flex", flexDirection: "column", gap: "2px" } },
-                    h("div", { class: "um-limit-row", tip: hint || null },
-                      h("span", { class: "um-limit-row-label" }, localizeWindowLabel(r.long, lang)),
-                      h("div", { class: "um-limit-bar" },
-                        h("div", { class: "um-limit-bar-fill", style: { width: `${Math.max(0, Math.min(100, (r.fill || 0) * 100))}%`, background: color } }),
-                        r.tick != null ? h("div", { class: "um-limit-bar-tick", style: { left: `${Math.max(0, Math.min(100, r.tick * 100))}%` } }) : null),
-                      h("span", { class: "um-limit-pct", style: { color: pctColor } }, r.percent),
-                      h("span", { class: "um-limit-left" }, localizeTimeLeft(r.left, lang))),
-                    r.detail ? h("div", { style: { fontSize: "11px", color: "var(--dim)" }, class: "um-trunc" }, localizeLimitStatus(r.detail, lang)) : null);
-                })) : null);
+              renderRows(g.rows, g.dim));
           })))));
   }
 

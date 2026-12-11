@@ -22,13 +22,29 @@ function spendRow(p, s, prefs, states, providers) {
   return { kind: "spend", provider: p, on: spendBarOn(prefs, states, p.id, providers), alwaysShow: isAlwaysShown(prefs, p.id), dim: missing || idle, reason: spendReason(missing, idle, s), inPanel: inPanel(prefs, p.id), windows: [] };
 }
 
+function uniqueWindowsOf(reading) {
+  const seen = new Set();
+  const out = [];
+  const add = (list) => {
+    for (const w of list ?? []) {
+      if (!w?.id || seen.has(w.id)) continue;
+      seen.add(w.id);
+      out.push(w);
+    }
+  };
+  add(reading?.windows);
+  for (const a of reading?.accounts ?? []) add(a?.windows);
+  return out;
+}
+
 function limitsRow(p, s, prefs) {
   const missing = s.installed === false;
   const on = isShown(prefs, p.id);
   const alwaysShow = isAlwaysShown(prefs, p.id);
   const panel = inPanel(prefs, p.id);
   const active = alwaysShow || on || panel;
-  const windows = (shownReading(s)?.windows ?? []).map((w) => {
+  const reading = shownReading(s);
+  const windows = uniqueWindowsOf(reading).map((w) => {
     const offBarByDefault = w.offBarByDefault === true;
     return { id: w.id, long: w.long, offBarByDefault, on: active && isWindowShown(prefs, p.id, w.id, offBarByDefault) };
   });

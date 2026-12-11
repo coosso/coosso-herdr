@@ -38,16 +38,24 @@ function xAxis(buckets, granularity, lang, c, { left = 0, right = 0, gap = 0 } =
 // Smooth horizontal path through points: each span eases out of one point
 // and into the next with flat tangents, so a band never overshoots.
 function through(builder, points, first) {
-  points.forEach(([x, y], i) => {
+  const n = points.length;
+  for (let i = 0; i < n; i += 1) {
+    const [x, y] = points[i];
     if (i === 0) {
       if (first) builder.move_to(pct(x), pct(y));
       else builder.line_to(pct(x), pct(y));
-      return;
+      continue;
     }
     const [px, py] = points[i - 1];
+    if (py === y) {
+      // Collapse consecutive flat points into a single straight segment.
+      if (i + 1 < n && points[i + 1][1] === y) continue;
+      builder.line_to(pct(x), pct(y));
+      continue;
+    }
     const mx = (px + x) / 2;
     builder.cubic_bezier_to(pct(x), pct(y), pct(mx), pct(py), pct(mx), pct(y));
-  });
+  }
   return builder;
 }
 
@@ -98,13 +106,14 @@ export function agentTrendRowsCard({
 
   const total = series.windowTotal || 0;
   const valueOf = buckets.map((b) => new Map(b.segments.map((seg) => [seg.key, seg.value])));
+  const bucketTitles = buckets.map((b) => chartBucketTitle(b, series.granularity, lang));
   const colLabel = (text, w) => div().w(w).flex_none().text_size(T.label).text_color(c.dim).text_right().child(text);
 
   const spark = (item, color, r) => {
     const values = valueOf.map((m) => m.get(item.key) ?? 0);
     return sparkline({
       id: `${id}-spark-${r}`, values, color, c, height: rowH - 8,
-      tipFor: (i) => `${labelFor(item)} · ${chartBucketTitle(buckets[i], series.granularity, lang)} · ${formatMetricWithUnit(values[i], metric, lang)}`,
+      tipFor: (i) => `${labelFor(item)} · ${bucketTitles[i]} · ${formatMetricWithUnit(values[i], metric, lang)}`,
     });
   };
 
@@ -176,6 +185,7 @@ export function activityRows({
   for (const map of valueOf) for (const row of all) max = Math.max(max, map.get(row.key) ?? 0);
   const total = series.windowTotal || 0;
 
+  const bucketTitles = buckets.map((b) => chartBucketTitle(b, series.granularity, lang));
   const rowEl = (item, r) => {
     const color = colorMap.get(item.key) ?? OTHER_CHART_COLOR;
     const label = labelFor(item);
@@ -192,12 +202,12 @@ export function activityRows({
         .child(div().min_w(0).truncate().text_size(T.small).when(active, (e) => e.font_medium())
           .text_color(active ? c.text : c.mutedForeground).tooltip(label).child(label)))
       .child(h_flex().flex_1().min_w(0).h(cellH).gap(gap)
-        .children(buckets.map((bucket, i) => {
+        .children(buckets.map((_bucket, i) => {
           const value = valueOf[i].get(item.key) ?? 0;
           const level = activityLevel(value, max);
           return div().flex_1().min_w(0).h_full().rounded(2)
             .bg(level < 0 ? c.muted : tint(color, STEPS[level]))
-            .tooltip(`${label} · ${chartBucketTitle(bucket, series.granularity, lang)} · ${formatMetricWithUnit(value, metric, lang, { turnsLabel })}`);
+            .tooltip(`${label} · ${bucketTitles[i]} · ${formatMetricWithUnit(value, metric, lang, { turnsLabel })}`);
         })))
       .child(h_flex().w(totalW).flex_none().justify_end().items_baseline().gap(5)
         .tooltip(formatMetricTooltip(item.total, metric, lang, { turnsLabel }))

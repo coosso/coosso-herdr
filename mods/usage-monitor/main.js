@@ -3,8 +3,9 @@ import { props } from "herdr";
 import LimitsController from "./limits/controller.js";
 import StatsController from "./stats/controller.js";
 
-// Single mod entry point supporting two runtime surfaces:
+// Single mod entry point supporting three runtime surfaces:
 // - default ("bar"): bottom status bar + Limits | Stats hover card
+// - "panel": standalone Limits | Stats panel (e.g. macOS menu bar popover)
 // - "tab" (also accepts "stats" / "settings" and legacy "insights"):
 //   unified Usage Monitor tab housing both the dashboard and unified Settings.
 export default class UsageMonitor extends View {

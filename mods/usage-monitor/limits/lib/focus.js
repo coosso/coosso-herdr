@@ -110,6 +110,7 @@ export function focusModel(agent, providers, reading, now, { remaining = false, 
     providerId: id,
     name: provider.name,
     icon: provider.icon ?? agent.program?.icon ?? null,
+    ...(reading?.activeAccountLabel ? { accountLabel: reading.activeAccountLabel } : {}),
     rows: rows.length ? rows : [row(id, [], now, remaining, null)],
   };
 }
@@ -161,6 +162,7 @@ export function providerFocusModel(provider, reading, now, { remaining = false, 
     name: provider.name,
     icon: provider.icon ?? null,
     kind: "limits",
+    ...(reading?.activeAccountLabel ? { accountLabel: reading.activeAccountLabel } : {}),
     rows: rows.length ? rows : [row(provider.id, [], now, remaining, null)],
   };
 }

@@ -1,11 +1,13 @@
 import { agents, checking, focused, theme, props, settings, shared, setShared } from "herdr";
 import { activeAccountId, claudeConfigDirs, marksActiveAccount, providersFor } from "./providers/index.js";
 import {
+  KEY_AGY_REV,
   KEY_PROVIDER_KEYS,
   KEY_REFRESH,
   KEY_STATE,
   KEY_STATS,
   KEY_SYNC_STATUS,
+  agyBusyState,
   nowS,
   refreshCooling,
   savedPrefs,
@@ -17,6 +19,7 @@ import {
   readAgentActivity,
   readStatsUsage,
   readTerminalSession,
+  recordLiveQuotaSnapshot,
   runProviderHelper,
   runWebdavSync,
 } from "./io/helpers.js";
@@ -31,6 +34,8 @@ import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
 import { focusModels, tabAgent } from "./lib/focus.js";
 import { limitsPanel, statsPanel } from "./ui/panel.js";
+import { MOD } from "../shared/mod.js";
+import { KEY_MENUBAR, KEY_MENUBAR_SIZE } from "../shared/nav.js";
 import { rememberZone, useZone } from "../shared/zone.js";
 
 const zoneKey = (zone) => `${zone?.id ?? ""}|${zone?.setting ?? ""}|${zone?.updatedMs ?? 0}`;
@@ -45,24 +50,33 @@ const WEBDAV_SYNC_EVERY_MS = 5 * 60 * 1000;
 const sessionWanted = (prefs) => inPanel(prefs, "session") || prefs.sessionOnBar.length > 0;
 
 export default class LimitsController {
-  init(_props, cx) {
-    const modProps = props();
+  init(initProps, cx) {
+    const modProps = initProps ?? props();
+    const isPanel = modProps?.mode === "panel";
     Object.assign(this, {
-      width: 0, panel: PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
+      isPanel, width: 0, panel: PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
       providerCatalog: providersFor(modProps), activeAccount: null, lastAgent: null,
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
       syncBusy: false, lastSyncAtMs: 0,
       lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
-      panelMinH: 0,
+      panelMinH: 0, menubarContentH: 0, menubarFooterH: 0,
+      accountMenu: null, accountTriggerHovered: null, accountPopupHovered: null, accountMenuTimer: null,
     });
     this.act = viewActions(this);
     this.sessionWas = sessionWanted(this.prefs());
     this.seenRefresh = shared(KEY_REFRESH) ?? 0;
     this.seenProviderKeys = shared(KEY_PROVIDER_KEYS) ?? {};
-    this.tick(cx, true);
-    cx.timer.every(TICK_MS, (next) => this.tick(next, false));
+    if (isPanel) {
+      // Reuse shared state kept fresh by the status bar; only bootstrap if empty.
+      if (Object.keys(states()).length === 0) this.tick(cx, true);
+      else if (statsState() == null) this.readStats(cx, false);
+      cx.timer.every(TICK_MS, (next) => next.notify());
+    } else {
+      this.tick(cx, true);
+      cx.timer.every(TICK_MS, (next) => this.tick(next, false));
+    }
   }
 
   prefs() {
@@ -150,10 +164,11 @@ export default class LimitsController {
   }
 
   fetch(p, cx) {
-    if (this.fetching[p.id] || (isApiQuota(p) && checking())) return;
+    if (this.fetching[p.id] || ((isApiQuota(p) || p.nodeHelper) && checking())) return;
     this.fetching[p.id] = true;
     this.lastFetchAtS[p.id] = nowS();
     const keyRevision = shared(KEY_PROVIDER_KEYS)?.[p.id];
+    const agyRev = p.id === "agy" ? (shared(KEY_AGY_REV) ?? 0) : null;
     cx.spawn(async (later) => {
       const prev = states()[p.id] ?? NEVER_FETCHED;
       const next = await runProviderHelper(p).then((r) => fetchedState(prev, p, r, nowS())).catch((e) => crashedState(prev, p, e, nowS()));
@@ -163,7 +178,11 @@ export default class LimitsController {
         if (current) this.fetch(current, later);
         return;
       }
+      if (agyRev !== null && agyRev !== (shared(KEY_AGY_REV) ?? 0)) return;
       setShared(KEY_STATE, { ...states(), [p.id]: next });
+      if (!checking() && !isApiQuota(p) && next?.report?.status === "ok" && Array.isArray(next.report.windows) && next.report.windows.length > 0) {
+        recordLiveQuotaSnapshot(p.id, next.report).catch(() => {});
+      }
       later.notify();
     });
   }
@@ -227,27 +246,63 @@ export default class LimitsController {
     this.readStats(cx, true);
   }
 
+  syncMenubar(stats) {
+    if (checking() || !stats) return;
+    const title = `${stats.todayText} / ${stats.totalText}`;
+    const current = shared(KEY_MENUBAR);
+    if (current?.title === title && current?.mod === MOD && current?.props?.mode === "panel") return;
+    setShared(KEY_MENUBAR, { title, mod: MOD, props: { mode: "panel" } });
+  }
+
+  reportMenubarHeight(height) {
+    if (checking() || !(height > 0)) return;
+    const rounded = Math.ceil(height);
+    const current = shared(KEY_MENUBAR_SIZE)?.height;
+    if (typeof current === "number" && Math.abs(current - rounded) <= 2) return;
+    setShared(KEY_MENUBAR_SIZE, { height: rounded });
+  }
+
+  syncMenubarPanelHeight() {
+    if (!this.isPanel || this.panel !== PANEL.LIMITS) return;
+    if (!(this.menubarContentH > 0) || !(this.menubarFooterH > 0)) return;
+    const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+    // Outer p(12) top+bottom (24) + two gaps of 8 (16) + 1px rule + 2px cushion.
+    const chrome = Math.ceil(41 * zoom) + 2;
+    this.reportMenubarHeight(this.menubarContentH + this.menubarFooterH + chrome);
+  }
+
   drawPanel(t, prefs) {
     const st = states();
     const panel = cardModel(st, nowS(), this.providers, prefs, this.activeAccount);
     const session = inPanel(prefs, "session") ? sessionView(this.session?.data, this.session?.title) : null;
     const draw = {
       t, act: this.act, prefs, providers: this.providers, hovered: this.hovered, cooling: refreshCooling(),
+      agyBusy: agyBusyState(), accountMenu: this.accountMenu,
       choosing: this.sessionChoosing, choices: this.sessionChoices, manual: this.sessionManual,
       stats: statsState(), statsLoading: this.statsBusy,
       statsPeriod: prefs.statsPeriod, statsMetric: prefs.statsMetric,
       statsMachine: this.statsMachine ?? "all",
+      standalone: this.isPanel,
       // The tallest the popover has been: both modes keep that height, so
       // switching Limits ↔ Stats never moves its top edge or the footer.
       minH: this.panelMinH,
-      onPanelSize: (size, cx) => {
+      onPanelSize: this.isPanel ? null : (size, cx) => {
         const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
         const h = Math.ceil(size.height / zoom);
         if (h > this.panelMinH + 1) {
           this.panelMinH = h;
           cx.notify();
         }
+        if (shared(KEY_MENUBAR_SIZE)?.height == null) this.reportMenubarHeight(size.height);
       },
+      onContentSize: this.isPanel ? (size) => {
+        this.menubarContentH = size.height;
+        this.syncMenubarPanelHeight();
+      } : null,
+      onFooterSize: this.isPanel ? (size) => {
+        this.menubarFooterH = size.height;
+        this.syncMenubarPanelHeight();
+      } : null,
     };
     return this.panel === PANEL.STATS ? statsPanel(draw) : limitsPanel(panel, session, draw);
   }
@@ -268,10 +323,27 @@ export default class LimitsController {
       }
     }
     this.followFocus(cx, prefs);
+    this.fetchNewlyWanted(cx, prefs);
+    const st = statsState();
+    const dayTokens = st?.periods?.day?.totals?.total;
+    const allTokens = st?.periods?.all?.totals?.total;
+    const stats = st ? {
+      todayText: formatCompact(dayTokens ?? 0, prefs.language),
+      totalText: formatCompact(allTokens ?? 0, prefs.language),
+    } : null;
+    this.syncMenubar(stats);
+    if (this.isPanel) {
+      if (this.panel === PANEL.STATS) {
+        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+        const minStatsH = Math.ceil(380 * zoom);
+        const curH = shared(KEY_MENUBAR_SIZE)?.height;
+        if (typeof curH === "number" && curH < minStatsH) this.reportMenubarHeight(minStatsH);
+      }
+      return this.drawPanel(t, prefs);
+    }
     // Current tab's agent, or keep the last seen agent on tabs without one.
     const list = agents();
     const current = tabAgent(list, focused());
-    this.fetchNewlyWanted(cx, prefs);
     if (current) {
       if (this.lastAgent?.address !== current.address) {
         setShared(KEY_LAST_AGENT, { address: current.address, app: current.app, program: current.program });
@@ -284,13 +356,6 @@ export default class LimitsController {
     const models = focusModels(current, this.providers, states(), nowS(), {
       remaining: prefs.showRemaining, prefs, fallbackAgent,
     });
-    const st = statsState();
-    const dayTokens = st?.periods?.day?.totals?.total;
-    const allTokens = st?.periods?.all?.totals?.total;
-    const stats = st ? {
-      todayText: formatCompact(dayTokens ?? 0, prefs.language),
-      totalText: formatCompact(allTokens ?? 0, prefs.language),
-    } : null;
     return focusBar({
       models, stats, border: props()?.border, align: prefs.barAlign, lang: prefs.language,
       panel: this.drawPanel(t, prefs), onResize: this.act.resize,

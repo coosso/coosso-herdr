@@ -70,12 +70,25 @@ sidebar footer height so their top borders form one continuous line, with a
   it from the bottom bar (gear / open-tab buttons) always makes a fresh tab
   at the right end of the shown space and closes the earlier one, wherever
   it was (only its pane, when it shares a tab with others):
-  - **Single-page foldable Dashboard sections** (`Limits` · `Overview` · `Models`
+  - **Single-page foldable Dashboard sections** (`Limits` · `Plan Analysis` · `Overview` · `Models`
     · `Agents` · `Projects`): each analytical angle is its own independently
     foldable section (persisted in prefs) with its own right-aligned machine
     switcher when multiple machines are present, keeping every angle cleanly
     separated on one scrollable page:
     - **Limits** (`section:subscriptions`): foldable live quota cards.
+    - **Plan Analysis** (`section:plans`): per-account 2×2 native GPU vector
+      visual analytics studio for Claude Code, Codex, and Antigravity
+      subscriptions (`Claude`, `Codex`, and individual Antigravity accounts).
+      Uses only 7-day cycles reaching ≥ 80% quota usage (or manually marked
+      exhausted) for capacity calibration and estimation: a concentric
+      effort-segmented ring gauge (with 80% qualification tick and inner
+      cache-hit ring) paired with a shared-axis 3-bar comparison of actual 7d
+      usage, current-mix expected full capacity (7d + 5h), and primary
+      model×effort benchmark capacity; an adaptive gradient/hatched column chart
+      switching between 7d ≥80% cycles and triggered 5h windows inside the
+      selected cycle; a GPU cubic-Bezier Sankey flow diagram from models to
+      native English thinking effort levels; and a synchronized single-use
+      capacity & diverging `1.0×` value-efficiency chart.
     - **Overview** (`section:stats`): Lifetime KPIs, Tokens History heatmap
       (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, selected-day
       breakdown), and a 3-column aligned summary band (`Model Distribution` ·

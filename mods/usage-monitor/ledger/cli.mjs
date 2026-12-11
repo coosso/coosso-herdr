@@ -4,9 +4,12 @@ import { access, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadCurrentAccountResolver } from "./account-resolver.mjs";
 import { bridgeCcSwitchLogs, ccSwitchDbPath, migrateCcSwitchRollupsOnce } from "./ccswitch-bridge.mjs";
 import { DEFAULT_NATIVE_SOURCES, ingestNativeLogs } from "./native-ingest.mjs";
+import { recordLiveLimitReport, recordLiveLimitStates } from "./quota-store.mjs";
 import {
+  createQuotaWriter,
   defaultDataDir,
   ensureLocalMachine,
   listMachines,
@@ -97,6 +100,7 @@ async function main() {
   let force = false;
   let configJson = null;
   let zone = null;
+  let payloadJson = null;
 
   for (let i = 0; i < rest.length; i += 1) {
     if (rest[i] === "--home" && rest[i + 1]) {
@@ -112,6 +116,9 @@ async function main() {
       i += 1;
     } else if (rest[i] === "--config" && rest[i + 1]) {
       configJson = rest[i + 1];
+      i += 1;
+    } else if (rest[i] === "--payload" && rest[i + 1]) {
+      payloadJson = rest[i + 1];
       i += 1;
     }
   }
@@ -209,6 +216,53 @@ async function main() {
   if (cmd === "time-zone") {
     const setting = applyTimeZone(resolvedDataDir);
     process.stdout.write(`${JSON.stringify({ ok: true, zone: timeZoneInfo(setting) })}\n`);
+    return;
+  }
+
+  if (cmd === "record-quota") {
+    const parsed = JSON.parse(payloadJson || "{}");
+    const resolver = await loadCurrentAccountResolver(home);
+    const db = openLedger(ledgerFile);
+    try {
+      const local = ensureLocalMachine(db);
+      let recorded = 0;
+      if (parsed?.providerId && parsed?.report) {
+        recorded = recordLiveLimitReport(db, {
+          providerId: parsed.providerId,
+          report: parsed.report,
+          machineId: local.machineId,
+          source: "live",
+          resolver,
+        });
+      } else if (parsed?.states && typeof parsed.states === "object") {
+        recorded = recordLiveLimitStates(db, parsed.states, local.machineId, resolver);
+      }
+      process.stdout.write(`${JSON.stringify({ ok: true, recorded })}\n`);
+    } finally {
+      db.close();
+    }
+    return;
+  }
+
+  if (cmd === "mark-exhausted") {
+    const parsed = JSON.parse(payloadJson || "{}");
+    const db = openLedger(ledgerFile);
+    try {
+      const local = ensureLocalMachine(db);
+      const writer = createQuotaWriter(db);
+      const res = writer.setManualExhausted({
+        accountId: parsed.accountId,
+        harness: parsed.harness,
+        poolId: parsed.poolId || "default",
+        windowKind: parsed.windowKind || "7d",
+        resetsAtMs: parsed.resetsAtMs,
+        exhausted: parsed.exhausted !== false,
+        machineId: local.machineId,
+      });
+      process.stdout.write(`${JSON.stringify({ ok: true, ...res })}\n`);
+    } finally {
+      db.close();
+    }
     return;
   }
 

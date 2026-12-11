@@ -17,9 +17,9 @@ import {
   segmented,
   toggleSwitch,
 } from "../stats/ui.js";
-import { modIcon, providerIcon } from "../limits/ui/kit.js";
+import { activeAccountDot, modIcon, providerIcon } from "../limits/ui/kit.js";
 import { apiOnBar, byOrder, inPanel, isOnBar, sectionOrder } from "../limits/lib/prefs.js";
-import { settingsRows } from "../limits/lib/settings.js";
+import { NOT_INSTALLED, settingsRows } from "../limits/lib/settings.js";
 import { API_QUOTA_GROUPS, isApiQuota } from "../limits/lib/quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "../limits/lib/api-accounts.js";
 import { shared } from "herdr";
@@ -209,19 +209,136 @@ function subscriptionList(rows, c) {
   return v_flex().w_full().rounded(R.control).bg(c.muted).border_1().border_color(c.border).children(rows);
 }
 
+function resolveAgyAccounts(ctx) {
+  const report = ctx.providerStates?.agy?.report ?? ctx.providerStates?.agy?.lastGood ?? null;
+  const listed = ctx.agyAccounts?.ok ? ctx.agyAccounts : null;
+  const reportAccounts = Array.isArray(report?.accounts) ? report.accounts : [];
+  const listedAccounts = Array.isArray(listed?.accounts) ? listed.accounts : [];
+  const byId = new Map();
+  for (const a of reportAccounts) byId.set(a.id, a);
+
+  const source = listedAccounts.length > 0 ? listedAccounts : reportAccounts;
+  const accounts = source.map((a) => {
+    const live = byId.get(a.id);
+    const windows = live?.windows ?? (Array.isArray(a.lastQuota?.buckets) ? a.lastQuota.buckets.map((b) => ({
+      id: b.id,
+      long: b.id === "gemini-5h" ? "5-hour" : b.id === "gemini-weekly" ? "Weekly" : b.id,
+      percent: Math.round((1 - b.remaining_fraction) * 100),
+      offBarByDefault: b.id.startsWith("3p-"),
+    })) : []);
+    return {
+      id: a.id,
+      label: a.label || a.email || a.name || a.id,
+      active: Boolean(listed ? a.active : live?.active),
+      windows,
+    };
+  });
+  return {
+    accounts,
+    canSwitch: listed ? listed.canSwitch !== false : report?.canSwitch !== false,
+    uncollectedLogin: listed?.uncollectedLogin ?? report?.uncollectedLogin ?? null,
+  };
+}
+
+function agyQuotaSummary(acct, prefs, lang, s) {
+  const remaining = prefs?.showRemaining === true;
+  const visible = (acct.windows ?? []).filter((w) => !w.offBarByDefault).slice(0, 2);
+  if (visible.length === 0) return null;
+  return visible.map((w) => {
+    const used = Math.min(100, Math.max(0, w.percent));
+    const val = remaining ? 100 - used : used;
+    const label = localizeWindowLabel(w.long, lang);
+    return remaining ? `${label} ${s("optRemaining")} ${val}%` : `${label} ${val}%`;
+  }).join(" · ");
+}
+
+function agyAccountsPopover(p, ctx) {
+  const { c, lang, s, prefs, limitsAct, agyBusy, agyAccountError } = ctx;
+  const info = resolveAgyAccounts(ctx);
+  const busy = agyBusy ?? null;
+  const adding = busy?.kind === "add";
+
+  return v_flex().w(430).p(G.md).gap(G.sm).rounded(R.card).bg(c.popover).border_1().border_color(c.border)
+    .child(h_flex().w_full().items_center().justify_between().gap(G.sm)
+      .child(h_flex().items_center().gap(G.sm).min_w(0)
+        .child(providerIcon(p.id, p.icon, c.text).size(18))
+        .child(div().truncate().text_size(T.card).font_semibold().text_color(c.text).child(s("agyAccountsTitle"))))
+      .child(button("ui-agy-add-account", adding ? s("addingAccount") : `+ ${s("addAccount")}`,
+        (_e, cx) => limitsAct.addAgyAccount(cx), c, { variant: "outline", disabled: Boolean(busy) })))
+    .when(Boolean(info.uncollectedLogin), (el) => el.child(
+      h_flex().w_full().items_center().justify_between().gap(G.sm).px(10).py(7).rounded(R.control)
+        .bg(c.muted).border_1().border_color(c.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(T.small).text_color(c.mutedForeground)
+          .child(s("agyImportCurrentPrompt").replace("{account}", info.uncollectedLogin)))
+        .child(button("ui-agy-import-current", s("agyImportCurrent"),
+          (_e, cx) => limitsAct.importCurrentAgyAccount(cx), c, { variant: "outline", disabled: Boolean(busy) })),
+    ))
+    .child(info.accounts.length === 0
+      ? div().w_full().px(12).py(12).rounded(R.control).bg(c.muted).border_1().border_color(c.border)
+        .child(mutedText(s("agyNoAccounts"), c))
+      : inset(c, 0, 0).children(info.accounts.map((acct, idx) => {
+        const switchingThis = busy?.kind === "switch" && busy.accountId === acct.id;
+        const summary = agyQuotaSummary(acct, prefs, lang, s);
+        return h_flex().id(`ui-agy-acct-${acct.id}`).w_full().items_center().justify_between().gap(G.sm).px(10).py(8)
+          .when(idx > 0, (rowEl) => rowEl.border_t(1).border_color(c.border))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(h_flex().items_center().gap(6).min_w(0)
+              .child(acct.active
+                ? activeAccountDot(c)
+                : div().size(6).rounded(3).border_1().border_color(c.dim).flex_none())
+              .child(div().min_w(0).truncate().text_size(12).font_medium()
+                .text_color(acct.active ? c.text : c.mutedForeground).child(acct.label)))
+            .when(Boolean(summary), (col) => col.child(
+              div().pl(12).truncate().text_size(T.small).text_color(c.dim).child(summary),
+            )))
+          .child(h_flex().flex_none().items_center().gap(G.xs)
+            .when(acct.active, (actions) => actions.child(
+              div().px(7).py(2).rounded_full().bg(c.card).border_1().border_color(c.border)
+                .text_size(10).font_medium().text_color(c.accent).child(s("activeAccount")),
+            ))
+            .when(!acct.active && info.canSwitch, (actions) => actions.child(
+              button(`ui-agy-switch-${acct.id}`, switchingThis ? s("switchingAccount") : s("switchAccount"),
+                (_e, cx) => limitsAct.switchAgyAccount(acct.id, acct.label, cx), c,
+                { variant: "outline", disabled: Boolean(busy) }),
+            ))
+            .child(button(`ui-agy-remove-${acct.id}`,
+              div().text_size(T.small).font_medium().text_color(c.destructive).child(s("apiKeyRemove")),
+              (_e, cx) => limitsAct.removeAgyAccount(acct.id, cx), c,
+              { variant: "ghost", disabled: Boolean(busy), tooltip: s("agyRemoveTip") })));
+      })))
+    .when(Boolean(agyAccountError), (el) => el.child(
+      div().text_size(T.small).text_color(c.destructive).child(agyAccountError),
+    ))
+    .child(div().text_size(T.small).text_color(c.dim).child(s("agyAccountsNote")));
+}
+
 function accountRows(ctx) {
   const { c, lang, s, prefs, providerStates, providers, limitsAct } = ctx;
   const ordered = displayOrder(providers.filter((p) => !isApiQuota(p)), "agents", ctx);
   const sort = sortable(ctx, "agents", ordered.map((p) => p.id));
+  const agyInfo = resolveAgyAccounts(ctx);
   return settingsRows(prefs, providerStates, ordered).map((row, index) => {
     const p = row.provider;
     const active = row.alwaysShow || row.on || row.inPanel;
+    const isAgy = p.id === "agy";
+    const agyCount = isAgy ? agyInfo.accounts.length : 0;
+    const pill = isAgy && agyCount >= 2 && !row.reason
+      ? h_flex().gap(4).items_center().px(7).py(2).rounded_full()
+        .bg(c.card).border_1().border_color(c.border)
+        .child(div().size(6).rounded_full().bg(providerStates[p.id]?.report?.status === "ok" ? c.done : c.dim))
+        .child(div().text_size(10).text_color(c.mutedForeground).child(s("agyAccountsCount").replace("{n}", String(agyCount))))
+      : statusPill(row, providerStates[p.id], s, c);
+    const agyActions = isAgy && row.reason !== NOT_INSTALLED
+      ? apiPopover("agy-accounts", popTrigger("ui-agy-accounts", s("manageAccounts"), c),
+        () => agyAccountsPopover(p, ctx), ctx)
+      : null;
     return subscriptionRow({
       id: p.id,
       icon: (color) => providerIcon(p.id, p.icon, color),
       title: p.name,
-      tags: [statusPill(row, providerStates[p.id], s, c)],
+      tags: [pill],
       middle: row.windows.length > 0 ? h_flex().flex_wrap().gap(6).children(row.windows.map((w) => windowChip(p, w, active, limitsAct, lang, c))) : null,
+      actions: agyActions,
       onBar: row.alwaysShow,
       onToggleBar: () => limitsAct.toggleAlwaysShow(p.id),
       panel: row.inPanel,

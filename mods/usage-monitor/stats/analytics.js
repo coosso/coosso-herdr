@@ -104,9 +104,13 @@ export function isDay(value) {
 
 /** Parses a day key at local noon, so DST transitions never move the date. */
 export function parseDay(value) {
-  if (!isDay(value)) return null;
-  const [year, month, day] = String(value).split("-").map(Number);
-  return new Date(year, month - 1, day, 12);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ""));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day, 12);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? date : null;
 }
 
 // The statistics time zone. Node helpers run with TZ set to it (see
@@ -1371,6 +1375,7 @@ export function compactDashboard(derived) {
     modelSeries: derived?.modelSeries ?? null,
     projects: derived?.projects ?? null,
     agents: derived?.agents ?? null,
+    planUsage: derived?.planUsage ?? null,
     overviewQuick: derived?.overviewQuick ?? null,
     heatmap: {
       mode: heatmap.mode,

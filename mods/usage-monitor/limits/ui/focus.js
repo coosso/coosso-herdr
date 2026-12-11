@@ -40,6 +40,7 @@ function providerItem(m, t, lang) {
   return h_flex().gap(8).items_center().flex_none()
     .when(Boolean(m?.icon), (e) => e.child(h_flex().size(BLOCK_H).items_center().justify_center().flex_none()
       .when(m.kind === "api-plan", (icon) => icon.tooltip(m.name))
+      .when(m.kind !== "api-plan" && Boolean(m.accountLabel), (icon) => icon.tooltip(`${m.name} · ${m.accountLabel}`))
       .child(providerIcon(m.providerId, m.icon, t.foreground).size(ICON))))
     .when(m?.kind === "spend", (e) => e.child(v_flex().h(BLOCK_H).gap(LINE_GAP).justify_center().items_end().flex_none()
       .child(usageValue(m.spend?.today ?? "", t.muted, { bold: false }))

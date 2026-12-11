@@ -59,6 +59,7 @@ import { hasScanFailure, isTimeZoneId, machineFileStem, rowsFileText, stateFileT
 import { DEFAULT_NODE, detectNodeBinary, parseRuntimeNode } from "./runtime.mjs";
 import { PROJECTS_PAGE_SIZE, projectsBody } from "./projects-view.js";
 import { AGENTS_PAGE_SIZE, agentsBody } from "./agents-view.js";
+import { planUsageBody } from "./plan-usage-view.js";
 import { agentIcon, pagerBar, paginate, projectDisplayLabel, sharePct } from "./viz.js";
 import { sparkline } from "./trend-forms.js";
 import { MOD } from "../shared/mod.js";
@@ -87,6 +88,7 @@ import { limitsGroup, spendCard } from "../limits/ui/card.js";
 import {
   KEY_REFRESH,
   KEY_SYNC_STATUS,
+  agyBusyState,
   nowS,
   providerKeyChanged,
   savedPrefs,
@@ -95,9 +97,11 @@ import {
   viewActions as limitViewActions,
 } from "../limits/actions.js";
 import {
+  listAgyAccounts,
   readSavedProviderKey,
   readWebdavSyncConfig,
   runWebdavSync,
+  setManualExhaustedCycle,
   writeProviderKey,
   writeWebdavSyncConfig,
 } from "../limits/io/helpers.js";
@@ -362,6 +366,25 @@ function parseSnapshot(stdout) {
   return parsed;
 }
 
+function livePlanFingerprint(liveLimits) {
+  if (!liveLimits || typeof liveLimits !== "object") return null;
+  const parts = [];
+  for (const id of Object.keys(liveLimits).sort()) {
+    const rep = liveLimits[id]?.report;
+    if (!rep || rep.status !== "ok") continue;
+    if (Array.isArray(rep.accounts) && rep.accounts.length > 0) {
+      for (const a of rep.accounts) {
+        const wSig = (a.windows ?? []).map((w) => `${w.id}:${Math.round((w.percent ?? 0) * 10)}:${w.resetsAt ?? 0}`).join(",");
+        parts.push(`${id}/${a.email || a.id}:${a.observedAt ?? 0}:${wSig}`);
+      }
+    } else {
+      const wSig = (rep.windows ?? []).map((w) => `${w.id}:${Math.round((w.percent ?? 0) * 10)}:${w.resetsAt ?? 0}`).join(",");
+      parts.push(`${id}/${rep.account || ""}:${rep.observedAt ?? 0}:${wSig}`);
+    }
+  }
+  return parts.join("|");
+}
+
 export function presentationKey(snapshot, options = {}) {
   return JSON.stringify({
     generatedAt: snapshot?.generatedAt ?? null,
@@ -374,6 +397,9 @@ export function presentationKey(snapshot, options = {}) {
     heatmapMode: options.heatmapMode ?? "daily",
     modelMetric: options.modelMetric ?? "tokens",
     modelMachine: options.modelMachine ?? "all",
+    planMachine: options.planMachine ?? "all",
+    planRevision: options.planRevision ?? 0,
+    livePlanStamp: livePlanFingerprint(options.liveLimits),
     projectMachine: options.projectMachine ?? "all",
     projectPeriod: options.projectPeriod ?? "all",
     projectMetric: options.projectMetric ?? "tokens",
@@ -595,6 +621,12 @@ export default class StatsController {
     this.projectMachineFilter = "all";
     this.agentMachineFilter = "all";
     this.modelMachineFilter = "all";
+    this.planMachineFilter = "all";
+    this.planAccount = null;
+    this.plan7dIndex = 0;
+    this.planChartMode = null;
+    this.planManualBusy = false;
+    this.planRevision = 0;
     this.remote = new Map();
     this.remoteRevision = 0;
     this.remoteDisabled = [];
@@ -644,9 +676,32 @@ export default class StatsController {
     this.subHover = null;
     this.subDrag = null;
     this.providerKeys = new Map(this.providers.filter(isApiQuota).map((p) => [p.id, this.apiKeyField(p.accountName)]));
+    this.agyAccounts = null;
+    this.agyAccountsLoading = false;
+    this.agyAccountError = null;
     this.limitsAct = limitViewActions({
       prefs: () => effectivePrefs(savedPrefs(), props()),
       providers: this.providers,
+      onAgyActionResult: (outcome, later) => {
+        if (this.closed) return;
+        if (!outcome?.ok) {
+          this.agyAccountError = outcome?.error ?? null;
+        } else {
+          this.agyAccountError = null;
+          if (outcome.res?.accounts) {
+            this.agyAccounts = {
+              ...(this.agyAccounts ?? {}),
+              ok: true,
+              canSwitch: outcome.res.canSwitch ?? this.agyAccounts?.canSwitch ?? true,
+              activeAccountId: outcome.res.activeAccountId ?? null,
+              uncollectedLogin: outcome.res.uncollectedLogin ?? null,
+              accounts: outcome.res.accounts,
+            };
+          } else {
+            this.loadAgyAccounts(later, true);
+          }
+        }
+      },
     });
     this.syncConfig = null;
     this.syncInputs = null;
@@ -743,9 +798,19 @@ export default class StatsController {
           this.filters = { source: "all", provider: "all", model: "all" };
           this.scheduleDashboard(commandCx, { force: true });
           commandCx.notify();
+        } else if (name.startsWith("plan.account.")) {
+          const acc = name.slice("plan.account.".length).trim();
+          if (acc) {
+            this.planAccount = acc;
+            this.plan7dIndex = 0;
+            this.planChartMode = null;
+            this.setSettingsView(false);
+            this.jumpToSection("section:plans", commandCx);
+          }
         } else if (name.startsWith("jump.")) {
           const targetMap = {
             limits: "section:subscriptions",
+            plans: "section:plans",
             overview: "section:stats",
             stats: "section:stats",
             models: "section:models",
@@ -1180,6 +1245,9 @@ export default class StatsController {
       heatmapMode: this.heatmapMode,
       modelMetric: this.modelMetric,
       modelMachine: this.modelMachineFilter ?? "all",
+      planMachine: this.planMachineFilter ?? "all",
+      planRevision: this.planRevision ?? 0,
+      liveLimits: this.livePlanLimits(),
       projectMachine: this.projectMachineFilter ?? "all",
       projectPeriod: this.projectPeriod,
       projectMetric: this.projectMetric,
@@ -1557,6 +1625,28 @@ export default class StatsController {
             detail: r.detail ?? "",
             hint: r.hint ?? null,
           })),
+          ...(Array.isArray(g.accounts) && g.accounts.length > 0 ? {
+            accounts: g.accounts.map((a) => ({
+              id: a.id,
+              label: a.label,
+              active: Boolean(a.active),
+              cached: Boolean(a.cached),
+              status: a.status ?? "",
+              failed: Boolean(a.failed),
+              dim: Boolean(a.dim),
+              rows: (a.rows ?? []).map((r) => ({
+                id: r.id,
+                long: r.long,
+                fill: r.fill,
+                tick: r.tick ?? null,
+                level: r.level,
+                percent: r.percent,
+                left: r.left,
+                detail: r.detail ?? "",
+                hint: r.hint ?? null,
+              })),
+            })),
+          } : {}),
         })),
       })),
     };
@@ -1571,7 +1661,7 @@ export default class StatsController {
     const t = theme();
     const c = tokens(t);
     const dark = isDarkTheme(c);
-    const foldIds = ["section:subscriptions", "section:stats", "section:models", "section:agents", "section:projects"];
+    const foldIds = ["section:subscriptions", "section:plans", "section:stats", "section:models", "section:agents", "section:projects"];
     const folded = foldIds.filter((id) => this.sectionFolded(id));
     const presenter = this.presenterPath();
     const store = this.storePath();
@@ -2039,7 +2129,13 @@ export default class StatsController {
   }
 
   get providers() {
+    if (this._frame?.providers) return this._frame.providers;
     return withApiAccounts(this.providerCatalog, shared(KEY_API_ACCOUNTS));
+  }
+
+  currentPrefs() {
+    if (this._frame?.prefs) return this._frame.prefs;
+    return effectivePrefs(savedPrefs(), this._frame ? this._frame.props : props());
   }
 
   apiKeyField(name = "", adding = false) {
@@ -2183,17 +2279,39 @@ export default class StatsController {
     cx.notify();
   }
 
+  loadAgyAccounts(cx, force = false) {
+    if (checking() || this.agyAccountsLoading) return;
+    if (!force && this.agyAccounts != null) return;
+    this.agyAccountsLoading = true;
+    cx.spawn(async (later) => {
+      const res = await listAgyAccounts();
+      if (this.closed) return;
+      this.agyAccountsLoading = false;
+      if (res?.ok) {
+        this.agyAccounts = res;
+      }
+      later.notify();
+    });
+  }
+
   setApiPopover(next, cx) {
     const current = this.apiPopover;
     if (current === next) return;
     if (current === "webdav") this.resetSyncInputs();
-    else if (current) {
+    else if (current === "agy-accounts" || current === "zone") {
+      // Non-API popovers need no draft cleanup.
+    } else if (current) {
       const id = current === "add" ? this.apiDraft?.id : current;
       if (id && this.providerKeys.get(id)?.busy) return;
       if (id) this.cancelApiProvider(id, cx);
     }
     this.apiPopover = next;
-    if (next && next !== "add") this.editApiProvider(next, cx);
+    if (next === "agy-accounts") {
+      this.agyAccountError = null;
+      if (cx) this.loadAgyAccounts(cx, true);
+    } else if (next && next !== "add" && next !== "webdav" && next !== "zone") {
+      this.editApiProvider(next, cx);
+    }
     cx?.notify();
   }
 
@@ -2345,6 +2463,10 @@ export default class StatsController {
     this.setSettingsView(true);
     this.syncSettingsControls();
     this.ensureSyncConfigLoaded(cx);
+    if (this.settingsSection === "subscriptions") {
+      this.loadProviderKeys(cx);
+      this.loadAgyAccounts(cx);
+    }
     cx.notify();
   }
 
@@ -2398,48 +2520,60 @@ export default class StatsController {
     }
     if (this.showSettings) this.ensureSyncConfigLoaded(cx);
 
-    const c = tokens(theme());
-    const width = this.width || 960;
-    const padding = width < 620 ? G.md : width < 900 ? G.lg : G.xl;
-    // The title, actions and (in Settings) the section tabs stay pinned; only
-    // the content below them scrolls, so switching views never moves the controls.
-    const top = [this.header(c)];
-    const entries = [];
-    if (this.showSettings) {
-      const settingsParts = this.settingsView(c);
-      top.push(settingsParts.bar);
-      entries.push({ key: "settings", element: settingsParts.body });
-    } else {
-      entries.push(...this.dashboardSections(c));
+    const frameProps = props();
+    const frameTheme = theme();
+    this._frame = {
+      props: frameProps,
+      theme: frameTheme,
+      prefs: effectivePrefs(savedPrefs(), frameProps),
+      providers: withApiAccounts(this.providerCatalog, shared(KEY_API_ACCOUNTS)),
+    };
+    try {
+      const c = tokens(frameTheme);
+      const width = this.width || 960;
+      const padding = width < 620 ? G.md : width < 900 ? G.lg : G.xl;
+      // The title, actions and (in Settings) the section tabs stay pinned; only
+      // the content below them scrolls, so switching views never moves the controls.
+      const top = [this.header(c)];
+      const entries = [];
+      if (this.showSettings) {
+        const settingsParts = this.settingsView(c);
+        top.push(settingsParts.bar);
+        entries.push({ key: "settings", element: settingsParts.body });
+      } else {
+        entries.push(...this.dashboardSections(c));
+      }
+
+      this.sectionIndices = new Map();
+      const scrollChildren = entries.map((entry, index) => {
+        if (entry.key) this.sectionIndices.set(entry.key, index);
+        return h_flex().w_full().flex_none().justify_center().px(padding)
+          .when(index === 0, (el) => el.pt(G.md))
+          .when(index === entries.length - 1, (el) => el.pb(padding))
+          .child(v_flex().w_full().max_w(1180).child(entry.element));
+      });
+
+      const column = (children, gap = G.lg) => h_flex().w_full().justify_center().px(padding)
+        .child(v_flex().w_full().max_w(1180).gap(gap).children(children));
+      return v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text)
+        .on_size_change((size, sizeCx) => {
+          // Sizes arrive in window pixels; layout values (w, h, size) are scaled by
+          // the person's app zoom, so convert back before deriving any layout from
+          // them. Without this, zoom < 1 underestimates the width (the heatmap
+          // overflows and clips its newest weeks) and zoom > 1 overestimates it.
+          const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+          const width = size.width / zoom;
+          const changed = Math.abs((this.width || 0) - width) >= 1;
+          this.width = width;
+          if (changed) sizeCx.notify();
+        })
+        .child(div().w_full().flex_none().pt(G.lg).pb(G.sm).border_b(1).border_color(c.border).child(column(top, G.md)))
+        .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).gap(G.lg).overflow_y_scrollbar()
+          .when(Boolean(this.scrollHandle), (el) => el.track_scroll(this.scrollHandle))
+          .children(scrollChildren));
+    } finally {
+      this._frame = null;
     }
-
-    this.sectionIndices = new Map();
-    const scrollChildren = entries.map((entry, index) => {
-      if (entry.key) this.sectionIndices.set(entry.key, index);
-      return h_flex().w_full().flex_none().justify_center().px(padding)
-        .when(index === 0, (el) => el.pt(G.md))
-        .when(index === entries.length - 1, (el) => el.pb(padding))
-        .child(v_flex().w_full().max_w(1180).child(entry.element));
-    });
-
-    const column = (children, gap = G.lg) => h_flex().w_full().justify_center().px(padding)
-      .child(v_flex().w_full().max_w(1180).gap(gap).children(children));
-    return v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text)
-      .on_size_change((size, sizeCx) => {
-        // Sizes arrive in window pixels; layout values (w, h, size) are scaled by
-        // the person's app zoom, so convert back before deriving any layout from
-        // them. Without this, zoom < 1 underestimates the width (the heatmap
-        // overflows and clips its newest weeks) and zoom > 1 overestimates it.
-        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
-        const width = size.width / zoom;
-        const changed = Math.abs((this.width || 0) - width) >= 1;
-        this.width = width;
-        if (changed) sizeCx.notify();
-      })
-      .child(div().w_full().flex_none().pt(G.lg).pb(G.sm).border_b(1).border_color(c.border).child(column(top, G.md)))
-      .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).gap(G.lg).overflow_y_scrollbar()
-        .when(Boolean(this.scrollHandle), (el) => el.track_scroll(this.scrollHandle))
-        .children(scrollChildren));
   }
 
   toolbar() {
@@ -2457,7 +2591,7 @@ export default class StatsController {
   }
 
   lang() {
-    return effectivePrefs(savedPrefs(), props()).language;
+    return this.currentPrefs().language;
   }
 
   header(c) {
@@ -2633,6 +2767,7 @@ export default class StatsController {
   hasMachineSwitcher() {
     return this.machineList().length > 1
       || this.machineFilter !== "all"
+      || this.planMachineFilter !== "all"
       || this.projectMachineFilter !== "all"
       || this.agentMachineFilter !== "all"
       || this.modelMachineFilter !== "all";
@@ -2675,6 +2810,13 @@ export default class StatsController {
     const { config, rowCount, range, lifetime, peak, streaks, heatmap, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
     const showMachines = this.hasMachineSwitcher();
     if (rowCount === 0) sections.push({ key: "empty", element: this.emptyNotice(c, config) });
+
+    if (derived.planUsage) {
+      sections.push({
+        key: "section:plans",
+        element: this.planUsageSection(c, derived.planUsage, showMachines, Boolean(config?.includeCache)),
+      });
+    }
 
     sections.push({
       key: "section:stats",
@@ -3148,8 +3290,8 @@ export default class StatsController {
   }
 
   liveLimitsSection(c) {
-    const t = theme();
-    const prefs = effectivePrefs(savedPrefs(), props());
+    const t = this._frame?.theme ?? theme();
+    const prefs = this.currentPrefs();
     const lang = prefs.language ?? "en";
     const s = tr(lang);
     const model = cardModel(limitStates(), nowS(), this.providers, prefs, null);
@@ -3168,7 +3310,7 @@ export default class StatsController {
     const width = this.width || 960;
     const pagePad = (width < 620 ? G.md : width < 900 ? G.lg : G.xl) * 2;
     const containerW = Math.min(1180, Math.max(360, width - pagePad));
-    const panelCtx = { t, prefs };
+    const panelCtx = { t, prefs, act: this.limitsAct, agyBusy: agyBusyState() };
 
     return v_flex().w_full().gap(G.md)
       .child(this.sectionHeader(s("sectionLiveLimits"), c, null, foldId))
@@ -3181,12 +3323,179 @@ export default class StatsController {
         return v_flex().id(`ins-limits-${label}`).w_full().gap(G.sm)
           .child(div().text_size(T.small).font_medium().text_color(c.mutedForeground).child(s(label)))
           .child(h_flex().w_full().gap(gap).items_stretch()
-            .children(cards.map((g) => v_flex().id(`ins-limit-card-${g.providerId}`)
+            .children(cards.map((g, cardIdx) => v_flex().id(`ins-limit-card-${g.providerId}`)
               .flex_1().min_w(0).px(padX).py(12).rounded(R.card).bg(c.card).border_1().border_color(c.border)
               .text_size(12).text_color(t.foreground)
               .child(g.kind === "spend"
                 ? spendCard(g, t, lang, "dash-ul")
-                : limitsGroup(g, model.arrows, panelCtx, { barW, idPrefix: "dash-ul" })))));
+                : limitsGroup(g, model.arrows, panelCtx, {
+                  barW,
+                  idPrefix: "dash-ul",
+                  hoverAnchor: cardIdx === cards.length - 1 ? "top_right" : "top_left",
+                  hoverWidth: 360,
+                  hoverBarW: 100,
+                })))));
+      }));
+  }
+
+  livePlanLimits() {
+    const all = limitStates();
+    const out = {};
+    for (const [id, entry] of Object.entries(all ?? {})) {
+      if (!(id === "claude" || id.startsWith("claude-") || id === "codex" || id === "agy" || id === "antigravity")) continue;
+      const rep = entry?.report?.status === "ok"
+        ? entry.report
+        : (entry?.lastGood?.status === "ok" ? entry.lastGood : null);
+      if (!rep) continue;
+      const mapWin = (w) => ({
+        id: w.id,
+        percent: w.percent,
+        resetsAt: w.resetsAt,
+        durationSec: w.durationSec,
+      });
+      if (Array.isArray(rep.accounts) && rep.accounts.length > 0) {
+        const accounts = rep.accounts
+          .filter((a) => a && a.status === "ok" && Array.isArray(a.windows) && a.windows.length > 0)
+          .map((a) => ({
+            id: a.id ?? "",
+            email: a.email ?? null,
+            label: a.label ?? null,
+            status: a.status,
+            observedAt: a.observedAt ?? rep.observedAt ?? 0,
+            windows: a.windows.map(mapWin),
+          }));
+        if (accounts.length > 0) {
+          out[id] = {
+            report: {
+              status: "ok",
+              plan: rep.plan ?? null,
+              observedAt: rep.observedAt ?? 0,
+              accounts,
+            },
+          };
+          continue;
+        }
+      }
+      if (!Array.isArray(rep.windows) || rep.windows.length === 0) continue;
+      out[id] = {
+        report: {
+          status: "ok",
+          plan: rep.plan ?? null,
+          account: rep.account ?? null,
+          observedAt: rep.observedAt ?? 0,
+          windows: rep.windows.map(mapWin),
+        },
+      };
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  togglePlanManualExhausted(spec, cx) {
+    if (checking() || this.planManualBusy || !spec?.accountId || !spec?.resetsAtMs) return;
+    this.planManualBusy = true;
+    cx?.notify();
+    cx.spawn(async (later) => {
+      try {
+        await setManualExhaustedCycle(spec);
+        if (this.closed) return;
+        this.planRevision = (this.planRevision ?? 0) + 1;
+        this.scheduleDashboard(later, { force: true });
+      } finally {
+        this.planManualBusy = false;
+        if (!this.closed) later.notify();
+      }
+    });
+  }
+
+  planUsageSection(c, planUsage, showMachines, includeCache) {
+    const lang = this.lang();
+    const s = tr(lang);
+    const foldId = "section:plans";
+    const trailing = showMachines ? this.machineSwitcher(c, "plans") : null;
+    if (this.sectionFolded(foldId)) return this.sectionHeader(s("sectionPlanUsage"), c, trailing, foldId);
+
+    const accounts = planUsage?.accounts ?? [];
+    const selected = accounts.find((a) => a.id === this.planAccount) ?? accounts[0] ?? null;
+    const shortBrand = (a) => {
+      if (!a.accountLabel) return a.name;
+      if (a.harness === "claude") return `Claude · ${a.accountLabel}`;
+      if (a.harness === "antigravity") return `AGY · ${a.accountLabel}`;
+      return `${a.name} · ${a.accountLabel}`;
+    };
+
+    const selectedPool = selected ? (selected.pools?.[selected.defaultPool] ?? null) : null;
+    const qualCount = selectedPool?.qualified7dCount ?? 0;
+    const hasQual = Boolean(selectedPool?.hasQualified7d);
+    const qualColor = hasQual ? c.done : c.mutedForeground;
+    const qualText = hasQual
+      ? s("planQualBadge").replace("{n}", formatInt(qualCount))
+      : s("planQualNoneBadge");
+
+    const accountItems = accounts.map((a) => {
+      const p = a.pools?.[a.defaultPool];
+      const qn = p?.qualified7dCount ?? 0;
+      const tipParts = [
+        a.email ? `${a.name} (${a.email})` : (a.accountLabel ? `${a.name} · ${a.accountLabel}` : a.name),
+        a.plan ? a.plan.toUpperCase() : null,
+        qn > 0 ? s("planQualBadge").replace("{n}", formatInt(qn)) : s("planQualNoneBadge"),
+      ].filter(Boolean);
+      return {
+        key: a.id,
+        label: shortBrand(a),
+        icon: agentIcon(a.harness, 13, c, { tinted: true }),
+        tooltip: tipParts.join(" · "),
+      };
+    });
+
+    const toolbar = h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.sm)
+      .child(h_flex().flex_wrap().items_center().gap(G.sm)
+        .when(accountItems.length > 0, (el) => el.child(
+          segmented("ins-plan-accounts", accountItems, selected?.id ?? "", (key, changeCx) => {
+            this.planAccount = key;
+            this.plan7dIndex = 0;
+            this.planChartMode = null;
+            changeCx.notify();
+          }, c),
+        ))
+        .when(Boolean(selected?.plan), (el) => el.child(
+          div().px(7).py(2).rounded_full().bg(c.secondary).border_1().border_color(c.border)
+            .text_size(T.label).font_semibold().text_color(c.mutedForeground)
+            .child(String(selected.plan).toUpperCase()),
+        )))
+      .when(Boolean(selectedPool), (el) => el.child(
+        h_flex().items_center().gap(5).px(8).py(3).rounded_full()
+          .bg(hasQual ? `${c.done.slice(0, 7)}1c` : c.secondary)
+          .border_1().border_color(hasQual ? `${c.done.slice(0, 7)}4d` : c.border)
+          .tooltip(s("planQualFilterTip"))
+          .child(div().size(5).rounded_full().bg(qualColor))
+          .child(div().text_size(T.label).font_medium().text_color(qualColor).whitespace_nowrap().child(qualText)),
+      ));
+
+    return v_flex().w_full().gap(G.md)
+      .child(this.sectionHeader(s("sectionPlanUsage"), c, trailing, foldId))
+      .child(toolbar)
+      .child(planUsageBody(planUsage, {
+        c,
+        lang,
+        width: this.width || 960,
+        selectedAccount: selected?.id ?? null,
+        selected7dIndex: this.plan7dIndex,
+        chartMode: this.planChartMode,
+        includeCache,
+        manualBusy: this.planManualBusy,
+        logo: (model) => {
+          const file = modelLogo(model);
+          return file ? svg(`mods/${MOD}/logos/${file}`).size(12).flex_none().text_color(c.mutedForeground) : null;
+        },
+        onSelect7d: (idx, clickCx) => {
+          this.plan7dIndex = idx;
+          clickCx.notify();
+        },
+        onChangeChartMode: (mode, clickCx) => {
+          this.planChartMode = mode;
+          clickCx.notify();
+        },
+        onToggleManualExhausted: (spec, clickCx) => this.togglePlanManualExhausted(spec, clickCx),
       }));
   }
 
@@ -3207,11 +3516,13 @@ export default class StatsController {
     const remotes = this.machineList().filter((machine) => machine?.name);
     const key = slot === "models"
       ? "modelMachineFilter"
-      : slot === "projects"
-        ? "projectMachineFilter"
-        : slot === "agents"
-          ? "agentMachineFilter"
-          : "machineFilter";
+      : slot === "plans"
+        ? "planMachineFilter"
+        : slot === "projects"
+          ? "projectMachineFilter"
+          : slot === "agents"
+            ? "agentMachineFilter"
+            : "machineFilter";
     const value = this[key] ?? "all";
     const items = [
       { key: "all", label: s("periodAll") },
@@ -3236,6 +3547,9 @@ export default class StatsController {
         this.agentSessionProject = "all";
       } else if (slot === "models") {
         this.leaderboardPage = 0;
+      } else if (slot === "plans") {
+        this.plan7dIndex = 0;
+        this.planChartMode = null;
       }
       this.scheduleDashboard(pickCx, { force: true });
       pickCx.notify();
@@ -3270,9 +3584,9 @@ export default class StatsController {
 
   sectionFolded(foldId) {
     if (!foldId) return false;
-    const override = props()?.foldedOverride;
+    const override = (this._frame ? this._frame.props : props())?.foldedOverride;
     if (Array.isArray(override)) return override.includes(foldId);
-    return isFolded(effectivePrefs(savedPrefs(), props()), foldId);
+    return isFolded(this.currentPrefs(), foldId);
   }
 
   // With `foldId`, the title and its rule are one toggle that folds the whole
@@ -3770,6 +4084,7 @@ export default class StatsController {
       .child(colHead("Agent", COL.agents))
       .child(colHead(s("modelColChange"), COL.change));
 
+    const bucketTitles = buckets.map((b) => chartBucketTitle(b, series.granularity, lang));
     const row = (entry, idx) => {
       const logo = usageLogo(entry.name, entry.provider);
       const color = colorOf(entry.name);
@@ -3790,7 +4105,7 @@ export default class StatsController {
         .child(values
           ? sparkline({
             id: `ins-leader-spark-${paged.start + idx}`, values, color, c, height: ROW_H - 12,
-            tipFor: (i) => `${entry.name} · ${chartBucketTitle(buckets[i], series.granularity, lang)} · ${primaryTextOf(values[i])}`,
+            tipFor: (i) => `${entry.name} · ${bucketTitles[i]} · ${primaryTextOf(values[i])}`,
           })
           : div().flex_1().min_w(0))
         .child(div().w(COL.value).flex_none().text_right().text_size(T.small).font_semibold().text_color(c.text)
@@ -3927,11 +4242,18 @@ export default class StatsController {
         if (key === "sync") {
           this.ensureSyncConfigLoaded(cx);
         }
-        if (key === "subscriptions") this.loadProviderKeys(cx);
+        if (key === "subscriptions") {
+          this.loadProviderKeys(cx);
+          this.loadAgyAccounts(cx);
+        }
         cx.notify();
       },
       prefs,
       providers: this.providers,
+      agyAccounts: this.agyAccounts,
+      agyAccountsLoading: this.agyAccountsLoading,
+      agyAccountError: this.agyAccountError,
+      agyBusy: agyBusyState(),
       apiCatalog: this.providerCatalog.filter(isApiQuota),
       apiDraft: this.apiDraft,
       apiPopover: this.apiPopover,

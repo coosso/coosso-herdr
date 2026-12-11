@@ -539,6 +539,107 @@ button:disabled {
   flex: none;
 }
 
+.um-limit-card-multi {
+  position: relative;
+}
+
+.um-limit-acct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text);
+  max-width: 150px;
+  min-width: 0;
+  flex: none;
+}
+
+.um-limit-hover-pop {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 356px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  z-index: 30;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.um-limit-card-multi:hover .um-limit-hover-pop {
+  display: flex;
+}
+
+.um-limit-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.um-limit-acct {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+
+.um-limit-acct.is-active {
+  background: var(--secondary);
+}
+
+.um-limit-acct-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.um-limit-acct-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dim);
+  flex: none;
+}
+
+.um-limit-acct-dot.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.um-limit-acct-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.um-limit-acct.is-active .um-limit-acct-label {
+  color: var(--text);
+}
+
+.um-limit-acct-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent);
+  flex: none;
+}
+
 .um-limit-status {
   margin-left: auto;
   font-size: 11px;

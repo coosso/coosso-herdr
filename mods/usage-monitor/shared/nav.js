@@ -3,7 +3,22 @@ import { MOD } from "./mod.js";
 import { tr } from "./i18n.js";
 
 export const KEY_NAV = "usage-monitor.nav";
+export const KEY_MENUBAR = "herdr.menubar";
+export const KEY_MENUBAR_SIZE = "herdr.menubar.size";
+export const KEY_MENUBAR_WINDOW = "herdr.menubar.window";
 export const TAB_NAME = "Usage Monitor";
+
+/**
+ * Opens (or focuses) the standalone macOS menu-bar detail window on the
+ * requested view ("dashboard" or "settings") and keeps KEY_NAV in sync so an
+ * already-open window switches views immediately.
+ */
+export function openMenubarWindow(view = "dashboard") {
+  const targetView = view === "settings" ? "settings" : "dashboard";
+  const seq = Date.now();
+  setShared(KEY_NAV, { view: targetView, seq });
+  setShared(KEY_MENUBAR_WINDOW, { mod: MOD, view: targetView, seq });
+}
 
 /**
  * Opens a fresh Usage Monitor tab at the right end of the shown space, on the

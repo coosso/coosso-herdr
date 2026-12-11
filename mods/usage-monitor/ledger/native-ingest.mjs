@@ -16,9 +16,12 @@ import {
   stepTimestamp,
 } from "../stats/core/antigravity.mjs";
 import { openCodeQueries, parseOpenCodeUsage } from "../stats/core/opencode.mjs";
+import { loadAccountResolver } from "./account-resolver.mjs";
 import { loadPricingIndex, providerOf } from "./pricing.mjs";
+import { resolveEventEffort } from "../shared/effort.js";
 import {
   createEventWriter,
+  createQuotaWriter,
   getCursor,
   getRollupCutoffs,
   setCursor,
@@ -28,7 +31,7 @@ import {
 const MAX_TRAVERSAL = 100_000;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const MAX_BLOB = 16 * 1024 * 1024;
-const NATIVE_PARSER_VERSION = 1;
+const NATIVE_PARSER_VERSION = 4;
 
 export const DEFAULT_NATIVE_SOURCES = Object.freeze([
   { id: "claude", adapter: "claude", enabled: true, roots: ["~/.claude/projects"] },
@@ -251,6 +254,88 @@ function claudeCacheWrite(usage) {
   return 0;
 }
 
+function tzOffsetMsAt(utcMs, timeZone) {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const parts = Object.fromEntries(fmt.formatToParts(new Date(utcMs)).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+    const h = parts.hour === 24 ? 0 : parts.hour;
+    const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, h, parts.minute, parts.second);
+    return asUtc - utcMs;
+  } catch {
+    return null;
+  }
+}
+
+function parseClaudeRateLimitHit(rec, tsMs) {
+  if (!tsMs) return null;
+  const isRl = rec.error === "rate_limit" || rec.isApiErrorMessage === true;
+  if (!isRl) return null;
+  const content = rec.message?.content;
+  const text = Array.isArray(content)
+    ? content.map((c) => (typeof c?.text === "string" ? c.text : "")).join(" ")
+    : (typeof content === "string" ? content : "");
+  if (!text || !/limit/i.test(text) || !/resets?/i.test(text)) return null;
+
+  const isWeekly = /week|7-day|7 day/i.test(text);
+  const windowKind = isWeekly ? "7d" : "5h";
+  const windowId = isWeekly ? "weekly_all" : "session";
+  const durationSec = isWeekly ? 7 * 86400 : 5 * 3600;
+
+  const m = /resets?\s+(?:([A-Za-z]{3})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i.exec(text);
+  if (!m) return null;
+  let hour = Number(m[3]) % 12;
+  if (m[5].toLowerCase() === "pm") hour += 12;
+  const minute = m[4] ? Number(m[4]) : 0;
+  const tz = (m[6] || "").trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+  const offset = tzOffsetMsAt(tsMs, tz);
+  if (offset === null) return null;
+  const wall = new Date(tsMs + offset);
+  let year = wall.getUTCFullYear();
+  let month = wall.getUTCMonth();
+  let day = wall.getUTCDate();
+  if (m[1] && m[2]) {
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const parsedMonth = months.indexOf(m[1].toLowerCase());
+    if (parsedMonth >= 0) {
+      month = parsedMonth;
+      day = Number(m[2]);
+      if (month < wall.getUTCMonth() - 6) year += 1;
+    }
+  }
+  let candidateMs = Date.UTC(year, month, day, hour, minute, 0) - offset;
+  const refinedOffset = tzOffsetMsAt(candidateMs, tz);
+  if (refinedOffset !== null) candidateMs = Date.UTC(year, month, day, hour, minute, 0) - refinedOffset;
+  if (candidateMs < tsMs - 60_000) {
+    candidateMs += 86400_000;
+    const nextOffset = tzOffsetMsAt(candidateMs, tz);
+    if (nextOffset !== null && refinedOffset !== null) candidateMs += (refinedOffset - nextOffset);
+  }
+  if (candidateMs < tsMs - 120_000 || candidateMs > tsMs + (durationSec + 3600) * 1000) return null;
+  return {
+    accountId: "claude",
+    harness: "claude",
+    poolId: "default",
+    windowKind,
+    windowId,
+    durationSec,
+    resetsAtMs: candidateMs,
+    observedAtMs: tsMs,
+    usedPercent: 100,
+    exhausted: true,
+    source: "claude_limit_hit",
+  };
+}
+
 async function ingestClaudeFile(filePath, info, ctx) {
   const cursorKey = `native:claude:${filePath}`;
   const prev = getCursor(ctx.db, cursorKey);
@@ -260,7 +345,9 @@ async function ingestClaudeFile(filePath, info, ctx) {
   }
   const startOffset = sameFile ? nonNegInt(prev.offset) : 0;
   const { lines, nextOffset } = await readAppendedLines(filePath, startOffset, info.size);
-  const state = sameFile && prev.state ? { ...prev.state } : { sessionId: "", project: "unknown", fallbackTs: null };
+  const state = sameFile && prev.state
+    ? { ...prev.state }
+    : { sessionId: "", project: "unknown", fallbackTs: null, accountUuid: "" };
   const cutoff = ctx.cutoffs.get("claude") ?? null;
   let inserted = 0;
   let merged = 0;
@@ -276,6 +363,7 @@ async function ingestClaudeFile(filePath, info, ctx) {
     const sid = typeof (rec.sessionId ?? rec.session_id) === "string" ? (rec.sessionId ?? rec.session_id) : "";
     if (sid) state.sessionId = sid;
     if (typeof rec.cwd === "string" && rec.cwd) state.project = rec.cwd;
+    if (typeof rec.accountUuid === "string" && rec.accountUuid) state.accountUuid = rec.accountUuid;
     const tsMs = parseTs(rec.timestamp) ?? state.fallbackTs;
     if (tsMs && !state.fallbackTs) state.fallbackTs = tsMs;
 
@@ -285,6 +373,14 @@ async function ingestClaudeFile(filePath, info, ctx) {
           .run(nonNegInt(rec.durationMs), state.lastEventId);
       }
       continue;
+    }
+
+    if (rec.error === "rate_limit" || rec.isApiErrorMessage === true) {
+      const rlSnap = parseClaudeRateLimitHit(rec, tsMs);
+      if (rlSnap) {
+        const accountId = ctx.resolver ? ctx.resolver.resolveClaudeAccount(state.accountUuid) : "claude";
+        ctx.quotaWriter.record({ ...rlSnap, accountId, machineId: ctx.machineId });
+      }
     }
 
     if (rec.type !== "assistant" || !rec.message || typeof rec.message !== "object") continue;
@@ -304,6 +400,7 @@ async function ingestClaudeFile(filePath, info, ctx) {
 
     const model = typeof msg.model === "string" && msg.model ? msg.model : "unknown";
     const provider = providerOf(model, "claude");
+    const effort = resolveEventEffort(rec.perTurnEffort || rec.effort, model);
     const sessionId = sid || state.sessionId || path.basename(filePath, ".jsonl");
     const project = (typeof rec.cwd === "string" && rec.cwd) ? rec.cwd : (state.project || "unknown");
     const msgId = typeof msg.id === "string" && msg.id ? msg.id : "";
@@ -334,6 +431,8 @@ async function ingestClaudeFile(filePath, info, ctx) {
       costUsd,
       costSource: costUsd > 0 ? "pricing" : "none",
       source: "native",
+      effort,
+      accountId: ctx.resolver ? ctx.resolver.resolveClaudeAccount(state.accountUuid) : "claude",
     });
     state.lastEventId = eventId;
     if (res.inserted) inserted += 1;
@@ -399,6 +498,8 @@ async function ingestCodexFile(filePath, info, ctx) {
       sessionId: fileMatch?.[1] ?? path.basename(filePath),
       project: "unknown",
       model: "unknown",
+      effort: "",
+      codexAccountId: "",
       fallbackTs: null,
       ordinal: 0,
       forkReplay: false,
@@ -431,6 +532,9 @@ async function ingestCodexFile(filePath, info, ctx) {
       const id = String(payload.id ?? payload.session_id ?? payload.thread_id ?? "").trim();
       if (id) state.sessionId = id;
       if (typeof payload.cwd === "string" && payload.cwd) state.project = payload.cwd;
+      if (typeof payload.creator_account_id === "string" && payload.creator_account_id) {
+        state.codexAccountId = payload.creator_account_id;
+      }
       const metaTs = parseTs(payload.timestamp ?? rec.timestamp);
       if (metaTs) state.fallbackTs = metaTs;
 
@@ -469,6 +573,8 @@ async function ingestCodexFile(filePath, info, ctx) {
     if (rec.type === "turn_context") {
       if (typeof payload.model === "string" && payload.model) state.model = payload.model;
       if (typeof payload.cwd === "string" && payload.cwd) state.project = payload.cwd;
+      const turnEffort = payload.effort ?? payload.collaboration_mode?.settings?.reasoning_effort;
+      if (typeof turnEffort === "string" && turnEffort) state.effort = resolveEventEffort(turnEffort, state.model);
       continue;
     }
 
@@ -481,6 +587,7 @@ async function ingestCodexFile(filePath, info, ctx) {
 
       const sessionId = String(payload.thread_id ?? payload.session_id ?? state.sessionId);
       const model = typeof payload.model === "string" && payload.model ? payload.model : state.model;
+      const effort = resolveEventEffort(payload.effort || state.effort, model);
       const responseId = typeof payload.response_id === "string" && payload.response_id ? payload.response_id : "";
       const eventId = responseId
         ? `codex:resp:${responseId}`
@@ -504,6 +611,8 @@ async function ingestCodexFile(filePath, info, ctx) {
         costUsd,
         costSource: costUsd > 0 ? "pricing" : "none",
         source: "native",
+        effort,
+        accountId: ctx.resolver ? ctx.resolver.resolveCodexAccount(state.codexAccountId) : "codex",
       }, { matchCrossSource: true, matchWindowMs: 15_000 });
       if (res.inserted) inserted += 1;
       else if (res.merged) merged += 1;
@@ -511,6 +620,32 @@ async function ingestCodexFile(filePath, info, ctx) {
     }
 
     if (rec.type === "event_msg" && payload.type === "token_count") {
+      if (tsMs && payload.rate_limits && typeof payload.rate_limits === "object") {
+        const rl = payload.rate_limits;
+        const limitId = String(rl.limit_id || "codex").trim() || "codex";
+        const plan = typeof rl.plan_type === "string" ? rl.plan_type : "";
+        for (const [slot, win] of [["primary", rl.primary], ["secondary", rl.secondary]]) {
+          if (!win || win.used_percent == null || !win.resets_at) continue;
+          const mins = Number(win.window_minutes) || (slot === "secondary" ? 10080 : 300);
+          const windowKind = mins >= 1440 ? "7d" : "5h";
+          const resetsAtMs = parseTs(win.resets_at);
+          if (!resetsAtMs) continue;
+          ctx.quotaWriter.record({
+            accountId: ctx.resolver ? ctx.resolver.resolveCodexAccount(state.codexAccountId) : "codex",
+            harness: "codex",
+            poolId: limitId,
+            windowKind,
+            windowId: `${limitId}:${slot}`,
+            durationSec: mins * 60,
+            resetsAtMs,
+            observedAtMs: tsMs,
+            usedPercent: Number(win.used_percent),
+            plan,
+            source: "codex_log",
+            machineId: ctx.machineId,
+          });
+        }
+      }
       if (state.hasTokenUsageRecords) continue;
       if (!tsMs) continue;
       const infoObj = payload.info && typeof payload.info === "object" ? payload.info : {};
@@ -545,6 +680,7 @@ async function ingestCodexFile(filePath, info, ctx) {
 
       const sessionId = String(payload.thread_id ?? payload.session_id ?? state.sessionId);
       const model = state.model || "unknown";
+      const effort = resolveEventEffort(state.effort, model);
       const responseId = typeof payload.response_id === "string" && payload.response_id ? payload.response_id : "";
       const eventId = responseId
         ? `codex:resp:${responseId}`
@@ -568,6 +704,8 @@ async function ingestCodexFile(filePath, info, ctx) {
         costUsd,
         costSource: costUsd > 0 ? "pricing" : "none",
         source: "native",
+        effort,
+        accountId: ctx.resolver ? ctx.resolver.resolveCodexAccount(state.codexAccountId) : "codex",
       }, { matchCrossSource: true, matchWindowMs: 15_000 });
       if (res.inserted) inserted += 1;
       else if (res.merged) merged += 1;
@@ -643,11 +781,10 @@ async function ingestAntigravityDb(filePath, info, ctx) {
         if (!tsMs || (cutoff && utcDay(tsMs) <= cutoff)) continue;
 
         const model = gen.model || "unknown";
+        const effort = resolveEventEffort("", model, gen.modelLabel);
         const provider = antigravityProvider(model) !== "unknown"
           ? antigravityProvider(model)
           : providerOf(model, "antigravity");
-        // Align step-based ID with CC Switch's `agy:<conversation>:<step>` so
-        // native and CC Switch rows converge onto one canonical event_id.
         const eventId = gen.step !== null
           ? (index === 0 ? `antigravity:${conversation}:${gen.step}` : `antigravity:${conversation}:${gen.step}:${index}`)
           : (gen.responseId
@@ -672,6 +809,8 @@ async function ingestAntigravityDb(filePath, info, ctx) {
           costUsd,
           costSource: costUsd > 0 ? "pricing" : "none",
           source: "native",
+          effort,
+          accountId: ctx.resolver ? ctx.resolver.resolveAgyAccount({ conversationId: conversation, tsMs }) : "agy",
         }, { matchCrossSource: true, matchWindowMs: 15_000 });
         if (res.inserted) inserted += 1;
         else if (res.merged) merged += 1;
@@ -1119,8 +1258,10 @@ export async function ingestNativeLogs(ledgerDb, {
   const deadline = Number.isFinite(budgetMs) && budgetMs > 0 ? startedAt + budgetMs : Infinity;
   const pricing = loadPricingIndex(ledgerDb);
   const writer = createEventWriter(ledgerDb);
+  const quotaWriter = createQuotaWriter(ledgerDb);
   const cutoffs = getRollupCutoffs(ledgerDb, machineId);
-  const ctx = { db: ledgerDb, machineId, pricing, writer, cutoffs };
+  const resolver = await loadAccountResolver(home);
+  const ctx = { db: ledgerDb, machineId, pricing, writer, quotaWriter, cutoffs, resolver };
 
   const stats = {
     filesTotal: 0,

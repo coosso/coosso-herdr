@@ -121,7 +121,7 @@ export function decodeAntigravityGeneration(bytes) {
     // A system-prompt estimate alone is not measured request usage.
     if (input + output + cacheRead === 0) continue;
     generations.push({
-      step, model: text(blob(inner, 19)) || "unknown", responseId: responseId(usage),
+      step, model: text(blob(inner, 19)) || "unknown", modelLabel: text(blob(inner, 21)) || "", responseId: responseId(usage),
       tokens: { input: system + input, output, cacheRead, cacheWrite: 0, reasoning },
     });
   }
