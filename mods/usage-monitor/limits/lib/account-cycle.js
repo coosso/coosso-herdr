@@ -208,7 +208,9 @@ export function buildFlyoutAccounts(g, planAccounts = []) {
   if (!g || g.kind === "spend" || g.kind === "balance") return null;
 
   if (hasMultiAccountSwitcher(g)) {
-    const ordered = [...g.accounts].sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0));
+    // A fixed order (by address): switching accounts must not move the cards.
+    const key = (a) => String(a.email || a.label || a.id || "").toLowerCase();
+    const ordered = [...g.accounts].sort((a, b) => key(a).localeCompare(key(b)));
     const accounts = ordered.map((acct) => ({
       ...acct,
       plan: matchPlanAccount(planAccounts, g.providerId, acct),
@@ -249,8 +251,6 @@ export const ACCOUNT_CARD = Object.freeze({
   gap: 6,
   lineH: 11,
   lineGap: 2,
-  // The stats capsule: two lines, a 3px gap, 4px padding and a 1px border.
-  capsuleH: 11 * 2 + 3 + 4 * 2 + 1 * 2,
 });
 
 /** Smallest height that holds a card with `lineCount` quota lines. */
@@ -258,7 +258,8 @@ export function accountCardHeight(lineCount) {
   const n = Math.max(2, lineCount | 0);
   const g = ACCOUNT_CARD;
   const lines = n * g.lineH + (n - 1) * g.lineGap;
-  return g.border * 2 + (g.padY - 1) * 2 + g.headerH + g.gap + Math.max(lines, g.capsuleH);
+  // The token figures beside the quota lines keep the same two-line rhythm.
+  return g.border * 2 + (g.padY - 1) * 2 + g.headerH + g.gap + lines;
 }
 
 /**

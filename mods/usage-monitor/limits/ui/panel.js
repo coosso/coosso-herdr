@@ -243,15 +243,12 @@ export function limitsPanel(model, session, panel) {
 }
 
 /**
- * The menu-bar popup is its own window. While a provider with accounts is
- * hovered, the panel asks the host for extra width (`onFlyoutWidth`); the host
- * grows the window toward the screen's center (`menubar.side`) and the cards
- * sit there, beside the panel, as in the bottom-bar popover.
- *
- * The panel is pinned to the window's edge on its own side and keeps its own
- * width, so the window's width never moves or stretches it: the cards are laid
- * out beyond the far edge first and come into view as the window grows, and
- * nothing waits on a measurement of the new size (that frame of lag flashed).
+ * The menu-bar popup is its own window, opened wider than the panel: the room
+ * on the side facing the screen's center (`menubar.side`) holds the account
+ * cards of a hovered provider, as in the bottom-bar popover, and is clear
+ * otherwise. The panel is pinned to the far edge at its own width
+ * (`menubar.baseW`, from the host). The window never changes size on hover,
+ * so nothing flashes.
  */
 function menubarWithFlyout(body, model, slotBounds, panel) {
   const mb = panel.menubar;
@@ -259,7 +256,7 @@ function menubarWithFlyout(body, model, slotBounds, panel) {
     ? el.on_size_change((size, cx) => panel.onWindowSize(size, cx))
     : el)
     .on_hover((on, cx) => panel.act.hoverPanel(on, cx));
-  // Until the panel's own width is known (first frame), fill the window.
+  // A host that reserves no room says no panel width: the panel fills the window.
   if (!mb || !(mb.baseW > 0)) return sized(body);
 
   const left = mb.side !== "right";
@@ -278,7 +275,6 @@ function menubarWithFlyout(body, model, slotBounds, panel) {
     const top = Math.max(0, mb.winH > 0 ? Math.min(rowsTop + slot.top, mb.winH - stackH) : rowsTop + slot.top);
     const stack = accountDetailStack(activeGroup, panel, { width: cardW, height: cardH, idPrefix: "ul" });
     if (stack) {
-      panel.onFlyoutWidth?.(flyoutW);
       // The whole column has an all but invisible fill: the popup window is
       // transparent, and a pointer leaving through clear pixels never told the
       // window it left, so the cards stayed open.

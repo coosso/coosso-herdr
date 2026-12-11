@@ -475,3 +475,15 @@ test("flyout cards keep the provider row's height, growing only for extra quota 
   const tall = { accounts: [{ rows: [{}] }, { rows: [{}, {}, {}, {}, {}, {}] }] };
   assert.equal(flyoutCardHeight(tall, 40), accountCardHeight(6));
 });
+
+test("switching accounts keeps the flyout cards in place", () => {
+  const group = (activeEmail) => ({
+    providerId: "agy", kind: "limits", rows: [],
+    accounts: ["b@x.io", "a@x.io", "c@x.io"].map((email) => ({
+      id: email, email, label: email, active: email === activeEmail, canSwitch: true, rows: [],
+    })),
+  });
+  const order = (g) => buildFlyoutAccounts(g, []).accounts.map((a) => a.email);
+  assert.deepEqual(order(group("c@x.io")), ["a@x.io", "b@x.io", "c@x.io"]);
+  assert.deepEqual(order(group("a@x.io")), ["a@x.io", "b@x.io", "c@x.io"]);
+});

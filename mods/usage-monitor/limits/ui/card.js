@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
 import { DIMMED, LEFT_COLUMN_W, NO_READING, PERCENT_COLUMN_W, activeAccountDot, levelColor, limitNumberColor, modIcon, numberCell, providerIcon, usageBar } from "./kit.js";
-import { compactAccountLabel, hasMultiAccountSwitcher } from "../lib/view.js";
+import { hasMultiAccountSwitcher } from "../lib/view.js";
 import { ACCOUNT_CARD, buildFlyoutAccounts, flyoutCardHeight, providerHarness } from "../lib/account-cycle.js";
 import { QUOTA_LINE_GAP, QUOTA_LINE_H, quotaLine } from "./focus.js";
 import { dayKeyAt, formatCompact } from "../../stats/analytics.js";
@@ -21,8 +21,6 @@ const tint = (hex, alpha) => `${String(hex || "#888888").slice(0, 7)}${alpha}`;
 const thisSession = (t, s) => h_flex().gap(4).items_center().flex_none().text_size(10.5).text_color(t.accent)
   .child(activeAccountDot(t)).child(s("thisSessionInline"));
 
-const smallDot = (color) => div().size(5).rounded_full().bg(color).flex_none();
-const smallRing = (color) => div().size(5).rounded_full().border_1().border_color(color).flex_none();
 
 function shortDate(ms) {
   if (!Number.isFinite(ms)) return "";
@@ -61,26 +59,18 @@ function cardRow(r, providerId, t, lang, barW = PANEL_BAR_W, idPrefix = "ul", ti
     .when(r.detail !== "", (e) => e.child(div().text_size(11).text_color(t.dim).truncate().child(localizeLimitStatus(r.detail, lang))));
 }
 
-function multiAccountPill(g, t, s, panel) {
-  const accounts = g.accounts ?? [];
-  const active = accounts.find((a) => a.active) ?? null;
-  const busy = panel?.agyBusy ?? null;
-  const switching = busy?.kind === "switch";
-  const label = switching
-    ? s("switchingAccount")
-    : active
-      ? compactAccountLabel(active, accounts)
-      : s("signedOutShort");
-  const count = accounts.length;
-  return h_flex().flex_none().min_w(0).max_w(150).gap(4).items_center()
-    .px(5).py(1).rounded(4).bg(t.raised).border_1().border_color(t.border)
-    .child(active ? smallDot(t.accent) : smallRing(t.dim))
-    .child(div().min_w(0).truncate().text_size(10).font_medium()
-      .text_color(switching ? t.accent : active ? t.foreground : t.muted).child(label))
-    .when(count > 1 && !switching, (el) => el.child(
-      div().flex_none().text_size(9.5).text_color(t.muted).child(`· ${count}`),
-    ))
-    .child(svg(modIcon("chevron-down")).size(9).flex_none().text_color(t.muted));
+// The account a provider row stands for, as its flyout cards name it, beside
+// the provider's name; a provider with several accounts adds a switch glyph.
+function headerAccount(g, t, s, panel, multi) {
+  const flyout = buildFlyoutAccounts(g, panel?.planAccounts ?? []);
+  const active = flyout?.accounts.find((a) => a.active) ?? null;
+  const switching = panel?.agyBusy?.kind === "switch";
+  const label = switching ? s("switchingAccount") : (active?.label ?? (multi ? s("signedOutShort") : null));
+  if (!label) return null;
+  return h_flex().min_w(0).gap(4).items_center()
+    .child(div().min_w(0).truncate().text_size(11)
+      .text_color(switching ? t.accent : (active ? t.muted : t.dim)).child(label))
+    .when(multi, (el) => el.child(svg(modIcon("switch")).size(11).flex_none().text_color(t.dim)));
 }
 
 function lifetimePick(life, includeCache) {
@@ -123,33 +113,34 @@ const quotaLineOf = (r, t, barW) => quotaLine({
   left: r.left || NO_READING,
 }, t, barW);
 
-// One "caption … figure" pair on a quota-line-high row.
-function statPair(label, value, t, color = null) {
-  return h_flex().flex_1().min_w(0).h(QUOTA_LINE_H).gap(6).items_center().justify_between()
-    .child(div().min_w(0).truncate().text_size(9.5).line_height(`${QUOTA_LINE_H}px`).text_color(t.dim).child(label))
-    .child(div().flex_none().whitespace_nowrap().text_size(10).line_height(`${QUOTA_LINE_H}px`).font_semibold()
-      .text_color(color ?? (value === NO_READING ? t.dim : t.foreground)).child(value));
-}
+const statText = (value, t, { color = null, size = 10.5, bold = true } = {}) => div().flex_none().whitespace_nowrap()
+  .text_size(size).line_height(`${QUOTA_LINE_H}px`)
+  .when(bold, (el) => el.font_semibold())
+  .text_color(color ?? (value === NO_READING ? t.dim : t.foreground))
+  .child(value);
 
-// All-time and cycles on top, this cycle and the peak below, in a soft
-// capsule: the same two-line rhythm as the quota lines beside it.
+// The account's token figures as a 2×2 table in the quota lines' two-line
+// rhythm: history on top, now below, every figure right-aligned in its column.
+//   Total  18.4亿 │ Peak   11.9亿
+//   This   2.35亿 │ Plan    4 wk
+// Only this cycle wears the provider's color.
 function statsBlock(life, current, hasCycle, accent, t, lang, s) {
   const fmt = (n) => (n > 0 ? formatCompact(n, lang) : NO_READING);
-  const peak = life?.peak ?? 0;
-  const isPeak = hasCycle && peak > 0 && current >= peak;
-  const pairRow = (a, b) => h_flex().w_full().gap(10).items_center()
+  const cell = (label, value, color = null) => h_flex().flex_1().min_w(0).items_center().justify_between().gap(6)
+    .child(statText(label, t, { color: t.dim, size: 9.5, bold: false }))
+    .child(statText(value, t, { color }));
+  const row = (a, b) => h_flex().w_full().h(QUOTA_LINE_H).items_center().gap(8)
     .child(a)
-    .child(div().w(1).h(QUOTA_LINE_H - 3).flex_none().bg(t.border))
+    .child(div().w(1).h(QUOTA_LINE_H - 2).flex_none().bg(t.border))
     .child(b);
-  return v_flex().flex_1().min_w(0).gap(QUOTA_LINE_GAP + 1).justify_center()
-    .px(9).py(4).rounded(6).bg(t.raised).border_1().border_color(t.border)
-    .child(pairRow(
-      statPair(s("accountLifetimeTotal"), life ? fmt(life.total) : NO_READING, t),
-      statPair(s("accountCycles"), life && life.cycles > 0 ? String(life.cycles) : NO_READING, t),
+  return v_flex().flex_1().min_w(0).gap(QUOTA_LINE_GAP).justify_center()
+    .child(row(
+      cell(s("accountTotalShort"), life ? fmt(life.total) : NO_READING),
+      cell(s("accountPeakShort"), fmt(life?.peak ?? 0)),
     ))
-    .child(pairRow(
-      statPair(s("accountCurrentCycle"), hasCycle ? fmt(current) : NO_READING, t, hasCycle && current > 0 ? accent : null),
-      statPair(s("accountPeakCycle"), isPeak ? `★ ${fmt(peak)}` : fmt(peak), t, isPeak ? accent : null),
+    .child(row(
+      cell(s("accountNowShort"), hasCycle ? fmt(current) : NO_READING, hasCycle && current > 0 ? accent : null),
+      cell(s("accountPlanShort"), life && life.cycles > 0 ? s("accountWeeksValue").replace("{n}", String(life.cycles)) : NO_READING),
     ));
 }
 
@@ -197,10 +188,11 @@ function accountDetailCard(g, acct, t, lang, s, idPrefix, panel, { width, height
         div().flex_none().whitespace_nowrap().text_size(10).text_color(t.dim).child(status),
       )))
     // Quota lines exactly as the bottom bar draws them | all-time & cycle figures
-    .child(h_flex().w_full().flex_1().min_h(0).items_center().gap(12)
+    .child(h_flex().w_full().flex_1().min_h(0).items_center().gap(10)
       .child(v_flex().flex_none().gap(QUOTA_LINE_GAP).justify_center()
         .opacity(acct.dim ? DIMMED : 1)
         .children(lines))
+      .child(div().w(1).h(2 * QUOTA_LINE_H + QUOTA_LINE_GAP).flex_none().bg(t.border))
       .child(statsBlock(life, current, Boolean(cycle?.isCurrent), accent, t, lang, s)));
 
   return div().id(`${idPrefix}-detail-card-${rowKey}`)
@@ -266,15 +258,13 @@ function header(g, t, lang, s, idPrefix = "ul", trailing = null, panel = null, m
     ? g.accounts[0].label
     : null;
   const tip = singleAccountLabel && status ? `${singleAccountLabel} · ${status}` : (singleAccountLabel || status);
+  const account = headerAccount(g, t, s, panel, multi);
   return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center()
     .when(tooltipsOn(panel) && Boolean(tip), (el) => el.tooltip(tip))
     .child(providerIcon(id, g.icon, t.foreground))
-    .child(div().font_semibold()
-      .when(multi, (el) => el.flex_none())
-      .when(!multi, (el) => el.min_w(0).truncate())
-      .child(g.name))
-    .when(multi, (e) => e.child(multiAccountPill(g, t, s, panel)))
-    .when(g.plan != null, (e) => e.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.accent).child(g.plan)))
+    .child(div().font_semibold().flex_none().whitespace_nowrap().child(g.name))
+    .when(Boolean(account), (e) => e.child(account))
+    .when(g.plan != null, (e) => e.child(div().flex_none().whitespace_nowrap().px(5).rounded(4).bg(t.raised).text_size(10).text_color(t.accent).child(g.plan)))
     .when(g.active === true, (e) => e.child(thisSession(t, s)))
     .child(div().flex_1())
     .when(status !== "", (e) => e.child(div().text_size(11).text_color(statusColor)

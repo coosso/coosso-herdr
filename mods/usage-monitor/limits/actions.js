@@ -172,6 +172,12 @@ function pointerActions(view) {
     }
   };
   return {
+    // The host saw the pointer leave the menu-bar popup.
+    pointerLeftWindow(cx) {
+      view.hovered = null;
+      closeAccountMenu(null);
+      cx?.notify();
+    },
     hoverSection(panel, cx) {
       view.panel = panel;
       if (Date.now() - view.sessionReadAtMs >= SESSION_REREAD_ON_OPEN_MS) view.readSession(cx);

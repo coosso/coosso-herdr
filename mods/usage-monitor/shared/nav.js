@@ -9,6 +9,10 @@ export const KEY_MENUBAR_WINDOW = "herdr.menubar.window";
 // Written by the host when the menu-bar popup opens: `{ flyoutSide }`, the
 // side facing the screen's center, where the popup grows for a side flyout.
 export const KEY_MENUBAR_POPUP = "herdr.menubar.popup";
+// Written by the host each time the pointer enters or leaves the menu-bar
+// popup: `{ inside, seq }`. A pointer leaving through the window's edge sends
+// no hover event, so the panel closes its account cards on `inside: false`.
+export const KEY_MENUBAR_POINTER = "herdr.menubar.pointer";
 export const TAB_NAME = "Usage Monitor";
 
 /**
