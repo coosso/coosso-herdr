@@ -1,16 +1,17 @@
 // The two trend forms that replace the shared stacked bars where the data
 // asks a different question:
-// - Agents are few, and the question is how each one's use runs over time:
-//   one row per agent with its own sparkline, total, share and recent change.
+// - Agents are few, and the question is how much they ran together and what
+//   part each one took: one stacked area chart with an inset legend.
 // - Projects are many, and the question is which were active when: a
 //   heat matrix, one row per project, one cell per bucket.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { G, R, T, card } from "./ui.js";
-import { formatMetricTooltip, formatMetricValue, formatMetricWithUnit, sharePct } from "./viz.js";
+import { formatMetricAxis, formatMetricTooltip, formatMetricValue, formatMetricWithUnit, sharePct } from "./viz.js";
 import { OTHER_CHART_COLOR, chartBucketTitle, chartXLabel } from "../shared/chart.js";
 import { tr } from "../shared/i18n.js";
-import { STEPS, activityLevel, recentChange } from "./trend-forms-math.js";
+import { STEPS, activityLevel, legendOrder } from "./trend-forms-math.js";
+import "./hint.js"; // adds .hint(text) to elements
 
 const pct = (v) => `${Math.max(0, Math.min(100, v)).toFixed(3)}%`;
 
@@ -79,89 +80,111 @@ export function sparkline({ id, values, color, c, height = 22, tipFor = null }) 
     .child(window.paint_path(area, tint(color, "2e")).absolute().top(0).left(0).size_full())
     .child(window.paint_path(stroke, color).absolute().top(0).left(0).size_full())
     .when(Boolean(tipFor), (el) => el.child(h_flex().absolute().top(0).left(0).size_full()
-      .children(values.map((_v, i) => div().flex_1().h_full().hover((st) => st.bg("#ffffff10")).tooltip(tipFor(i))))));
+      .children(values.map((_v, i) => div().flex_1().h_full().hover((st) => st.bg("#ffffff10")).hint(tipFor(i))))));
 }
 
-// One agent per row: its own-scale sparkline (line over a faint fill), then
-// its total, share of the window and recent change. Rows share the time axis,
-// so when each agent ran lines up down the card; each row's height is scaled
-// to its own peak, so a small agent's rhythm reads as clearly as a big one's.
-export function agentTrendRowsCard({
-  id, title, subtitle = null, series, colorMap, labelFor, metric, lang, c, emptyText = null,
+// Agents stacked into one smooth area chart, in the sparkline's style (a
+// curve over a translucent fill): each band is one agent's use, the top edge
+// is all agents together. A legend in the plot's top-left corner gives each
+// agent's colour, total, share and recent change. Hovering a bucket lists its
+// total and every agent's part of it.
+export function agentTrendStackCard({
+  id, title, subtitle = null, series, colorMap, labelFor, metric, lang, c, emptyText = null, height = 168, rankOf = null,
 }) {
   const s = tr(lang);
   const buckets = series?.weeks ?? [];
-  const rows = (series?.items ?? []).filter((item) => item.total > 0 && item.key !== "Other");
-  const other = (series?.items ?? []).find((item) => item.key === "Other" && item.total > 0);
+  const items = (series?.items ?? []).filter((item) => item.total > 0);
+  // Biggest agent at the bottom, "Other" always on top.
+  const bands = [
+    ...items.filter((item) => item.key !== "Other").sort((a, b) => b.total - a.total),
+    ...items.filter((item) => item.key === "Other"),
+  ];
   const n = buckets.length;
-  const labelW = 150;
-  const cols = { total: 64, share: 44, change: 58 };
-  const endW = cols.total + cols.share + cols.change;
-  const rowH = 30;
 
-  if (!rows.length || !n) {
+  if (!bands.length || !n) {
     return card(c, G.md, G.sm).child(header(title, subtitle, c))
       .child(emptyBlock(120, emptyText ?? s("noModelUsageWindow"), c));
   }
 
   const total = series.windowTotal || 0;
   const valueOf = buckets.map((b) => new Map(b.segments.map((seg) => [seg.key, seg.value])));
+  const valuesFor = (item) => valueOf.map((m) => m.get(item.key) ?? 0);
+  const bucketTotals = valueOf.map((m) => bands.reduce((sum, item) => sum + (m.get(item.key) ?? 0), 0));
+  const peak = Math.max(0, ...bucketTotals);
   const bucketTitles = buckets.map((b) => chartBucketTitle(b, series.granularity, lang));
-  const colLabel = (text, w) => div().w(w).flex_none().text_size(T.label).text_color(c.dim).text_right().child(text);
+  const axisW = metric === "cost" ? 44 : metric === "active" ? 46 : lang === "zh" ? 42 : 32;
 
-  const spark = (item, color, r) => {
-    const values = valueOf.map((m) => m.get(item.key) ?? 0);
-    return sparkline({
-      id: `${id}-spark-${r}`, values, color, c, height: rowH - 8,
-      tipFor: (i) => `${labelFor(item)} · ${bucketTitles[i]} · ${formatMetricWithUnit(values[i], metric, lang)}`,
-    });
+  // Stacked edges in percent of the plot: bucket centres, carried flat to the
+  // plot's sides like the sparkline; 8% headroom over the tallest bucket.
+  const xs = buckets.map((_b, i) => ((i + 0.5) / n) * 100);
+  const yOf = (v) => 100 - (peak > 0 ? (v / peak) * 92 : 0);
+  const edge = (cum) => {
+    const pts = cum.map((v, i) => [xs[i], yOf(v)]);
+    return [[0, pts[0][1]], ...pts, [100, pts[pts.length - 1][1]]];
   };
+  let below = new Array(n).fill(0);
+  const layers = bands.map((item) => {
+    const values = valuesFor(item);
+    const top = below.map((v, i) => v + values[i]);
+    const lower = edge(below);
+    const upper = edge(top);
+    below = top;
+    const color = colorMap.get(item.key) ?? OTHER_CHART_COLOR;
+    const area = through(through(PathBuilder.fill(), upper, true), [...lower].reverse(), false).close().build();
+    const stroke = through(PathBuilder.stroke(1.5), upper, true).build();
+    return { item, color, area, stroke };
+  });
 
-  const rowEl = (item, r) => {
+  // Each agent's colour, name, amount and share, written straight onto the
+  // plot's top-left corner (the stack grows toward recent buckets, so that
+  // corner is the emptiest): no box, no bar. Ranked top-down by the agents'
+  // last-30-day tokens, whatever the period; "Other" last.
+  const legendRows = legendOrder(bands, rankOf).map((item, r) => {
     const color = colorMap.get(item.key) ?? OTHER_CHART_COLOR;
     const label = labelFor(item);
-    const delta = recentChange(valueOf.map((m) => m.get(item.key) ?? 0));
-    const change = changeLabel(delta, s);
-    return h_flex().id(`${id}-row-${r}`).w_full().h(rowH).items_center().px(4)
-      .when(r > 0, (el) => el.border_t(1).border_color(c.border))
-      .child(h_flex().w(labelW - 4).flex_none().min_w(0).items_center().gap(6).pr(G.sm)
-        .child(div().size(7).flex_none().rounded_full().bg(color))
-        .child(div().min_w(0).truncate().text_size(T.small).text_color(c.text).tooltip(label).child(label)))
-      .child(spark(item, color, r))
-      .child(div().w(cols.total).flex_none().text_right().text_size(T.small).font_medium().text_color(c.text)
-        .tooltip(formatMetricTooltip(item.total, metric, lang)).child(formatMetricValue(item.total, metric, lang)))
-      .child(div().w(cols.share).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
-        .child(sharePct(total > 0 ? item.total / total : 0)))
-      .child(div().w(cols.change).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
-        .tooltip(s("trendChangeDesc")).child(change));
-  };
+    const share = total > 0 ? item.total / total : 0;
+    const num = (w, text, color2, strong = false) => div().w(w).flex_none().text_right().whitespace_nowrap()
+      .text_size(T.label).text_color(color2).when(strong, (el) => el.font_medium()).child(text);
+    return h_flex().id(`${id}-leg-${r}`).h(17).items_center().gap(6)
+      .child(div().size(7).flex_none().rounded_full().bg(color))
+      .child(div().w(96).flex_none().truncate().text_size(T.small).text_color(c.text).child(label))
+      .child(num(48, formatMetricValue(item.total, metric, lang), c.text, true))
+      .child(num(34, sharePct(share), c.mutedForeground));
+  });
+  const legend = v_flex().id(`${id}-legend`).absolute().top(8).left(8)
+    .children(legendRows);
 
+  const plot = div().id(`${id}-plot`).flex_1().min_w(0).h(height).relative()
+    .children([0, 50].map((top) => div().absolute().left(0).top(pct(top)).w_full().h(1).bg(c.border).opacity(0.5)))
+    .child(div().absolute().left(0).bottom(0).w_full().h(1).bg(c.border))
+    .children(layers.map((l) => window.paint_path(l.area, tint(l.color, "4d")).absolute().top(0).left(0).size_full()))
+    .children(layers.map((l) => window.paint_path(l.stroke, l.color).absolute().top(0).left(0).size_full()))
+    .child(h_flex().absolute().top(0).left(0).size_full()
+      .children(buckets.map((_b, i) => {
+        const sum = bucketTotals[i];
+        const lines = [`${bucketTitles[i]} · ${formatMetricWithUnit(sum, metric, lang)}`];
+        for (const item of [...bands].reverse()) {
+          const v = valueOf[i].get(item.key) ?? 0;
+          if (v > 0) lines.push(`${labelFor(item)} · ${formatMetricWithUnit(v, metric, lang)} (${sharePct(sum > 0 ? v / sum : 0)})`);
+        }
+        return div().flex_1().h_full().hover((st) => st.bg("#ffffff10")).hint(lines.join("\n"));
+      })))
+    .child(legend);
+
+  const axisLabel = (text) => div().text_size(9).text_color(c.dim).whitespace_nowrap().child(text);
   return card(c, G.md, G.sm)
     .child(header(title, subtitle, c))
-    .child(h_flex().w_full().px(4)
-      .child(div().w(labelW - 4).flex_none())
-      .child(div().flex_1().min_w(0).text_size(T.label).text_color(c.dim).child(s("trendOwnScale")))
-      .child(colLabel(s("trendTotal"), cols.total))
-      .child(colLabel(s("trendShare"), cols.share))
-      .child(colLabel(s("trendChange"), cols.change)))
-    .child(v_flex().w_full().children(rows.map(rowEl)))
-    .child(xAxis(buckets, series.granularity, lang, c, { left: labelW, right: endW + 4 }))
-    .when(Boolean(other), (el) => el.child(div().pt(2).text_size(T.label).text_color(c.dim)
-      .child(`${s("otherModel")} · ${formatMetricWithUnit(other.total, metric, lang)} · ${sharePct(total > 0 ? other.total / total : 0)}`)));
+    .child(v_flex().w_full().gap(G.xs)
+      .child(h_flex().w_full().gap(G.sm)
+        .child(v_flex().w(axisW).flex_none().h(height).justify_between()
+          .child(axisLabel(formatMetricAxis(peak / 0.92, metric, lang)))
+          .child(axisLabel(formatMetricAxis(peak / 0.92 / 2, metric, lang)))
+          .child(axisLabel(metric === "cost" ? "$0" : "0")))
+        .child(plot))
+      .child(xAxis(buckets, series.granularity, lang, c, { left: axisW + G.sm })));
 }
 
-// "↑ 12%", "↓ 40%", and past doubling a multiple ("↑ 3.2×", "↑ 22×").
-function changeLabel(delta, s) {
-  if (delta === null) return "—";
-  if (delta === Infinity) return s("trendNew");
-  if (delta >= 1) {
-    const times = delta + 1;
-    return `↑ ${times >= 10 ? Math.round(times) : times.toFixed(1)}×`;
-  }
-  return `${delta >= 0 ? "↑" : "↓"} ${sharePct(Math.abs(delta))}`;
-}
-
-const tint = (hex, alpha) => `${String(hex).slice(0, 7)}${alpha}`;
+const tint = (hex, alpha) => (/^#[0-9a-f]{6}/i.test(String(hex)) ? `${String(hex).slice(0, 7)}${alpha}` : hex);
 
 /**
  * One row per series item, one cell per bucket in five steps of the item's
@@ -195,22 +218,22 @@ export function activityRows({
       .border_1().border_color(active ? c.border : c.card)
       .when(Boolean(onSelect), (el) => el.cursor_pointer()
         .when(!active, (e) => e.hover((st) => st.border_color(c.border)))
-        .when(Boolean(onClickTip), (e) => e.tooltip(onClickTip))
+        .when(Boolean(onClickTip), (e) => e.hint(onClickTip))
         .on_click((_e, cx) => onSelect(item.key, cx)))
       .child(h_flex().w(labelW - 4).flex_none().min_w(0).items_center().gap(6).pr(G.sm)
         .child(iconFor ? iconFor(item, color) : div().size(7).flex_none().rounded_full().bg(color))
         .child(div().min_w(0).truncate().text_size(T.small).when(active, (e) => e.font_medium())
-          .text_color(active ? c.text : c.mutedForeground).tooltip(label).child(label)))
+          .text_color(active ? c.text : c.mutedForeground).hint(label).child(label)))
       .child(h_flex().flex_1().min_w(0).h(cellH).gap(gap)
         .children(buckets.map((_bucket, i) => {
           const value = valueOf[i].get(item.key) ?? 0;
           const level = activityLevel(value, max);
           return div().flex_1().min_w(0).h_full().rounded(2)
             .bg(level < 0 ? c.muted : tint(color, STEPS[level]))
-            .tooltip(`${label} · ${bucketTitles[i]} · ${formatMetricWithUnit(value, metric, lang, { turnsLabel })}`);
+            .hint(`${label} · ${bucketTitles[i]} · ${formatMetricWithUnit(value, metric, lang, { turnsLabel })}`);
         })))
       .child(h_flex().w(totalW).flex_none().justify_end().items_baseline().gap(5)
-        .tooltip(formatMetricTooltip(item.total, metric, lang, { turnsLabel }))
+        .hint(formatMetricTooltip(item.total, metric, lang, { turnsLabel }))
         .child(div().text_size(T.small).font_medium().text_color(c.text).child(formatMetricValue(item.total, metric, lang)))
         .child(div().w(30).text_size(T.label).text_color(c.dim).child(sharePct(share))));
   };

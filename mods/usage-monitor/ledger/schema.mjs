@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS usage_events (
   external_ref TEXT NOT NULL DEFAULT '',
   updated_ms INTEGER NOT NULL DEFAULT 0,
   effort TEXT NOT NULL DEFAULT '',
-  account_id TEXT NOT NULL DEFAULT ''
+  account_id TEXT NOT NULL DEFAULT '',
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  first_token_ms INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_machine_month ON usage_events(machine_id, month_utc);
@@ -232,6 +234,12 @@ function ensureLedgerMigrations(db) {
   if (!cols.has("account_id")) {
     db.exec("ALTER TABLE usage_events ADD COLUMN account_id TEXT NOT NULL DEFAULT '';");
   }
+  if (!cols.has("latency_ms")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN latency_ms INTEGER NOT NULL DEFAULT 0;");
+  }
+  if (!cols.has("first_token_ms")) {
+    db.exec("ALTER TABLE usage_events ADD COLUMN first_token_ms INTEGER NOT NULL DEFAULT 0;");
+  }
   const quotaCols = new Set(db.prepare("PRAGMA table_info(quota_snapshots)").all().map((c) => c.name));
   if (quotaCols.size > 0 && !quotaCols.has("latest_percent")) {
     db.exec("ALTER TABLE quota_snapshots ADD COLUMN latest_percent REAL NOT NULL DEFAULT 0;");
@@ -388,8 +396,8 @@ export function createEventWriter(db) {
       event_id, machine_id, ts_ms, month_utc, day_utc, harness, provider, model,
       session_id, project, input_tokens, output_tokens, cache_read_tokens,
       cache_write_tokens, reasoning_tokens, cost_usd, cost_source, active_ms,
-      source, external_ref, updated_ms, effort, account_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      source, external_ref, updated_ms, effort, account_id, latency_ms, first_token_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(event_id) DO UPDATE SET
       ts_ms = CASE WHEN usage_events.source = 'native' AND excluded.source != 'native' THEN usage_events.ts_ms ELSE excluded.ts_ms END,
       provider = CASE WHEN usage_events.provider = 'unknown' AND excluded.provider != 'unknown' THEN excluded.provider ELSE usage_events.provider END,
@@ -428,6 +436,15 @@ export function createEventWriter(db) {
         WHEN excluded.account_id LIKE '%:%' THEN excluded.account_id
         WHEN usage_events.account_id = '' AND excluded.account_id != '' THEN excluded.account_id
         ELSE usage_events.account_id
+      END,
+      latency_ms = CASE
+        WHEN usage_events.latency_ms = 0 AND excluded.latency_ms > 0 THEN excluded.latency_ms
+        WHEN excluded.source = usage_events.source AND excluded.latency_ms > usage_events.latency_ms THEN excluded.latency_ms
+        ELSE usage_events.latency_ms
+      END,
+      first_token_ms = CASE
+        WHEN usage_events.first_token_ms = 0 AND excluded.first_token_ms > 0 THEN excluded.first_token_ms
+        ELSE usage_events.first_token_ms
       END
   `);
 
@@ -468,7 +485,9 @@ export function createEventWriter(db) {
         WHEN ? LIKE '%:%' THEN ?
         WHEN account_id = '' AND ? != '' THEN ?
         ELSE account_id
-      END
+      END,
+      latency_ms = CASE WHEN latency_ms = 0 AND ? > 0 THEN ? ELSE latency_ms END,
+      first_token_ms = CASE WHEN first_token_ms = 0 AND ? > 0 THEN ? ELSE first_token_ms END
     WHERE event_id = ?
   `);
 
@@ -500,6 +519,8 @@ export function createEventWriter(db) {
     const project = String(ev.project || "unknown");
     const costSource = String(ev.costSource || (costUsd > 0 ? "pricing" : "none"));
     const activeMs = nonNegInt(ev.activeMs);
+    const latencyMs = nonNegInt(ev.latencyMs);
+    const firstTokenMs = nonNegInt(ev.firstTokenMs);
     const source = String(ev.source || "native");
     const externalRef = String(ev.externalRef || "");
     const effort = String(ev.effort || "").trim().toLowerCase();
@@ -536,6 +557,8 @@ export function createEventWriter(db) {
           nowMs,
           effort, effort,
           accountId, accountId, accountId, accountId,
+          latencyMs, latencyMs,
+          firstTokenMs, firstTokenMs,
           matched.event_id,
         );
         return { inserted: false, merged: true, eventId: matched.event_id };
@@ -566,6 +589,8 @@ export function createEventWriter(db) {
       nowMs,
       effort,
       accountId,
+      latencyMs,
+      firstTokenMs,
     );
     return { inserted: !existedById, merged: existedById, eventId: ev.eventId };
   }

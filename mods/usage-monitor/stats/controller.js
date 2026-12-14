@@ -1,6 +1,6 @@
 // Insights: a native, local-only usage dashboard. No DOM, no shell, no stored cx.
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, Popup, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Button, Input, InputState, Editor, EditorState, Popover, ScrollHandle } from "gpui-base";
 import { exec, appHome, home, checking, theme, settings, nextCommand, panes, props, run, readTextFile, writeTextFile, pickFolder, notify, spaces, machines, shared, setShared } from "herdr";
 import { exists, mkdir, readdir, unlink, writeFile } from "fs/promises";
 import {
@@ -8,6 +8,7 @@ import {
   PALETTES,
   THIS_COMPUTER,
   clampRefreshSeconds,
+  dayDetailOf,
   dayKey,
   dayLabel,
   formatBytes,
@@ -17,11 +18,14 @@ import {
   formatDuration,
   formatHitRate,
   formatInt,
+  formatLatencyMs,
   formatTimestamp,
-  heatmapTooltip,
+  formatTps,
   initials,
   isDay,
+  isIngestPayload,
   isPresentation,
+  isSectionPayload,
   machineFilterValue,
   machineLabel,
   monthLabel,
@@ -107,6 +111,7 @@ import {
   writeProviderKey,
   writeWebdavSyncConfig,
 } from "../limits/io/helpers.js";
+import { hintHost, hintLayer } from "./hint.js";
 
 const MIN_CELL = 10;
 const MAX_CELL = 20;
@@ -298,7 +303,18 @@ function menuTrigger(id, label, valueLabel, active, c) {
 }
 const RUNTIME_FILE = `mods/${MOD}/runtime.json`;
 const PRESENTER_FILE = `mods/${MOD}/stats/presenter.mjs`;
+const DASHBOARD_CACHE_SIZE = 6;
+const SECTION_CACHE_SIZE = 8;
 const ACTIVITY_TIMEOUT_MS = 35_000;
+const DASHBOARD_SECTIONS = ["plans", "stats", "models", "agents", "projects"];
+const ROW_SECTIONS = ["stats", "models", "agents", "projects"];
+const SECTION_FOLD_IDS = {
+  plans: "section:plans",
+  stats: "section:stats",
+  models: "section:models",
+  agents: "section:agents",
+  projects: "section:projects",
+};
 
 const HEAT_COLORS = {
   blue: {
@@ -364,6 +380,36 @@ function parseSnapshot(stdout) {
   }
   if (!isPresentation(parsed)) {
     throw new Error("The presentation helper returned an unexpected dashboard payload.");
+  }
+  return parsed;
+}
+
+function parseSectionResponse(stdout) {
+  const text = String(stdout ?? "").trim();
+  if (!text) throw new Error("The presentation helper returned no section payload.");
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("The presentation helper returned invalid JSON.");
+  }
+  if (!isSectionPayload(parsed)) {
+    throw new Error("The presentation helper returned an unexpected section payload.");
+  }
+  return parsed;
+}
+
+function parseIngestResponse(stdout) {
+  const text = String(stdout ?? "").trim();
+  if (!text) throw new Error("The presentation helper returned no ingest payload.");
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("The presentation helper returned invalid JSON.");
+  }
+  if (!isIngestPayload(parsed)) {
+    throw new Error("The presentation helper returned an unexpected ingest payload.");
   }
   return parsed;
 }
@@ -624,7 +670,7 @@ export default class StatsController {
     this.agentMachineFilter = "all";
     this.modelMachineFilter = "all";
     this.planAccount = null;
-    this.planSummaryTab = "peak_full";
+    this.planSummaryTab = "current";
     this.plan7dIndex = null;
     this.planCycleMenuOpen = false;
     this.planManualBusy = false;
@@ -644,6 +690,7 @@ export default class StatsController {
     this.hoveredHeatCell = null;
     this.modelMetric = "tokens";
     this.leaderboardPage = 0;
+    this.leaderboardSort = "default";
     this.projectPeriod = "all";
     this.projectMetric = "tokens";
     this.projectAgentFilter = "all";
@@ -739,10 +786,28 @@ export default class StatsController {
     this.nodeBinary = null;
     this.dashboard = null;
     this.dashboardKey = null;
+    // Per-section progressive state: each dashboard section computes, caches,
+    // and renders as soon as its own payload resolves, without waiting for the
+    // other sections or background ingestion.
+    this.dashboardCache = new Map();
     this.dashboardPending = null;
     this.dashboardError = null;
     this.dashboardTimer = null;
     this.dashboardTask = null;
+    this.dataRevision = 0;
+    this.configRevision = 0;
+    this.ledgerVersion = null;
+    this.sectionData = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionKeys = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionPending = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionErrors = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionTasks = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionTimers = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionWatchdogs = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, null]));
+    this.sectionQueued = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, false]));
+    this.sectionGenerations = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, 0]));
+    this.sectionCache = Object.fromEntries(DASHBOARD_SECTIONS.map((sec) => [sec, new Map()]));
+    this.pendingRowWave = null;
     this.progressTimer = null;
     this.scanContinueTimer = null;
     this.scanProgress = null;
@@ -786,19 +851,19 @@ export default class StatsController {
           const mode = name.slice("heatmap.".length);
           if (["daily", "weekly", "cumulative"].includes(mode)) {
             this.heatmapMode = mode;
-            this.scheduleDashboard(commandCx, { force: true });
+            this.scheduleSections(["stats"], commandCx, { force: true });
             commandCx.notify();
           }
         } else if (name.startsWith("model-metric.")) {
           const metric = name.slice("model-metric.".length);
           if (MODEL_METRICS.includes(metric)) {
             this.modelMetric = metric;
-            this.scheduleDashboard(commandCx, { force: true });
+            this.scheduleSections(["models"], commandCx, { force: true });
             commandCx.notify();
           }
         } else if (name === "filters.clear") {
           this.filters = { source: "all", provider: "all", model: "all" };
-          this.scheduleDashboard(commandCx, { force: true });
+          this.scheduleSections(["models"], commandCx, { force: true });
           commandCx.notify();
         } else if (name.startsWith("plan.account.")) {
           const acc = name.slice("plan.account.".length).trim();
@@ -811,14 +876,14 @@ export default class StatsController {
           }
         } else if (name.startsWith("plan.tab.")) {
           const tab = name.slice("plan.tab.".length).trim();
-          if (["peak_full", "avg_full", "avg_actual"].includes(tab)) {
+          if (["current", "avg_actual", "peak_full"].includes(tab)) {
             this.planSummaryTab = tab;
-            this.plan7dIndex = null;
             this.planCycleMenuOpen = false;
             commandCx.notify();
           }
         } else if (name === "plan.cycle.none") {
           this.plan7dIndex = null;
+          this.planSummaryTab = "current";
           this.planCycleMenuOpen = false;
           commandCx.notify();
         } else if (name === "plan.cycle.menu.open" || name === "plan.cycle.menu.close") {
@@ -828,6 +893,7 @@ export default class StatsController {
           const idx = Number.parseInt(name.slice("plan.cycle.".length), 10);
           if (Number.isFinite(idx) && idx >= 0) {
             this.plan7dIndex = idx;
+            this.planSummaryTab = "current";
             this.planCycleMenuOpen = false;
             commandCx.notify();
           }
@@ -1045,7 +1111,10 @@ export default class StatsController {
       }
       if (this.closed) return;
       if (this.nodeBinary) {
-        this.refresh(runtimeCx);
+        // Render cached/existing ledger sections progressively right away
+        // while incremental local ingestion runs in the background.
+        this.scheduleAllSections(runtimeCx, { force: true });
+        this.refresh(runtimeCx, { forceSections: false });
         this.schedule(runtimeCx);
       }
       runtimeCx.notify();
@@ -1071,7 +1140,7 @@ export default class StatsController {
     try { this.timer?.cancel(); } catch { /* already gone */ }
     this.timerSeconds = seconds;
     this.timer = cx.timer.every(seconds * 1000, (timerCx) => {
-      this.refresh(timerCx);
+      this.refresh(timerCx, { forceSections: false });
       this.syncRemotes(timerCx);
     });
   }
@@ -1124,7 +1193,7 @@ export default class StatsController {
   }
 
   refreshAll(cx) {
-    this.refresh(cx);
+    this.refresh(cx, { forceSections: true });
     this.syncRemotes(cx);
   }
 
@@ -1174,7 +1243,7 @@ export default class StatsController {
         entry.progress = progress;
       }
       this.remoteRevision = (this.remoteRevision ?? 0) + 1;
-      this.scheduleDashboard(syncCx, { force: true });
+      this.scheduleSections(ROW_SECTIONS, syncCx, { force: true });
       const delay = envelope ? REMOTE_CONTINUE_MS[envelope.scan?.status] : undefined;
       if (delay && entry.stalls < REMOTE_MAX_STALLS && !(this.remoteDisabled ?? []).includes(name)) {
         entry.timer = syncCx.timer.after(delay, (timerCx) => {
@@ -1252,7 +1321,7 @@ export default class StatsController {
         // Invalidate results from requests that began while the write was pending.
         this.remoteSettingsGeneration += 1;
         this.remoteRevision += 1;
-        this.scheduleDashboard(writeCx, { force: true });
+        this.scheduleSections(ROW_SECTIONS, writeCx, { force: true });
         this.syncRemotes(writeCx);
         writeCx.notify();
         return;
@@ -1456,56 +1525,277 @@ export default class StatsController {
     this.dashboardGeneration = (this.dashboardGeneration ?? 0) + 1;
     this.dashboardQueued = false;
     this.dashboardPending = null;
+    this.pendingRowWave = null;
     try { this.dashboardTimer?.cancel(); } catch { /* already gone */ }
     this.dashboardTimer = null;
     try { this.dashboardTask?.cancel(); } catch { /* already gone */ }
     try { this.dashboardWatchdog?.cancel(); } catch { /* already gone */ }
     this.dashboardTask = null;
     this.dashboardWatchdog = null;
+    for (const sec of DASHBOARD_SECTIONS) {
+      this.sectionGenerations[sec] = (this.sectionGenerations[sec] ?? 0) + 1;
+      this.sectionQueued[sec] = false;
+      this.sectionPending[sec] = null;
+      try { this.sectionTimers[sec]?.cancel(); } catch { /* already gone */ }
+      this.sectionTimers[sec] = null;
+      try { this.sectionTasks[sec]?.cancel(); } catch { /* already gone */ }
+      this.sectionTasks[sec] = null;
+      try { this.sectionWatchdogs[sec]?.cancel(); } catch { /* already gone */ }
+      this.sectionWatchdogs[sec] = null;
+    }
+  }
+
+  rememberSection(sec, key, data) {
+    if (!sec || !key || !data) return;
+    const cache = this.sectionCache[sec];
+    if (!cache) return;
+    cache.delete(key);
+    cache.set(key, data);
+    while (cache.size > SECTION_CACHE_SIZE) {
+      cache.delete(cache.keys().next().value);
+    }
+  }
+
+  sectionOptions(sec) {
+    const machine = this.machineFilter ?? "all";
+    const today = this.today();
+    if (sec === "plans") {
+      return {
+        planMachine: "all",
+        planRevision: this.planRevision ?? 0,
+        liveLimits: this.livePlanLimits(),
+        today,
+      };
+    }
+    if (sec === "stats") {
+      return {
+        filters: machine === "all" ? {} : { machine },
+        heatmapMode: this.heatmapMode,
+        selectedDay: this.selectedDay,
+        today,
+        ...(this.remoteRevision ? { remoteRevision: this.remoteRevision } : {}),
+      };
+    }
+    if (sec === "models") {
+      return {
+        filters: machine === "all" ? this.filters : { ...this.filters, machine },
+        period: this.period,
+        year: this.year,
+        modelMetric: this.modelMetric,
+        modelMachine: this.modelMachineFilter ?? "all",
+        today,
+        ...(this.remoteRevision ? { remoteRevision: this.remoteRevision } : {}),
+      };
+    }
+    if (sec === "agents") {
+      return {
+        agentMachine: this.agentMachineFilter ?? "all",
+        agentPeriod: this.agentPeriod,
+        agentMetric: this.agentMetric,
+        agentProject: this.agentProjectFilter,
+        agent: this.agent,
+        today,
+        ...(this.remoteRevision ? { remoteRevision: this.remoteRevision } : {}),
+      };
+    }
+    if (sec === "projects") {
+      return {
+        projectMachine: this.projectMachineFilter ?? "all",
+        projectPeriod: this.projectPeriod,
+        projectMetric: this.projectMetric,
+        projectAgent: this.projectAgentFilter,
+        project: this.project,
+        today,
+        ...(this.remoteRevision ? { remoteRevision: this.remoteRevision } : {}),
+      };
+    }
+    return this.dashboardOptions();
+  }
+
+  sectionKey(sec, opts = this.sectionOptions(sec)) {
+    const base = {
+      sec,
+      dataRevision: this.dataRevision ?? 0,
+      configRevision: this.configRevision ?? 0,
+    };
+    if (sec === "plans") {
+      return JSON.stringify({
+        ...base,
+        planMachine: opts.planMachine ?? "all",
+        planRevision: opts.planRevision ?? 0,
+        livePlanStamp: livePlanFingerprint(opts.liveLimits),
+      });
+    }
+    return JSON.stringify({ ...base, ...opts });
+  }
+
+  hasAnySectionData() {
+    return DASHBOARD_SECTIONS.some((sec) => Boolean(this.sectionData[sec]));
+  }
+
+  anySectionPending() {
+    return DASHBOARD_SECTIONS.some((sec) => Boolean(this.sectionPending[sec] || this.sectionQueued[sec]));
+  }
+
+  rebuildMergedDashboard() {
+    const { plans, stats, models, agents, projects } = this.sectionData;
+    if (!plans && !stats && !models && !agents && !projects) {
+      this.dashboard = null;
+      return;
+    }
+    const config = stats?.config ?? models?.config ?? agents?.config ?? projects?.config ?? plans?.config
+      ?? normalizeConfig(this.snapshot?.config ?? {});
+    const machines = stats?.machines ?? models?.machines ?? agents?.machines ?? projects?.machines ?? [];
+    const years = (stats?.years?.length ? stats.years : null)
+      ?? (models?.years?.length ? models.years : null)
+      ?? this.years;
+    const includeCache = stats?.includeCache ?? models?.includeCache ?? agents?.includeCache
+      ?? projects?.includeCache ?? plans?.includeCache ?? (config.includeCache !== false);
+    const today = stats?.today ?? models?.today ?? agents?.today ?? projects?.today ?? this.today();
+    this.dashboard = {
+      ...(stats ?? {}),
+      ...(models ?? {}),
+      config,
+      machines,
+      remoteTimeZone: stats?.remoteTimeZone ?? models?.remoteTimeZone ?? agents?.remoteTimeZone ?? projects?.remoteTimeZone ?? null,
+      years,
+      includeCache,
+      today,
+      planUsage: plans?.planUsage ?? null,
+      agents: agents?.agents ?? null,
+      projects: projects?.projects ?? null,
+    };
+  }
+
+  applySectionData(sec, key, data, payload, cx, remoteRequest) {
+    if (payload?.snapshot) {
+      if (!this.snapshot) {
+        this.snapshot = payload.snapshot;
+      } else if (payload.snapshot.stats?.files && !this.snapshot.stats?.files) {
+        this.snapshot = { ...this.snapshot, stats: payload.snapshot.stats, sourceStats: payload.snapshot.sourceStats };
+      }
+      this.applyRemoteContext(payload.snapshot, cx, remoteRequest, !this.remoteSettingsTask);
+    }
+    if (payload?.zone) this.takeZone(payload.zone);
+    if (payload?.ledgerVersion && !this.ledgerVersion) this.ledgerVersion = payload.ledgerVersion;
+    this.sectionData[sec] = data;
+    this.sectionKeys[sec] = key;
+    this.sectionErrors[sec] = null;
+    this.rememberSection(sec, key, data);
+    if (Array.isArray(data?.years) && data.years.length) {
+      this.years = data.years;
+      if (!Number.isInteger(this.year) || !this.years.includes(this.year)) {
+        this.year = this.years[0] ?? Number(this.today().slice(0, 4));
+      }
+    }
+    this.rebuildMergedDashboard();
+    if (!this.configDirty && !this.editorDirty && this.snapshot?.config) {
+      const savedConfig = normalizeConfig(this.snapshot.config);
+      if (!this.configDraft) {
+        this.configDraft = deepClone(savedConfig);
+        this.configText = prettyJson(this.configDraft);
+      }
+    }
   }
 
   scheduleDashboard(cx, { force = false } = {}) {
-    if (!this.snapshot || !this.nodeBinary || this.runtimeError || this.remoteSettingsTask) return;
-    const options = this.dashboardOptions();
-    const key = presentationKey(this.snapshot, options);
-    if (!force && this.dashboard && this.dashboardKey === key) return;
-    if (!force && this.dashboardPending === key) return;
-    if (this.dashboardTask) {
-      // Coalesce every filter/settings change made while a prepare is running.
-      this.dashboardQueued = true;
-      this.dashboardError = null;
+    this.scheduleAllSections(cx, { force });
+  }
+
+  scheduleAllSections(cx, { force = false } = {}) {
+    if (this.closed || checking() || !this.nodeBinary || this.runtimeError || this.remoteSettingsTask) return;
+    const unfoldedPlans = !this.sectionFolded(SECTION_FOLD_IDS.plans);
+    const unfoldedRows = ROW_SECTIONS.filter((sec) => !this.sectionFolded(SECTION_FOLD_IDS[sec]));
+
+    // Wave 1: run Plans (uses independent plan-cache.v8) and the first unfolded
+    // row-based section (typically Stats) in parallel so the first section paints
+    // immediately while warming prepare-cache.v8 once for the remaining sections.
+    if (unfoldedPlans) this.scheduleSection("plans", cx, { force });
+    if (unfoldedRows.length > 0) {
+      const [primer, ...rest] = unfoldedRows;
+      this.pendingRowWave = rest.length > 0 ? { dataRevision: this.dataRevision, sections: rest, force } : null;
+      this.scheduleSection(primer, cx, { force });
+    } else {
+      this.pendingRowWave = null;
+    }
+  }
+
+  scheduleSections(sections, cx, { force = false } = {}) {
+    if (this.closed || checking() || !this.nodeBinary || this.runtimeError || this.remoteSettingsTask) return;
+    for (const sec of sections ?? []) {
+      if (!DASHBOARD_SECTIONS.includes(sec)) continue;
+      if (this.sectionFolded(SECTION_FOLD_IDS[sec])) continue;
+      this.scheduleSection(sec, cx, { force });
+    }
+  }
+
+  flushPendingRowWave(cx) {
+    const wave = this.pendingRowWave;
+    if (!wave) return;
+    this.pendingRowWave = null;
+    if (wave.dataRevision !== this.dataRevision) return;
+    for (const sec of wave.sections) {
+      if (this.sectionFolded(SECTION_FOLD_IDS[sec])) continue;
+      this.scheduleSection(sec, cx, { force: wave.force });
+    }
+  }
+
+  scheduleSection(sec, cx, { force = false } = {}) {
+    if (this.closed || checking() || !this.nodeBinary || this.runtimeError || this.remoteSettingsTask) return;
+    const options = this.sectionOptions(sec);
+    const key = this.sectionKey(sec, options);
+    const cached = this.sectionCache[sec]?.get(key);
+    if (cached) {
+      this.rememberSection(sec, key, cached);
+      this.sectionData[sec] = cached;
+      this.sectionKeys[sec] = key;
+      this.sectionPending[sec] = null;
+      this.sectionErrors[sec] = null;
+      this.rebuildMergedDashboard();
+      if (ROW_SECTIONS.includes(sec)) this.flushPendingRowWave(cx);
+      cx?.notify?.();
       return;
     }
-    try { this.dashboardTimer?.cancel(); } catch { /* already gone */ }
-    this.dashboardPending = key;
-    this.dashboardError = null;
-    this.dashboardTimer = cx.timer.after(0, (timerCx) => {
-      this.dashboardTimer = null;
-      this.prepareDashboard(timerCx, key);
+    if (!force && this.sectionData[sec] && this.sectionKeys[sec] === key) {
+      if (ROW_SECTIONS.includes(sec)) this.flushPendingRowWave(cx);
+      return;
+    }
+    if (!force && this.sectionPending[sec] === key) return;
+    if (this.sectionTasks[sec]) {
+      this.sectionQueued[sec] = true;
+      this.sectionErrors[sec] = null;
+      return;
+    }
+    try { this.sectionTimers[sec]?.cancel(); } catch { /* already gone */ }
+    this.sectionPending[sec] = key;
+    this.sectionErrors[sec] = null;
+    this.sectionTimers[sec] = cx.timer.after(0, (timerCx) => {
+      this.sectionTimers[sec] = null;
+      this.prepareSection(sec, timerCx, key);
     });
   }
 
-  prepareDashboard(cx, key) {
-    if (!this.snapshot || !this.nodeBinary || this.runtimeError) return;
-    const options = this.dashboardOptions();
-    if (presentationKey(this.snapshot, options) !== key) {
-      // A newer snapshot or filter replaced the request before the timer ran.
-      this.scheduleDashboard(cx, { force: true });
+  prepareSection(sec, cx, key) {
+    if (this.closed || !this.nodeBinary || this.runtimeError) return;
+    const options = this.sectionOptions(sec);
+    if (this.sectionKey(sec, options) !== key) {
+      this.scheduleSection(sec, cx, { force: true });
       return;
     }
-    const generation = (this.dashboardGeneration ?? 0) + 1;
-    this.dashboardGeneration = generation;
+    const generation = (this.sectionGenerations[sec] ?? 0) + 1;
+    this.sectionGenerations[sec] = generation;
     const remoteRequest = ++this.remoteRequest;
-    try { this.dashboardWatchdog?.cancel(); } catch { /* already gone */ }
-    this.dashboardWatchdog = cx.timer.after(ACTIVITY_TIMEOUT_MS, (timerCx) => {
-      this.dashboardWatchdog = null;
-      if (generation !== this.dashboardGeneration) return;
-      this.dashboardGeneration += 1;
-      this.dashboardPending = null;
-      this.dashboardQueued = false;
-      try { this.dashboardTask?.cancel(); } catch { /* already gone */ }
-      this.dashboardTask = null;
-      this.dashboardError = "Preparing the dashboard timed out. Retry to try again.";
+    try { this.sectionWatchdogs[sec]?.cancel(); } catch { /* already gone */ }
+    this.sectionWatchdogs[sec] = cx.timer.after(ACTIVITY_TIMEOUT_MS, (timerCx) => {
+      this.sectionWatchdogs[sec] = null;
+      if (generation !== this.sectionGenerations[sec]) return;
+      this.sectionGenerations[sec] += 1;
+      this.sectionPending[sec] = null;
+      this.sectionQueued[sec] = false;
+      try { this.sectionTasks[sec]?.cancel(); } catch { /* already gone */ }
+      this.sectionTasks[sec] = null;
+      this.sectionErrors[sec] = "Preparing this section timed out. Retry to try again.";
+      if (ROW_SECTIONS.includes(sec)) this.flushPendingRowWave(timerCx);
       timerCx.notify();
     });
     let task = null;
@@ -1513,47 +1803,48 @@ export default class StatsController {
       try {
         const result = await exec(this.nodeBinary, [
           this.presenterPath(),
-          "prepare",
+          "section",
+          "--section",
+          sec,
           "--store",
           this.storePath(),
+          "--home",
+          home(),
           "--options",
           JSON.stringify(options),
         ]);
         if (result.code !== 0) throw new Error(resultError(result));
-        const payload = parseSnapshot(result.stdout);
-        if (generation !== this.dashboardGeneration) return;
-        if (payload.error && !payload.dashboard) throw new Error(payload.error);
-        if (!payload.dashboard) throw new Error("The presentation helper returned no dashboard.");
-        if (!this.snapshot || presentationKey(this.snapshot, this.dashboardOptions()) !== key) return;
-        if (!this.applyRemoteContext(payload.snapshot, prepareCx, remoteRequest, true)) return;
-        this.takeZone(payload.zone);
-        this.dashboard = payload.dashboard;
-        this.dashboardKey = key;
-        if (Array.isArray(payload.dashboard.years) && payload.dashboard.years.length) this.years = payload.dashboard.years;
-        this.dashboardError = null;
+        const payload = parseSectionResponse(result.stdout);
+        if (this.closed || generation !== this.sectionGenerations[sec]) return;
+        if (payload.error && !payload.data) throw new Error(payload.error);
+        if (!payload.data) throw new Error("The presentation helper returned no section data.");
+        if (this.sectionKey(sec) !== key) return;
+        this.applySectionData(sec, key, payload.data, payload, prepareCx, remoteRequest);
       } catch (error) {
-        if (generation === this.dashboardGeneration && this.snapshot
-          && presentationKey(this.snapshot, this.dashboardOptions()) === key) {
-          this.dashboardError = sanitizeError(error);
+        if (!this.closed && generation === this.sectionGenerations[sec] && this.sectionKey(sec) === key) {
+          this.sectionErrors[sec] = sanitizeError(error);
         }
       } finally {
-        if (generation === this.dashboardGeneration) {
-          try { this.dashboardWatchdog?.cancel(); } catch { /* already gone */ }
-          this.dashboardWatchdog = null;
-          if (this.dashboardPending === key) this.dashboardPending = null;
-          if (this.dashboardTask === task) this.dashboardTask = null;
-          prepareCx.notify();
-          if (this.dashboardQueued) {
-            this.dashboardQueued = false;
-            this.scheduleDashboard(prepareCx);
+        if (generation === this.sectionGenerations[sec]) {
+          try { this.sectionWatchdogs[sec]?.cancel(); } catch { /* already gone */ }
+          this.sectionWatchdogs[sec] = null;
+          if (this.sectionPending[sec] === key) this.sectionPending[sec] = null;
+          if (this.sectionTasks[sec] === task) this.sectionTasks[sec] = null;
+          if (!this.closed) {
+            if (ROW_SECTIONS.includes(sec)) this.flushPendingRowWave(prepareCx);
+            prepareCx.notify();
+            if (this.sectionQueued[sec]) {
+              this.sectionQueued[sec] = false;
+              this.scheduleSection(sec, prepareCx, { force: true });
+            }
           }
         }
       }
     });
-    this.dashboardTask = task;
+    this.sectionTasks[sec] = task;
   }
 
-  refresh(cx) {
+  refresh(cx, { forceSections = true } = {}) {
     if (this.closed || !this.runtimeReady) return;
     if (this.runtimeError) {
       this.resolveRuntime(cx);
@@ -1570,7 +1861,6 @@ export default class StatsController {
     this.armProgress(cx);
     const presenter = this.presenterPath();
     const store = this.storePath();
-    const options = this.dashboardOptions();
     const remoteSettingsGeneration = this.remoteSettingsGeneration;
     const remoteRequest = ++this.remoteRequest;
     this.activityTask = cx.spawn(async (refreshCx) => {
@@ -1579,16 +1869,14 @@ export default class StatsController {
       try {
         const result = await exec(this.nodeBinary, [
           presenter,
-          "snapshot",
+          "ingest",
           "--store",
           store,
           "--home",
           home(),
-          "--options",
-          JSON.stringify(options),
         ]);
         if (result.code !== 0) throw new Error(resultError(result));
-        payload = parseSnapshot(result.stdout);
+        payload = parseIngestResponse(result.stdout);
       } catch (error) {
         failure = error;
       } finally {
@@ -1603,15 +1891,51 @@ export default class StatsController {
           }
         }
       }
-      if (!payload || generation !== this.activityGeneration) return;
+      if (!payload || this.closed || generation !== this.activityGeneration) return;
       this.error = null;
       try {
-        this.applySnapshot(payload, refreshCx, { remoteSettingsGeneration, remoteRequest });
+        this.applyIngest(payload, refreshCx, { remoteSettingsGeneration, remoteRequest, forceSections });
       } catch (error) {
         this.error = sanitizeError(error);
         refreshCx.notify();
       }
     });
+  }
+
+  applyIngest(payload, cx, {
+    remoteSettingsGeneration = this.remoteSettingsGeneration,
+    remoteRequest = ++this.remoteRequest,
+    forceSections = false,
+  } = {}) {
+    const prevConfigJson = this.snapshot?.config ? JSON.stringify(normalizeConfig(this.snapshot.config)) : null;
+    this.takeZone(payload.zone);
+    this.snapshot = payload.snapshot;
+    const currentRemoteSettings = !this.remoteSettingsTask && remoteSettingsGeneration === this.remoteSettingsGeneration;
+    this.applyRemoteContext(payload.snapshot, cx, remoteRequest, currentRemoteSettings);
+    const savedConfig = normalizeConfig(payload.snapshot.config);
+    if (prevConfigJson !== null && prevConfigJson !== JSON.stringify(savedConfig)) {
+      this.configRevision = (this.configRevision ?? 0) + 1;
+    }
+    if (!this.configDirty && !this.editorDirty) {
+      this.configDraft = deepClone(savedConfig);
+      this.configText = prettyJson(this.configDraft);
+    }
+    const versionChanged = Boolean(payload.changed)
+      || (this.ledgerVersion !== null && payload.ledgerVersion !== this.ledgerVersion);
+    this.ledgerVersion = payload.ledgerVersion ?? this.ledgerVersion;
+    this.schedule(cx);
+    const missingAnyUnfolded = DASHBOARD_SECTIONS.some(
+      (sec) => !this.sectionFolded(SECTION_FOLD_IDS[sec]) && !this.sectionData[sec] && !this.sectionPending[sec],
+    );
+    if (versionChanged || forceSections) {
+      this.dataRevision = (this.dataRevision ?? 0) + 1;
+      this.scheduleAllSections(cx, { force: true });
+    } else if (missingAnyUnfolded) {
+      this.scheduleAllSections(cx, { force: false });
+    }
+    this.scheduleScanContinue(cx);
+    cx.notify();
+    if (this.showSettings) this.scheduleSettingsSync(cx);
   }
 
   exportLimitsSnapshot(prefs) {
@@ -1825,21 +2149,63 @@ export default class StatsController {
     if (!Number.isInteger(this.year) || !years.includes(this.year)) this.year = years[0] ?? Number(today.slice(0, 4));
     if (!isDay(this.selectedDay)) this.selectedDay = today;
 
+    this.dataRevision = (this.dataRevision ?? 0) + 1;
+    this.configRevision = (this.configRevision ?? 0) + 1;
+    for (const sec of DASHBOARD_SECTIONS) this.sectionCache[sec]?.clear();
+
     // Publish the compact dashboard before editor and input host work so an
     // interruption there can never bring back a permanent Preparing screen.
     const optionsNow = this.dashboardOptions();
-    const key = presentationKey(snapshot, optionsNow);
     if (currentRemoteSettings && currentRemoteContext && payload.dashboard && sameOptions(payload.options, optionsNow)) {
-      this.dashboard = payload.dashboard;
-      this.dashboardKey = key;
+      const d = payload.dashboard;
+      const populated = {
+        plans: { config: d.config, includeCache: d.includeCache, planUsage: d.planUsage },
+        stats: {
+          config: d.config, machines: d.machines, remoteTimeZone: d.remoteTimeZone, years: d.years,
+          heatmapMode: d.heatmapMode, includeCache: d.includeCache, today: d.today,
+          lifetime: d.lifetime, peak: d.peak, streaks: d.streaks,
+          selectedDay: d.selectedDay, selectedTotals: d.selectedTotals,
+          selectedTop: d.selectedTop, lifetimeTop: d.lifetimeTop,
+          selectedTopAgent: d.selectedTopAgent, lifetimeTopAgent: d.lifetimeTopAgent,
+          dayDetails: d.dayDetails, selectedRowCount: d.selectedRowCount, rowCount: d.rowCount,
+          heatmap: d.heatmap, overviewQuick: d.overviewQuick,
+        },
+        models: {
+          config: d.config, machines: d.machines, remoteTimeZone: d.remoteTimeZone, years: d.years,
+          filters: d.filters, period: d.period, year: d.year, modelMetric: d.modelMetric,
+          leaderboardGroup: d.leaderboardGroup, includeCache: d.includeCache, today: d.today,
+          range: d.range, totals: d.totals, facets: d.facets, modelSeries: d.modelSeries, leaders: d.leaders,
+        },
+        agents: {
+          config: d.config, machines: d.machines, remoteTimeZone: d.remoteTimeZone,
+          includeCache: d.includeCache, today: d.today, agents: d.agents,
+        },
+        projects: {
+          config: d.config, machines: d.machines, remoteTimeZone: d.remoteTimeZone,
+          includeCache: d.includeCache, today: d.today, projects: d.projects,
+        },
+      };
+      for (const sec of DASHBOARD_SECTIONS) {
+        const sKey = this.sectionKey(sec);
+        this.sectionData[sec] = populated[sec];
+        this.sectionKeys[sec] = sKey;
+        this.sectionErrors[sec] = null;
+        this.rememberSection(sec, sKey, populated[sec]);
+      }
+      this.rebuildMergedDashboard();
       this.dashboardError = payload.error ? sanitizeError(payload.error) : null;
     } else {
+      for (const sec of DASHBOARD_SECTIONS) {
+        this.sectionData[sec] = null;
+        this.sectionKeys[sec] = null;
+        this.sectionErrors[sec] = null;
+      }
       this.dashboard = null;
       this.dashboardKey = null;
       this.dashboardError = payload.error ? sanitizeError(payload.error) : null;
     }
     this.schedule(cx);
-    if (!this.dashboard) this.scheduleDashboard(cx, { force: true });
+    if (!this.dashboard) this.scheduleAllSections(cx, { force: true });
 
     if (!this.configDirty && !this.editorDirty) {
       this.configDraft = deepClone(savedConfig);
@@ -2513,7 +2879,7 @@ export default class StatsController {
     const config = normalizeConfig(this.snapshot?.config ?? {});
     const today = this.today();
     this.selectedDay = periodRange(this.period, { today, weekStartsOn: config.weekStartsOn }).end;
-    this.scheduleDashboard(cx, { force: true });
+    this.scheduleSections(["models"], cx, { force: true });
   }
 
   setYear(delta, cx) {
@@ -2524,7 +2890,7 @@ export default class StatsController {
     this.year = years[next] ?? Number(today.slice(0, 4));
     const config = normalizeConfig(this.snapshot?.config ?? {});
     this.selectedDay = periodRange("year", { today, weekStartsOn: config.weekStartsOn, year: this.year }).end;
-    this.scheduleDashboard(cx, { force: true });
+    this.scheduleSections(["models", "stats"], cx, { force: true });
   }
 
   render(cx) {
@@ -2565,7 +2931,7 @@ export default class StatsController {
         top.push(settingsParts.bar);
         entries.push({ key: "settings", element: settingsParts.body });
       } else {
-        entries.push(...this.dashboardSections(c));
+        entries.push(...this.dashboardSections(c, cx));
       }
 
       this.sectionIndices = new Map();
@@ -2579,7 +2945,10 @@ export default class StatsController {
 
       const column = (children, gap = G.lg) => h_flex().w_full().justify_center().px(padding)
         .child(v_flex().w_full().max_w(1180).gap(gap).children(children));
-      return v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text)
+      const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+      // Hover labels are drawn by the page (stats/hint.js), never by the
+      // window's tooltip layer, which would take the wheel while it is up.
+      return hintHost(v_flex().id("stats-root").size_full().min_h(0).bg(c.canvas).text_color(c.text), this)
         .on_size_change((size, sizeCx) => {
           // Sizes arrive in window pixels; layout values (w, h, size) are scaled by
           // the person's app zoom, so convert back before deriving any layout from
@@ -2594,7 +2963,8 @@ export default class StatsController {
         .child(div().w_full().flex_none().pt(G.lg).pb(G.sm).border_b(1).border_color(c.border).child(column(top, G.md)))
         .child(v_flex().id("stats-scroll").w_full().flex_1().min_h(0).gap(G.lg).overflow_y_scrollbar()
           .when(Boolean(this.scrollHandle), (el) => el.track_scroll(this.scrollHandle))
-          .children(scrollChildren));
+          .children(scrollChildren))
+        .children([hintLayer(this, c, { zoom, textSize: T.small })].filter(Boolean));
     } finally {
       this._frame = null;
     }
@@ -2625,7 +2995,7 @@ export default class StatsController {
     const lastUpdatedAt = lastCompletedScanAt || lastScanAt || generatedAt;
     const updated = formatTimestamp(lastUpdatedAt, { lang });
     const age = updated ? localizeLimitStatus(`updated ${ago(new Date(lastUpdatedAt).getTime() / 1000, nowS())}`, lang) : "";
-    const preparing = !this.dashboard && (this.dashboardPending || this.dashboardQueued);
+    const preparing = !this.hasAnySectionData() && this.anySectionPending();
     const scanning = this.scanStatusLabel(scan);
     const status = this.loading ? s("refreshing")
       : this.saving ? s("saving")
@@ -2639,7 +3009,7 @@ export default class StatsController {
       .child(h_flex().flex_wrap().gap(G.sm).items_center()
         .when(!this.showSettings && Boolean(status), (el) => el.child(div().text_size(T.small)
           .text_color(statusError ? c.destructive : c.dim)
-          .when(status === age, (label) => label.tooltip(`${s("updatedPrefix")} ${updated}`))
+          .when(status === age, (label) => label.hint(`${s("updatedPrefix")} ${updated}`))
           .child(status)))
         .when(!this.showSettings, (el) => el.child(button(
           "stats-export",
@@ -2746,8 +3116,8 @@ export default class StatsController {
     this.openOptions = null;
     this.filters = { source: "all", provider: "all", model: name };
     this.leaderboardPage = 0;
-    this.scheduleDashboard(cx, { force: true });
     this.jumpToSection("section:models", cx);
+    this.scheduleSections(["models"], cx, { force: true });
   }
 
   openProject(key, cx) {
@@ -2765,8 +3135,8 @@ export default class StatsController {
       this.projectAgentFilter = "all";
       this.projectsPage = 0;
     }
-    this.scheduleDashboard(cx, { force: true });
     this.jumpToSection("section:projects", cx);
+    this.scheduleSections(["projects"], cx, { force: true });
   }
 
   openAgent(id, cx) {
@@ -2784,8 +3154,42 @@ export default class StatsController {
       this.agentProjectFilter = "all";
       this.agentsPage = 0;
     }
-    this.scheduleDashboard(cx, { force: true });
     this.jumpToSection("section:agents", cx);
+    this.scheduleSections(["agents"], cx, { force: true });
+  }
+
+  ensureSectionLoaded(sec, cx) {
+    if (checking() || !cx || !this.runtimeReady || !this.nodeBinary || this.runtimeError || this.remoteSettingsTask) return;
+    const foldId = SECTION_FOLD_IDS[sec];
+    if (this.sectionFolded(foldId)) return;
+    if (this.pendingRowWave?.sections?.includes(sec)) return;
+    const wantedKey = this.sectionKey(sec);
+    if (this.sectionKeys[sec] === wantedKey && this.sectionData[sec]) return;
+    if (this.sectionPending[sec] || this.sectionTasks[sec] || this.sectionErrors[sec]) return;
+    this.scheduleSection(sec, cx, { force: false });
+  }
+
+  sectionLoadingBox(c, sec, title, foldId, trailing) {
+    const s = tr(this.lang());
+    if (this.sectionFolded(foldId)) return this.sectionHeader(title, c, trailing, foldId);
+    const err = this.sectionErrors[sec];
+    const body = err
+      ? notice(c, {
+        title: s("couldNotPrepareTitle"),
+        body: err,
+        action: button(`stats-sec-retry-${sec}`, s("retry"), (_event, clickCx) => {
+          this.sectionErrors[sec] = null;
+          this.scheduleSection(sec, clickCx, { force: true });
+          clickCx.notify();
+        }, c, { disabled: Boolean(this.sectionPending[sec]), variant: "outline" }),
+      })
+      : card(c, G.md, G.sm).w_full()
+        .child(h_flex().items_center().gap(8)
+          .child(div().size(6).rounded_full().bg(c.accent))
+          .child(mutedText(s("loadingSection"), c, T.small)));
+    return v_flex().w_full().gap(G.md)
+      .child(this.sectionHeader(title, c, trailing, foldId))
+      .child(body);
   }
 
   hasMachineSwitcher() {
@@ -2796,77 +3200,101 @@ export default class StatsController {
       || this.modelMachineFilter !== "all";
   }
 
-  dashboardSections(c) {
+  dashboardSections(c, cx = null) {
     const s = tr(this.lang());
     const sections = [{ key: "section:subscriptions", element: this.liveLimitsSection(c) }];
-    if (this.error && this.snapshot) sections.push({ key: "error", element: this.errorBanner(c) });
-    if (this.dashboardError && this.snapshot) sections.push({ key: "dashboardError", element: this.dashboardErrorBanner(c) });
-    if (!this.snapshot) {
+    if (this.error && (this.snapshot || this.hasAnySectionData())) {
+      sections.push({ key: "error", element: this.errorBanner(c) });
+    }
+    if (this.dashboardError && this.snapshot) {
+      sections.push({ key: "dashboardError", element: this.dashboardErrorBanner(c) });
+    }
+    if (!this.runtimeReady || (this.runtimeError && !this.hasAnySectionData()) || (this.error && !this.snapshot && !this.hasAnySectionData())) {
       sections.push({ key: "initial", element: this.initialState(c) });
       return sections;
     }
 
-    const derived = this.dashboard;
-    if (!derived) {
-      const retry = (id, primary) => button(id, s("retry"), (_event, clickCx) => {
-        this.scheduleDashboard(clickCx, { force: true });
-        clickCx.notify();
-      }, c, { disabled: Boolean(this.dashboardPending), variant: primary ? "primary" : "outline" });
-      sections.push({
-        key: "preparing",
-        element: this.dashboardError
-          ? stateCard(c, {
-            tone: c.destructive,
-            title: s("couldNotPrepareTitle"),
-            body: this.dashboardError,
-            action: retry("stats-prepare-retry", true),
-          })
-          : stateCard(c, {
-            tone: c.accent,
-            title: s("preparingTitle"),
-            action: retry("stats-prepare-retry", false),
-          }),
-      });
-      return sections;
+    const showMachines = this.hasMachineSwitcher();
+    const plansData = this.sectionData.plans;
+    const statsData = this.sectionData.stats;
+    const modelsData = this.sectionData.models;
+    const agentsData = this.sectionData.agents;
+    const projectsData = this.sectionData.projects;
+
+    if (statsData && statsData.rowCount === 0 && !this.loading) {
+      sections.push({ key: "empty", element: this.emptyNotice(c, statsData.config ?? normalizeConfig(this.snapshot?.config ?? {})) });
     }
 
-    const { config, rowCount, range, lifetime, peak, streaks, heatmap, leaders, selectedDay, selectedTotals, selectedTop, years } = derived;
-    const showMachines = this.hasMachineSwitcher();
-    if (rowCount === 0) sections.push({ key: "empty", element: this.emptyNotice(c, config) });
-
-    if (derived.planUsage) {
+    // Render each section independently as soon as its own data resolves.
+    this.ensureSectionLoaded("plans", cx);
+    if (plansData?.planUsage) {
       sections.push({
         key: "section:plans",
-        element: this.planUsageSection(c, derived.planUsage, Boolean(config?.includeCache)),
+        element: this.planUsageSection(c, plansData.planUsage, Boolean(plansData.includeCache ?? plansData.config?.includeCache ?? true)),
+      });
+    } else {
+      sections.push({
+        key: "section:plans",
+        element: this.sectionLoadingBox(c, "plans", s("sectionPlanUsage"), "section:plans", null),
       });
     }
 
-    sections.push({
-      key: "section:stats",
-      element: v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null, "section:stats"))
-        .when(!this.sectionFolded("section:stats"), (el) => el
-          .child(this.metricStrip(c, lifetime, peak, streaks))
-          .child(this.heatmapCard(c, config, heatmap, selectedDay,
-            this.tokenDetailCard(c, selectedDay, derived.today, selectedTotals, selectedTop, derived.selectedTopAgent, lifetime, derived.lifetimeTop, derived.lifetimeTopAgent)))
-          .when(Boolean(derived.overviewQuick), (inner) => inner.child(this.overviewQuickCards(c, derived.overviewQuick)))),
-    });
-
-    sections.push({
-      key: "section:models",
-      element: v_flex().w_full().gap(G.md)
-        .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null, "section:models"))
-        .when(!this.sectionFolded("section:models"), (el) => el
-          .child(this.filtersBar(c, config, range, derived.facets, years))
-          .when(Boolean(derived.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, derived.modelSeries)))
-          .child(this.leaderboardCard(c, leaders, range, derived.modelSeries))),
-    });
-
-    if (derived.agents) {
-      sections.push({ key: "section:agents", element: this.agentsSection(c, derived.agents, showMachines) });
+    this.ensureSectionLoaded("stats", cx);
+    if (statsData) {
+      const { config, lifetime, peak, streaks } = statsData;
+      sections.push({
+        key: "section:stats",
+        element: v_flex().w_full().gap(G.md)
+          .child(this.sectionHeader(s("sectionTokenUsage"), c, showMachines ? this.machineSwitcher(c, "stats") : null, "section:stats"))
+          .when(!this.sectionFolded("section:stats"), (el) => el
+            .child(this.metricStrip(c, lifetime, peak, streaks))
+            .child(this.heatmapCardWithDetail(c, config, statsData))
+            .when(Boolean(statsData.overviewQuick), (inner) => inner.child(this.overviewQuickCards(c, statsData.overviewQuick)))),
+      });
+    } else {
+      sections.push({
+        key: "section:stats",
+        element: this.sectionLoadingBox(c, "stats", s("sectionTokenUsage"), "section:stats", showMachines ? this.machineSwitcher(c, "stats") : null),
+      });
     }
-    if (derived.projects) {
-      sections.push({ key: "section:projects", element: this.projectsSection(c, derived.projects, showMachines) });
+
+    this.ensureSectionLoaded("models", cx);
+    if (modelsData) {
+      const { config, range, leaders, years } = modelsData;
+      sections.push({
+        key: "section:models",
+        element: v_flex().w_full().gap(G.md)
+          .child(this.sectionHeader(s("sectionModelUsage"), c, showMachines ? this.machineSwitcher(c, "models") : null, "section:models"))
+          .when(!this.sectionFolded("section:models"), (el) => el
+            .child(this.filtersBar(c, config, range, modelsData.facets, years))
+            .when(Boolean(modelsData.modelSeries?.weeks?.length), (inner) => inner.child(this.modelChartCard(c, modelsData.modelSeries)))
+            .child(this.leaderboardCard(c, leaders, range, modelsData.modelSeries))),
+      });
+    } else {
+      sections.push({
+        key: "section:models",
+        element: this.sectionLoadingBox(c, "models", s("sectionModelUsage"), "section:models", showMachines ? this.machineSwitcher(c, "models") : null),
+      });
+    }
+
+    this.ensureSectionLoaded("agents", cx);
+    if (agentsData?.agents) {
+      sections.push({ key: "section:agents", element: this.agentsSection(c, agentsData.agents, showMachines) });
+    } else {
+      sections.push({
+        key: "section:agents",
+        element: this.sectionLoadingBox(c, "agents", s("sectionAgents"), "section:agents", showMachines ? this.machineSwitcher(c, "agents") : null),
+      });
+    }
+
+    this.ensureSectionLoaded("projects", cx);
+    if (projectsData?.projects) {
+      sections.push({ key: "section:projects", element: this.projectsSection(c, projectsData.projects, showMachines) });
+    } else {
+      sections.push({
+        key: "section:projects",
+        element: this.sectionLoadingBox(c, "projects", s("sectionProjects"), "section:projects", showMachines ? this.machineSwitcher(c, "projects") : null),
+      });
     }
     return sections;
   }
@@ -2917,7 +3345,7 @@ export default class StatsController {
               .text_color(c.mutedForeground)
               .hover((st) => st.text_color(c.text))
               .accessibility_label(jumpTip)
-              .tooltip(jumpTip)
+              .hint(jumpTip)
               .on_click((_e, cx) => this.jumpToSection(targetFoldId, cx))
               .child(div().text_size(T.label).whitespace_nowrap().child(s("viewAllLink")))
               .child(div().text_size(12).child("›"))))
@@ -2926,18 +3354,18 @@ export default class StatsController {
               .bg(colorFor(item))
               .cursor_pointer()
               .hover((st) => st.opacity(0.85))
-              .tooltip(tooltipFor(item))
+              .hint(tooltipFor(item))
               .on_click((_e, cx) => onClickItem(item, cx))))
             .when(otherTokens > 0, (el) => el.child(div().h_full().flex_grow(otherTokens)
               .bg(OTHER_CHART_COLOR)
-              .tooltip(`${s("otherModel")} · ${formatTooltipNumber(otherTokens, lang)} ${s("unitTokens")} (${sharePct(otherTokens / totalTokens)})`))))
+              .hint(`${s("otherModel")} · ${formatTooltipNumber(otherTokens, lang)} ${s("unitTokens")} (${sharePct(otherTokens / totalTokens)})`))))
           .child(v_flex().w_full().h(LIST_H).flex_none().gap(ROW_GAP)
             .when(!items.length, (el) => el.items_center().justify_center()
               .child(mutedText(emptyText, c, T.small)))
             .when(items.length > 0, (el) => el.children(items.map((item, idx) => h_flex()
               .id(`${id}-row-${idx}`).w_full().h(ROW_H).flex_none().items_center().gap(6).px(6)
               .rounded(R.control).cursor_pointer().hover((st) => st.bg(c.subtle))
-              .tooltip(tooltipFor(item))
+              .hint(tooltipFor(item))
               .on_click((_e, cx) => onClickItem(item, cx))
               .child(leadingFor(item))
               .child(div().flex_1().min_w(0).truncate().text_size(T.body).text_color(c.text).child(labelFor(item)))
@@ -3064,7 +3492,7 @@ export default class StatsController {
         this.projectAgentsPage = 0;
         this.projectModelsPage = 0;
         this.projectSessionsPage = 0;
-        this.scheduleDashboard(changeCx, { force: true });
+        this.scheduleSections(["projects"], changeCx, { force: true });
       }, c))
       .child(this.customFilterMenu(
         "ins-project-agent-filter",
@@ -3080,7 +3508,7 @@ export default class StatsController {
           this.projectAgentsPage = 0;
           this.projectModelsPage = 0;
           this.projectSessionsPage = 0;
-          this.scheduleDashboard(pickCx, { force: true });
+          this.scheduleSections(["projects"], pickCx, { force: true });
         },
       ))
       .when(this.projectAgentFilter !== "all", (el) => el.child(button("ins-proj-clear", s("clearFilters"), (_e, clickCx) => {
@@ -3089,7 +3517,7 @@ export default class StatsController {
         this.projectAgentsPage = 0;
         this.projectModelsPage = 0;
         this.projectSessionsPage = 0;
-        this.scheduleDashboard(clickCx, { force: true });
+        this.scheduleSections(["projects"], clickCx, { force: true });
         clickCx.notify();
       }, c, { variant: "ghost" })))
       .child(div().flex_1())
@@ -3103,7 +3531,7 @@ export default class StatsController {
         this.projectsPage = 0;
         this.projectAgentsPage = 0;
         this.projectModelsPage = 0;
-        this.scheduleDashboard(changeCx, { force: true });
+        this.scheduleSections(["projects"], changeCx, { force: true });
       }, c));
 
     return v_flex().w_full().gap(G.md)
@@ -3157,7 +3585,7 @@ export default class StatsController {
           this.projectSessionsPage = 0;
           const idx = (projects.list ?? []).findIndex((p) => p.key === key);
           if (idx >= 0) this.projectsPage = Math.floor(idx / PROJECTS_PAGE_SIZE);
-          this.scheduleDashboard(clickCx, { force: true });
+          this.scheduleSections(["projects"], clickCx, { force: true });
           clickCx.notify();
         },
         openAgent: (id, clickCx) => this.openAgent(id, clickCx),
@@ -3206,7 +3634,7 @@ export default class StatsController {
         this.agentModelsPage = 0;
         this.agentSessionsPage = 0;
         this.agentSessionProject = "all";
-        this.scheduleDashboard(changeCx, { force: true });
+        this.scheduleSections(["agents"], changeCx, { force: true });
       }, c))
       .child(this.customFilterMenu(
         "ins-agent-project-filter",
@@ -3223,7 +3651,7 @@ export default class StatsController {
           this.agentModelsPage = 0;
           this.agentSessionsPage = 0;
           this.agentSessionProject = "all";
-          this.scheduleDashboard(pickCx, { force: true });
+          this.scheduleSections(["agents"], pickCx, { force: true });
         },
       ))
       .when(this.agentProjectFilter !== "all", (el) => el.child(button("ins-agent-clear", s("clearFilters"), (_e, clickCx) => {
@@ -3233,7 +3661,7 @@ export default class StatsController {
         this.agentModelsPage = 0;
         this.agentSessionsPage = 0;
         this.agentSessionProject = "all";
-        this.scheduleDashboard(clickCx, { force: true });
+        this.scheduleSections(["agents"], clickCx, { force: true });
         clickCx.notify();
       }, c, { variant: "ghost" })))
       .child(div().flex_1())
@@ -3247,7 +3675,7 @@ export default class StatsController {
         this.agentsPage = 0;
         this.agentProjectsPage = 0;
         this.agentModelsPage = 0;
-        this.scheduleDashboard(changeCx, { force: true });
+        this.scheduleSections(["agents"], changeCx, { force: true });
       }, c));
 
     return v_flex().w_full().gap(G.md)
@@ -3301,7 +3729,7 @@ export default class StatsController {
           this.agentSessionProject = "all";
           const idx = (agents.list ?? []).findIndex((a) => a.id === id);
           if (idx >= 0) this.agentsPage = Math.floor(idx / AGENTS_PAGE_SIZE);
-          this.scheduleDashboard(clickCx, { force: true });
+          this.scheduleSections(["agents"], clickCx, { force: true });
           clickCx.notify();
         },
         openProject: (key, clickCx) => this.openProject(key, clickCx),
@@ -3313,7 +3741,7 @@ export default class StatsController {
   }
 
   planAccountSummaries() {
-    const planUsage = this.data?.dashboard?.planUsage ?? null;
+    const planUsage = this.sectionData?.plans?.planUsage ?? this.dashboard?.planUsage ?? null;
     if (planUsage) {
       if (this._planAccountsSource !== planUsage) {
         this._planAccountsSource = planUsage;
@@ -3345,8 +3773,8 @@ export default class StatsController {
     const width = this.width || 960;
     const pagePad = (width < 620 ? G.md : width < 900 ? G.lg : G.xl) * 2;
     const containerW = Math.min(1180, Math.max(360, width - pagePad));
-    const includeCache = this.data?.dashboard?.config?.includeCache !== undefined
-      ? Boolean(this.data.dashboard.config.includeCache)
+    const includeCache = this.dashboard?.config?.includeCache !== undefined
+      ? Boolean(this.dashboard.config.includeCache)
       : (statsState()?.includeCache !== false);
     const panelCtx = {
       t,
@@ -3462,7 +3890,7 @@ export default class StatsController {
         await setManualExhaustedCycle(spec);
         if (this.closed) return;
         this.planRevision = (this.planRevision ?? 0) + 1;
-        this.scheduleDashboard(later, { force: true });
+        this.scheduleSections(["plans"], later, { force: true });
       } finally {
         this.planManualBusy = false;
         if (!this.closed) later.notify();
@@ -3528,7 +3956,7 @@ export default class StatsController {
         h_flex().items_center().gap(5).px(8).py(3).rounded_full()
           .bg(hasQual ? `${c.done.slice(0, 7)}1c` : c.secondary)
           .border_1().border_color(hasQual ? `${c.done.slice(0, 7)}4d` : c.border)
-          .tooltip(s("planQualFilterTip"))
+          .hint(s("planQualFilterTip"))
           .child(div().size(5).rounded_full().bg(qualColor))
           .child(div().text_size(T.label).font_medium().text_color(qualColor).whitespace_nowrap().child(qualText)),
       ));
@@ -3552,12 +3980,12 @@ export default class StatsController {
         },
         onSelectSummaryTab: (tabId, clickCx) => {
           this.planSummaryTab = tabId;
-          this.plan7dIndex = null;
           this.planCycleMenuOpen = false;
           clickCx.notify();
         },
         onSelect7d: (idx, clickCx) => {
           this.plan7dIndex = idx;
+          this.planSummaryTab = "current";
           clickCx.notify();
         },
         onToggleCycleMenu: (open, changeCx) => {
@@ -3615,7 +4043,7 @@ export default class StatsController {
       } else if (slot === "models") {
         this.leaderboardPage = 0;
       }
-      this.scheduleDashboard(pickCx, { force: true });
+      this.scheduleSections([slot], pickCx, { force: true });
       pickCx.notify();
     };
     if (items.length <= 5) {
@@ -3683,13 +4111,13 @@ export default class StatsController {
         { key: "week", label: s("periodWeek") },
         { key: "day", label: s("periodToday") },
       ], this.period, (key, changeCx) => { this.leaderboardPage = 0; this.setPeriod(key, changeCx); }, c))
-      .child(this.filterMenu("source", s("filterAgent"), this.filters.source, facets.source, config, c, (value, pickCx) => { this.filters.source = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
-      .child(this.filterMenu("provider", s("filterProvider"), this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
-      .child(this.filterMenu("model", s("filterModel"), this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.leaderboardPage = 0; this.scheduleDashboard(pickCx, { force: true }); }))
+      .child(this.filterMenu("source", s("filterAgent"), this.filters.source, facets.source, config, c, (value, pickCx) => { this.filters.source = value; this.leaderboardPage = 0; this.scheduleSections(["models"], pickCx, { force: true }); }))
+      .child(this.filterMenu("provider", s("filterProvider"), this.filters.provider, facets.provider, config, c, (value, pickCx) => { this.filters.provider = value; this.leaderboardPage = 0; this.scheduleSections(["models"], pickCx, { force: true }); }))
+      .child(this.filterMenu("model", s("filterModel"), this.filters.model, facets.model, config, c, (value, pickCx) => { this.filters.model = value; this.leaderboardPage = 0; this.scheduleSections(["models"], pickCx, { force: true }); }))
       .when(active, (el) => el.child(button("ins-clear-filters", s("clearFilters"), (_event, clickCx) => {
         this.filters = { source: "all", provider: "all", model: "all" };
         this.leaderboardPage = 0;
-        this.scheduleDashboard(clickCx, { force: true });
+        this.scheduleSections(["models"], clickCx, { force: true });
         clickCx.notify();
       }, c, { variant: "ghost" })))
       // The metric drives both the chart and the ranking, so it lives with the
@@ -3702,7 +4130,7 @@ export default class StatsController {
       ], this.modelMetric, (key, changeCx) => {
         this.modelMetric = key;
         this.leaderboardPage = 0;
-        this.scheduleDashboard(changeCx, { force: true });
+        this.scheduleSections(["models"], changeCx, { force: true });
       }, c));
   }
 
@@ -3751,7 +4179,7 @@ export default class StatsController {
           })
           .child(div().w(12).text_size(10).text_color(c.accent).child(selected ? "✓" : ""))
           .child(v_flex().flex_1().min_w(0).gap(1)
-            .child(div().text_size(T.body).text_color(c.text).truncate().tooltip(option.tooltip || option.label).child(option.label))
+            .child(div().text_size(T.body).text_color(c.text).truncate().hint(option.tooltip || option.label).child(option.label))
             .when(Boolean(option.detail), (el) => el.child(div().text_size(T.label).text_color(c.dim).truncate().child(option.detail))))
           .child(div().text_size(T.label).text_color(c.dim).child(option.meta ?? ""));
       }))
@@ -3840,7 +4268,7 @@ export default class StatsController {
       .when(!isLast, (el) => el.pr(colPadR))
       .child(metaLabel(item.label, c).truncate())
       .child(div().text_size(metricSize).font_semibold().text_color(item.color ?? c.text).truncate()
-        .tooltip(item.tooltip).child(item.value))
+        .hint(item.tooltip).child(item.value))
       .when(Boolean(item.note), (el) => el.child(mutedText(item.note, c).truncate()));
     const row = (items) => h_flex().w_full().items_start()
       .children(items.map((item, index) => stat(item, index > 0, index === items.length - 1)));
@@ -3857,6 +4285,27 @@ export default class StatsController {
 
   // The day breakdown sits inside the same card, right under the grid: picking
   // a day shows its numbers where the eye already is.
+  // The detail under the heatmap shows the day under the pointer, and today
+  // (or, for a past year, that year's last day) when the pointer is elsewhere.
+  // Hovering only changes which precomputed day is read, so it needs no
+  // round trip to the helper and draws nothing in a layer above the page.
+  heatmapCardWithDetail(c, config, derived) {
+    const { heatmap, selectedDay } = derived;
+    const days = new Set((heatmap.weeks ?? []).flatMap((week) => week.days ?? []).filter((d) => !d.future).map((d) => d.date));
+    const hovered = this.hoveredHeatCell && days.has(this.hoveredHeatCell) ? this.hoveredHeatCell : null;
+    const shownDay = hovered ?? selectedDay;
+    const fromDetails = dayDetailOf(derived.dayDetails, shownDay);
+    // The default day also comes with the helper's own figures, which a
+    // payload written before per-day details existed still carries.
+    const useSelected = !hovered && !derived.dayDetails;
+    const detail = this.tokenDetailCard(c, shownDay, derived.today,
+      useSelected ? derived.selectedTotals : fromDetails.totals,
+      useSelected ? derived.selectedTop : fromDetails.top,
+      useSelected ? derived.selectedTopAgent : fromDetails.agent,
+      derived.lifetime, derived.lifetimeTop, derived.lifetimeTopAgent);
+    return this.heatmapCard(c, config, heatmap, shownDay, detail);
+  }
+
   heatmapCard(c, config, heatmap, selectedDay, detail = null) {
     const lang = this.lang();
     const s = tr(lang);
@@ -3884,34 +4333,20 @@ export default class StatsController {
       const color = dayCell.future
         ? c.muted
         : dayCell.level > 0 ? heatColor(dayCell.level, palette, dark) : c.muted;
-      const hovered = !dayCell.future && this.hoveredHeatCell === dayCell.date;
-      const box = div().id(`ins-cell-${dayCell.date}`).size(cell).flex_none().rounded(cellRadius).bg(color)
+      // Entering a day shows it below; leaving a day does nothing, so the
+      // gaps between cells don't flash back to today. Leaving the whole grid
+      // (its own on_hover below) does.
+      return div().id(`ins-cell-${dayCell.date}`).size(cell).flex_none().rounded(cellRadius).bg(color)
         .opacity(dayCell.future ? 0.3 : 1)
-        .when(!dayCell.future, (el) => el.cursor_pointer()
+        .when(!dayCell.future, (el) => el
           .hover((style) => style.opacity(0.8))
           .on_hover((on, hoverCx) => {
-            if (on) {
-              if (this.hoveredHeatCell !== dayCell.date) {
-                this.hoveredHeatCell = dayCell.date;
-                hoverCx.notify();
-              }
-            } else if (this.hoveredHeatCell === dayCell.date) {
-              this.hoveredHeatCell = null;
+            if (on && this.hoveredHeatCell !== dayCell.date) {
+              this.hoveredHeatCell = dayCell.date;
               hoverCx.notify();
             }
-          })
-          .on_click((_event, clickCx) => {
-            this.selectedDay = dayCell.date;
-            this.scheduleDashboard(clickCx, { force: true });
-            clickCx.notify();
           }))
         .when(dayCell.date === selectedDay, (el) => el.border_1().border_color(c.ring));
-      const tip = hovered ? heatmapTooltip(dayCell, heatmap.mode, lang) : "";
-      if (!tip) return box;
-      return Popup.new("ins-heat-tip", box).anchor("bottom_center")
-        .content(div().mb(6).px(8).py(4).rounded(R.control).bg(c.popover).border_1().border_color(c.border).shadow_md()
-          .text_size(T.small).text_color(c.text).whitespace_nowrap()
-          .child(tip));
     };
     const weekElements = shown.weeks.map((week) => v_flex().gap(CELL_GAP).children(week.days.map(cellElement)));
     const grid = v_flex().flex_none().gap(G.xs)
@@ -3921,7 +4356,13 @@ export default class StatsController {
       ]))
       .child(h_flex().gap(CELL_GAP).items_start()
         .child(v_flex().w(DAY_LABEL_WIDTH).flex_none().gap(CELL_GAP).children(weekLabels))
-        .child(h_flex().gap(CELL_GAP).children(weekElements)));
+        .child(h_flex().id("ins-heat-days").gap(CELL_GAP).children(weekElements)
+          .on_hover((on, hoverCx) => {
+            if (!on && this.hoveredHeatCell) {
+              this.hoveredHeatCell = null;
+              hoverCx.notify();
+            }
+          })));
 
     // The legend spans the card's inner width, the same as the grid's row, so
     // its measured width is what the grid is fitted to.
@@ -3946,7 +4387,7 @@ export default class StatsController {
           { key: "cumulative", label: s("heatCumulative") },
         ], this.heatmapMode, (key, changeCx) => {
           this.heatmapMode = key;
-          this.scheduleDashboard(changeCx, { force: true });
+          this.scheduleSections(["stats"], changeCx, { force: true });
         }, c)))
       // The latest data matters most: a narrow view draws only the newest weeks
       // (fitHeatmapWeeks), so the grid always fits and is simply centered.
@@ -3973,11 +4414,11 @@ export default class StatsController {
       // The leaders, in full: the agent as its icon, then the model's logo and name.
       const leaders = h_flex().flex_none().items_center().gap(6)
         .when(Boolean(agentId), (el) => el.child(div().flex_none()
-          .tooltip(`${s("topAgent")} · ${agentDisplayName(agentId, lang)}`)
+          .hint(`${s("topAgent")} · ${agentDisplayName(agentId, lang)}`)
           .child(agentIcon(agentId, 14, c))))
         .when(Boolean(agentId && top), (el) => el.child(div().w(1).h(12).bg(c.border)))
         .when(Boolean(top), (el) => el.child(h_flex().flex_none().items_center().gap(5)
-          .tooltip(`${s("topModel")} · ${modelDisplayName(top.name, lang)} · ${top.sublabel}`)
+          .hint(`${s("topModel")} · ${modelDisplayName(top.name, lang)} · ${top.sublabel}`)
           .when(Boolean(logo), (row) => row.child(svg(`mods/${MOD}/logos/${logo}`).size(12).flex_none().text_color(c.mutedForeground)))
           .child(div().text_size(T.small).font_medium().text_color(c.text).whitespace_nowrap().child(modelDisplayName(top.name, lang)))))
         .when(!top && !agentId, (el) => el.child(mutedText("—", c)));
@@ -3987,17 +4428,17 @@ export default class StatsController {
           .child(h_flex().items_center().gap(6)
             .child(metaLabel(label, c))
             .child(div().text_size(T.body).font_semibold().text_color(c.text)
-              .tooltip(`${formatTooltipNumber(totals?.total ?? 0, lang)} ${s("unitTokens")}`)
+              .hint(`${formatTooltipNumber(totals?.total ?? 0, lang)} ${s("unitTokens")}`)
               .child(formatCompact(totals?.total ?? 0, lang)))
-            .child(div().text_size(T.label).text_color(c.dim).tooltip(hitTip).child(`${s("cacheHit")} ${hit}`)))
+            .child(div().text_size(T.label).text_color(c.dim).hint(hitTip).child(`${s("cacheHit")} ${hit}`)))
           .child(leaders))
         .child(h_flex().w_full().h(8).flex_none().gap(2).rounded_full().overflow_hidden().bg(c.muted)
           .children(parts.filter((part) => part.value > 0).map((part) => div().h_full()
             .flex_grow(Math.max(0.001, part.value)).bg(part.color)
-            .tooltip(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(sum > 0 ? part.value / sum : 0)})`))))
+            .hint(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(sum > 0 ? part.value / sum : 0)})`))))
         .child(h_flex().w_full().flex_wrap().gap_x(G.md).gap_y(2).items_center()
           .children(parts.map((part) => h_flex().items_center().gap(4)
-            .tooltip(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")}`)
+            .hint(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")}`)
             .child(div().size(6).flex_none().rounded_full().bg(part.color))
             .child(div().text_size(T.label).text_color(c.mutedForeground).child(part.label))
             .child(div().text_size(T.label).font_medium().text_color(c.text).child(formatCompact(part.value, lang)))
@@ -4043,14 +4484,14 @@ export default class StatsController {
         : `${scopeLabel} · ${formatCompact(series.windowTotal, lang)} ${s("unitTokens")} · ${series.includeCache ? s("cacheIncluded") : s("cacheExcluded")}`;
 
     const bar = (week) => v_flex().flex_1().min_w(0).h(CHART_HEIGHT).justify_end()
-      .tooltip(`${chartBucketTitle(week, series.granularity, lang)} · ${formatAmount(week.total)}`)
+      .hint(`${chartBucketTitle(week, series.granularity, lang)} · ${formatAmount(week.total)}`)
       .when(week.total > 0 && maxTotal > 0, (el) => el.child(
         v_flex().w_full().flex_none().h(Math.max(2, Math.round((week.total / maxTotal) * CHART_HEIGHT)))
           .children(week.segments.map((segment) => {
             const amount = segment.value ?? segment.tokens ?? 0;
             return div().w_full().flex_grow(Math.max(0.001, amount))
               .bg(colors.get(segment.name) ?? OTHER_CHART_COLOR)
-              .tooltip(`${modelDisplayName(segment.name, lang)} · ${formatAmount(amount)}`);
+              .hint(`${modelDisplayName(segment.name, lang)} · ${formatAmount(amount)}`);
           })),
       ));
 
@@ -4060,7 +4501,7 @@ export default class StatsController {
         const display = modelDisplayName(name, lang);
         return h_flex().items_center().gap(G.xs)
           .child(div().size(8).flex_none().rounded_full().bg(colors.get(name) ?? OTHER_CHART_COLOR))
-          .child(div().max_w(180).truncate().text_size(T.label).text_color(c.mutedForeground).tooltip(display).child(display));
+          .child(div().max_w(180).truncate().text_size(T.label).text_color(c.mutedForeground).hint(display).child(display));
       }));
 
     return card(c).gap(G.md)
@@ -4087,7 +4528,20 @@ export default class StatsController {
     const lang = this.lang();
     const s = tr(lang);
     const metric = leaders.metric ?? this.modelMetric ?? "tokens";
-    const allEntries = leaders.entries ?? [];
+    const rawEntries = leaders.entries ?? [];
+    const sortBy = this.leaderboardSort === "ttft" || this.leaderboardSort === "speed" ? this.leaderboardSort : "default";
+    const allEntries = sortBy === "default"
+      ? rawEntries
+      : [...rawEntries].sort((a, b) => {
+        if (sortBy === "ttft") {
+          const av = a.timing?.ttftP50Ms ?? Infinity;
+          const bv = b.timing?.ttftP50Ms ?? Infinity;
+          return av - bv || a.rank - b.rank;
+        }
+        const av = a.timing?.tokensPerSec ?? -1;
+        const bv = b.timing?.tokensPerSec ?? -1;
+        return bv - av || a.rank - b.rank;
+      });
     const PAGE_SIZE = 5;
     const ROW_H = 34;
     const paged = paginate(allEntries, this.leaderboardPage, PAGE_SIZE);
@@ -4124,27 +4578,97 @@ export default class StatsController {
       if (metric === "requests") return `${s("previousPrefix")} ${formatTooltipNumber(entry.previous ?? 0, lang)} ${s("unitRequests")}`;
       return `${s("previousPrefix")} ${formatTooltipNumber(entry.previous ?? 0, lang)} ${s("unitTokens")}`;
     };
+    const ttftTooltip = (tm) => {
+      if (!tm || tm.ttftP50Ms == null) return null;
+      const lines = [
+        s("ttftDetailTip")
+          .replace("{p50}", formatLatencyMs(tm.ttftP50Ms))
+          .replace("{p95}", formatLatencyMs(tm.ttftP95Ms))
+          .replace("{avg}", formatLatencyMs(tm.ttftAvgMs))
+          .replace("{n}", formatInt(tm.ttftSamples)),
+      ];
+      if (tm.avgLatencyMs > 0) {
+        lines.push(s("avgLatencyNote").replace("{lat}", formatLatencyMs(tm.avgLatencyMs)));
+      }
+      return lines.join("\n");
+    };
+    const speedTooltip = (tm) => {
+      if (!tm || tm.tokensPerSec == null) return null;
+      const tpsText = formatTps(tm.tokensPerSec, { estimated: tm.tpsEstimated });
+      const key = tm.tpsEstimated ? "speedEstDetailTip" : "speedDetailTip";
+      const lines = [
+        s(key)
+          .replace("{tps}", tpsText)
+          .replace("{out}", formatCompact(tm.tpsOutTokens, lang))
+          .replace("{dur}", formatDuration(tm.tpsDurationMs, lang))
+          .replace("{n}", formatInt(tm.tpsSamples)),
+      ];
+      if (tm.avgLatencyMs > 0) {
+        lines.push(s("avgLatencyNote").replace("{lat}", formatLatencyMs(tm.avgLatencyMs)));
+      }
+      return lines.join("\n");
+    };
+
     const rLabel = rangeLabel(range.period, lang);
-    const headerSummary = metric === "cost"
+    const overallTimingParts = [];
+    if (leaders.timing?.ttftP50Ms != null) {
+      overallTimingParts.push(`${s("modelColTtft")} ${formatLatencyMs(leaders.timing.ttftP50Ms)}`);
+    }
+    if (leaders.timing?.tokensPerSec != null) {
+      overallTimingParts.push(formatTps(leaders.timing.tokensPerSec, { estimated: leaders.timing.tpsEstimated }));
+    }
+    const timingSuffix = overallTimingParts.length > 0 ? ` · ${overallTimingParts.join(" · ")}` : "";
+    const headerSummary = (metric === "cost"
       ? `${rLabel} · ${formatCost(leaders.totalCost ?? leaders.totalValue ?? 0)} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`
       : metric === "requests"
         ? `${rLabel} · ${formatCompact(leaders.totalRequests ?? leaders.totalValue ?? 0, lang)} ${s("unitRequests")} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`
-        : `${rLabel} · ${formatCompact(leaders.totalTokens, lang)} ${s("unitTokens")} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`;
+        : `${rLabel} · ${formatCompact(leaders.totalTokens, lang)} ${s("unitTokens")} · ${formatCompact(leaders.totalSessions, lang)} ${s("unitSessions")}`)
+      + timingSuffix;
 
     // One row per model: who, its own-scale trend, then the numbers that
     // compare across rows (amount, share, cost, cost per million tokens,
-    // cache hit), the agents that used it and the change from last period.
-    const COL = { value: 74, share: 44, cost: 62, unit: 58, hit: 46, agents: 58, change: 52 };
-    const colHead = (text, w, tip = null) => div().w(w).flex_none().text_right().text_size(T.label).text_color(c.dim)
-      .when(Boolean(tip), (el) => el.tooltip(tip)).child(text);
+    // cache hit, TTFT, output speed), the agents that used it and the change
+    // from last period.
+    const nameW = (this.width || 960) < 920 ? 184 : 216;
+    const COL = { value: 70, share: 42, cost: 58, unit: 54, hit: 42, ttft: 52, speed: 62, agents: 48, change: 48 };
+    const colHead = (text, w, tip = null, sortKey = null) => {
+      const active = sortKey != null && sortBy === sortKey;
+      const suffix = active ? (sortKey === "ttft" ? " ↑" : " ↓") : "";
+      const el = div().w(w).flex_none().text_right().text_size(T.label)
+        .text_color(active ? c.accent : c.dim)
+        .when(active, (e) => e.font_medium())
+        .when(Boolean(tip), (e) => e.hint(tip));
+      if (sortKey) {
+        return el.id(`ins-leader-sort-${sortKey}`).cursor_pointer()
+          .hover((st) => st.text_color(c.text))
+          .on_click((_e, clickCx) => {
+            this.leaderboardSort = this.leaderboardSort === sortKey ? "default" : sortKey;
+            this.leaderboardPage = 0;
+            clickCx.notify();
+          })
+          .child(`${text}${suffix}`);
+      }
+      return el.child(text);
+    };
+    const primaryHead = div().id("ins-leader-sort-default").w(COL.value).flex_none().text_right().text_size(T.label)
+      .text_color(sortBy === "default" ? c.dim : c.mutedForeground)
+      .when(sortBy !== "default", (e) => e.cursor_pointer().hover((st) => st.text_color(c.text))
+        .on_click((_e, clickCx) => {
+          this.leaderboardSort = "default";
+          this.leaderboardPage = 0;
+          clickCx.notify();
+        }))
+      .child(s(metric === "cost" ? "projColCost" : metric === "requests" ? "requests" : "projColTokens"));
     const head = h_flex().w_full().h(20).items_center().gap(G.sm).border_b(1).border_color(c.border)
-      .child(div().w(240).flex_none().child(metaLabel(s("modelColModel"), c)))
+      .child(div().w(nameW).flex_none().child(metaLabel(s("modelColModel"), c)))
       .child(div().flex_1().min_w(0).child(metaLabel(s("trendOwnScale"), c)))
-      .child(colHead(s(metric === "cost" ? "projColCost" : metric === "requests" ? "requests" : "projColTokens"), COL.value))
+      .child(primaryHead)
       .child(colHead(s("trendShare"), COL.share))
       .child(colHead(s("projColCost"), COL.cost))
       .child(colHead(s("modelColUnit"), COL.unit, s("modelColUnitTip")))
       .child(colHead(s("hitShort"), COL.hit))
+      .child(colHead(s("modelColTtft"), COL.ttft, s("modelColTtftTip"), "ttft"))
+      .child(colHead(s("modelColSpeed"), COL.speed, s("modelColSpeedTip"), "speed"))
       .child(colHead("Agent", COL.agents))
       .child(colHead(s("modelColChange"), COL.change));
 
@@ -4154,10 +4678,16 @@ export default class StatsController {
       const color = colorOf(entry.name);
       const values = sparks?.[entry.name] ?? null;
       const unit = entry.tokens > 0 ? entry.cost / (entry.tokens / 1e6) : null;
+      const tm = entry.timing ?? null;
+      const ttftVal = formatLatencyMs(tm?.ttftP50Ms);
+      const speedVal = formatTps(tm?.tokensPerSec, { estimated: tm?.tpsEstimated, short: true });
+      const ttftTip = ttftTooltip(tm);
+      const speedTip = speedTooltip(tm);
+      const displayRank = sortBy === "default" ? entry.rank : (paged.start + idx + 1);
       return h_flex().id(`ins-leader-${paged.start + idx}`).w_full().h(ROW_H).flex_none().items_center().gap(G.sm)
         .border_b(1).border_color(c.border)
-        .child(h_flex().w(240).flex_none().min_w(0).items_center().gap(8)
-          .child(div().w(20).flex_none().text_size(T.label).text_color(c.dim).child(`${entry.rank}`))
+        .child(h_flex().w(nameW).flex_none().min_w(0).items_center().gap(8)
+          .child(div().w(20).flex_none().text_size(T.label).text_color(c.dim).child(`${displayRank}`))
           .child(h_flex().size(22).flex_none().rounded(R.control).bg(c.secondary).border_1().border_color(c.border)
             .items_center().justify_center()
             .child(logo
@@ -4165,7 +4695,7 @@ export default class StatsController {
               : div().text_size(8).font_semibold().text_color(c.mutedForeground).child(initials(entry.name))))
           .child(div().size(7).flex_none().rounded_full().bg(color))
           .child(div().min_w(0).truncate().text_size(T.small).font_medium().text_color(c.text)
-            .tooltip(`${modelDisplayName(entry.name, lang)} · ${entry.sublabel}`).child(modelDisplayName(entry.name, lang))))
+            .hint(`${modelDisplayName(entry.name, lang)} · ${entry.sublabel}`).child(modelDisplayName(entry.name, lang))))
         .child(values
           ? sparkline({
             id: `ins-leader-spark-${paged.start + idx}`, values, color, c, height: ROW_H - 12,
@@ -4173,19 +4703,29 @@ export default class StatsController {
           })
           : div().flex_1().min_w(0))
         .child(div().w(COL.value).flex_none().text_right().text_size(T.small).font_semibold().text_color(c.text)
-          .tooltip(primaryTooltip(entry)).child(primaryShort(entry)))
+          .hint(primaryTooltip(entry)).child(primaryShort(entry)))
         .child(div().w(COL.share).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground).child(sharePct(entry.share)))
         .child(div().w(COL.cost).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground).child(formatCost(entry.cost)))
         .child(div().w(COL.unit).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
           .child(unit === null ? "—" : formatCost(unit)))
         .child(div().w(COL.hit).flex_none().text_right().text_size(T.label).text_color(c.mutedForeground)
           .child(entry.cacheHitRate == null ? "—" : sharePct(entry.cacheHitRate)))
+        .child(div().w(COL.ttft).flex_none().text_right().text_size(T.label).whitespace_nowrap()
+          .text_color(ttftVal === "—" ? c.dim : (sortBy === "ttft" ? c.text : c.mutedForeground))
+          .when(sortBy === "ttft" && ttftVal !== "—", (e) => e.font_medium())
+          .when(Boolean(ttftTip), (e) => e.hint(ttftTip))
+          .child(ttftVal))
+        .child(div().w(COL.speed).flex_none().text_right().text_size(T.label).whitespace_nowrap()
+          .text_color(speedVal === "—" ? c.dim : (sortBy === "speed" ? c.text : c.mutedForeground))
+          .when(sortBy === "speed" && speedVal !== "—", (e) => e.font_medium())
+          .when(Boolean(speedTip), (e) => e.hint(speedTip))
+          .child(speedVal))
         .child(h_flex().w(COL.agents).flex_none().justify_end().gap(3)
           .children((entry.agents ?? []).slice(0, 3).map((id) => div().id(`ins-leader-agent-${paged.start + idx}-${id}`)
-            .tooltip(agentDisplayName(id, lang)).child(agentIcon(id, 12, c)))))
+            .hint(agentDisplayName(id, lang)).child(agentIcon(id, 12, c)))))
         .child(div().w(COL.change).flex_none().text_right().text_size(T.label)
           .text_color(entry.change.kind === "none" ? c.dim : changeColor(entry.change, c))
-          .tooltip(previousTooltip(entry))
+          .hint(previousTooltip(entry))
           .child(entry.change.kind === "none" ? "—" : changeLabel(entry)));
     };
 
@@ -4280,7 +4820,7 @@ export default class StatsController {
               sourceStatusLabel(status, prefs.language),
               status === "disabled" ? "" : sourceStatsText(entry, prefs.language),
             ].filter(Boolean).join(" · ");
-            return el.child(div().size(6).flex_none().rounded_full().bg(sourceStatusColor(status, c)).tooltip(detail));
+            return el.child(div().size(6).flex_none().rounded_full().bg(sourceStatusColor(status, c)).hint(detail));
           })
           .child(div().min_w(0).truncate().child(fieldLabel(name, c))))
         .child(div().flex_1().min_w(0)

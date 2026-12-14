@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { ACTIVE_S, IDLE_S, activityRootsById, agentFetchDue, confirmedStates, dueAgents } from "../limits/lib/activity.js";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ACTIVE_S, IDLE_S, SLEEP_GAP_FACTOR, activityRootsById, agentFetchDue, confirmedStates, dueAgents, wokeFromSleep } from "../limits/lib/activity.js";
 import { newestActivity } from "../helpers/agent-activity.mjs";
 import { PROVIDERS, providersFor } from "../limits/providers/index.js";
 import { cardModel } from "../limits/lib/view.js";
@@ -100,5 +102,101 @@ test("the helper reports the newest write under each agent's folders", () => {
     });
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("wokeFromSleep flags long timer gaps while ignoring normal ticks", () => {
+  const tick = 60_000;
+  assert.equal(wokeFromSleep(null, 1_000_000, tick), false);
+  assert.equal(wokeFromSleep(1_000_000, 1_060_000, tick), false);
+  assert.equal(wokeFromSleep(1_000_000, 1_000_000 + tick * SLEEP_GAP_FACTOR - 1, tick), false);
+  assert.equal(wokeFromSleep(1_000_000, 1_000_000 + tick * SLEEP_GAP_FACTOR, tick), true);
+  assert.equal(wokeFromSleep(1_000_000, 1_900_000, tick), true);
+});
+
+test("dueAgents returns nothing when activity is unavailable", () => {
+  const providers = [{ id: "claude" }, { id: "codex" }];
+  assert.deepEqual(dueAgents(providers, null, { now: NOW, fetchedAt: {} }), []);
+});
+
+const CLAUDE_HELPER = join(dirname(fileURLToPath(import.meta.url)), "../helpers/claude-usage.sh");
+
+test("claude-usage.sh lets claude finish post-response cleanup instead of killing immediately", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-claude-helper-"));
+  try {
+    const marker = join(dir, "flushed");
+    const fake = join(dir, "fake-claude");
+    writeFileSync(fake, [
+      "#!/bin/sh",
+      "printf '%s\\n' '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{}}}'",
+      "sleep 0.3",
+      `printf 'ok' > "${marker}"`,
+    ].join("\n") + "\n");
+    chmodSync(fake, 0o755);
+    const res = spawnSync("sh", [CLAUDE_HELPER], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HERDR_USAGE_CLAUDE_BIN: fake,
+        HERDR_USAGE_CLAUDE_POLL_S: "0.05",
+        HERDR_USAGE_CLAUDE_MAX_TICKS: "40",
+        HERDR_USAGE_CLAUDE_GRACE_TICKS: "20",
+      },
+    });
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /"control_response"/);
+    assert.equal(existsSync(marker), true, "claude should finish saving before exit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("claude-usage.sh terminates a hanging claude process after the grace window", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-claude-hang-"));
+  try {
+    const fake = join(dir, "fake-claude");
+    writeFileSync(fake, [
+      "#!/bin/sh",
+      "printf '%s\\n' '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"response\":{}}}'",
+      "exec sleep 30",
+    ].join("\n") + "\n");
+    chmodSync(fake, 0o755);
+    const res = spawnSync("sh", [CLAUDE_HELPER], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HERDR_USAGE_CLAUDE_BIN: fake,
+        HERDR_USAGE_CLAUDE_POLL_S: "0.05",
+        HERDR_USAGE_CLAUDE_MAX_TICKS: "40",
+        HERDR_USAGE_CLAUDE_GRACE_TICKS: "3",
+      },
+    });
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /"control_response"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("claude-usage.sh fails cleanly after max ticks when claude never responds", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-claude-silent-"));
+  try {
+    const fake = join(dir, "fake-claude");
+    writeFileSync(fake, "#!/bin/sh\nexec sleep 30\n");
+    chmodSync(fake, 0o755);
+    const res = spawnSync("sh", [CLAUDE_HELPER], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HERDR_USAGE_CLAUDE_BIN: fake,
+        HERDR_USAGE_CLAUDE_POLL_S: "0.05",
+        HERDR_USAGE_CLAUDE_MAX_TICKS: "3",
+        HERDR_USAGE_CLAUDE_GRACE_TICKS: "2",
+      },
+    });
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

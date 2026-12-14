@@ -7,6 +7,7 @@
 // component layer, and no dependency beyond the host's gpui modules.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Button, Toggle } from "gpui-base";
+import "./hint.js"; // adds .hint(text) to elements
 
 /** Radii: controls stay tighter than cards, as in shadcn's default scale. */
 export const R = { control: 6, card: 8 };
@@ -102,7 +103,7 @@ export function statCell(label, display, c, options = {}) {
   return v_flex().flex_1().min_w(76).gap(G.xs)
     .child(metaLabel(label, c))
     .child(div().text_size(T.value).font_medium().text_color(c.text).truncate()
-      .tooltip(options.tooltip ?? String(display)).child(display));
+      .hint(options.tooltip ?? String(display)).child(display));
 }
 
 /**
@@ -121,7 +122,7 @@ export function button(id, label, onClick, c, options = {}) {
     .on_click((event, cx) => { if (!disabled) onClick(event, cx); })
     .disabled(disabled)
     .accessibility_label(options.accessibilityLabel ?? options.tooltip ?? (typeof label === "string" ? label : "Button"))
-    .when(Boolean(options.tooltip), (root) => root.tooltip(options.tooltip))
+    .when(Boolean(options.tooltip), (root) => root.hint(options.tooltip))
     .when(options.square === true, (root) => root.w(H.control))
     .when(options.square !== true, (root) => root.px(options.padding ?? 10));
 
@@ -169,7 +170,7 @@ export function segmented(id, items, value, onChange, c) {
         .set_position(index + 1, items.length)
         .cursor_pointer()
         .accessibility_label(item.label)
-        .when(Boolean(item.tooltip), (el) => el.tooltip(item.tooltip))
+        .when(Boolean(item.tooltip), (el) => el.hint(item.tooltip))
         .when(!selected, (el) => el.hover((style) => style.bg(c.subtle)))
         .focus((style) => style.border_color(c.ring))
         .on_click((_event, cx) => {

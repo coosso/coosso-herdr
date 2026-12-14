@@ -100,8 +100,10 @@ sidebar footer height so their top borders form one continuous line, with a
       models such as DeepSeek run through Claude Code or Codex are strictly
       excluded.
     - **Overview** (`section:stats`): Lifetime KPIs, Tokens History heatmap
-      (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned, selected-day
-      breakdown), and a 3-column aligned summary band (`Model Distribution` ·
+      (`Daily` / `Weekly` / `Cumulative`, Sunday-aligned; the breakdown under
+      it follows the day under the pointer and shows today otherwise, read
+      from per-day figures the helper ships with the dashboard, with no popup
+      over the grid), and a 3-column aligned summary band (`Model Distribution` ·
       `Agent Distribution` · `Active Projects`) with jump-arrow links (`Explore →`)
       and clickable rows that auto-unfold and scroll straight to the matching
       section below.
@@ -116,11 +118,13 @@ sidebar footer height so their top borders form one continuous line, with a
       `Today` period switch, Project filter dropdown, and `Tokens` / `Cost` /
       `Requests` / `Active` metric switcher; covers 100% of ledger usage (both
       session events and historical daily rollups, annotated cleanly via inline
-      badge); **Agent Usage Trend** as one row per agent: a sparkline in its
-      signature color on its own scale (drawn with native paths, per-bucket
-      hover), then its total, share and recent change (last quarter of the
-      window against the span before it), all on one shared time axis;
-      then the ranking and detail described under Projects, mirrored.
+      badge); **Agent Usage Trend** as one stacked area chart (native paths,
+      each agent in its signature color, per-bucket hover listing every
+      agent's part), with a legend written straight onto the plot's top-left
+      corner, no box and no bar: color dot, agent, amount and share, ranked
+      top-down by each agent's tokens over the last 30 days whatever the
+      period, "Other" last; then the ranking and detail described under
+      Projects, mirrored.
     - **Projects** (`section:projects`): `All` / `Last 30 days` / `Last 7 days`
       / `Today` period switch, Agent filter dropdown, and `Tokens` / `Cost` /
       `Turns` / `Active` metric switcher; adaptive **Project Activity Trend**
@@ -242,14 +246,19 @@ sidebar footer height so their top borders form one continuous line, with a
     Stats, with the machine switch at its top, one row of KPI tiles under
     the chart, and the period switch at its bottom; the menu-bar window shows
     it in reverse. The dashboard header and limit cards show the time since the last
-    update. Balances sit on the card's header line. The token history card holds the selected day's
-    breakdown; the model metric switch sits with the model filters. Stats and
+    update. Balances sit on the card's header line. The token history card holds the hovered day's
+    breakdown (today by default); the model metric switch sits with the model filters. Stats and
     Model usage each have their own machine switch (All, This computer, each
     remote). Each dashboard section (Limits, Stats, Model usage) folds
     from its header line; the choice is saved in prefs and survives restarts. Local data
     sources are one row each with their scan status dot. A click anywhere on
     the bar opens the Usage Monitor tab.
     **Accounts** follow the signed-in agent and show its quota windows.
+    Each account's flyout card adds a 2×2 figure block: subscription length
+    in weeks (real time since its first recorded cycle, not the cycle count),
+    all-time total, this cycle's tokens and the peak cycle. The three token
+    figures are layered by color: now in the text color, peak in the theme's
+    magenta, total in its cyan; the length stays muted.
     Settings → **Subscriptions** holds two lists, Accounts and API keys, built
     from the same row: identity, quota windows or reading, then the same
     **Always show** and **Panel** switches. Any key can be pinned to the bar
@@ -277,6 +286,21 @@ sidebar footer height so their top borders form one continuous line, with a
     router (`bar` | `tab` | `stats` | `settings`).
 
 ## Watch out
+
+- The Usage Monitor dashboard never uses the window's tooltips: that layer
+  takes wheel and trackpad scrolling while a label is up, so the page stopped
+  scrolling under a resting pointer. Its labels go through `.hint(text)`
+  (`stats/hint.js`), drawn by the page beside the pointer with no handlers, so
+  the wheel passes through; they hide while the page scrolls. A test fails on
+  any `.tooltip(` in the dashboard's files (the bottom bar, which doesn't
+  scroll, and the account hover card, a window layer itself, keep theirs).
+- Switching a period, metric or mode re-runs `presenter.mjs prepare`. It keeps
+  the ledger rows and plan usage in `data/usage-monitor/prepare-cache.v8`
+  (rows keyed on the ledger's event count and last update, plan usage also on
+  the live limits and the minute), so a switch only re-derives the dashboard
+  (~0.14 s instead of ~0.6 s). The view also keeps its last six prepared
+  dashboards by presentation key, so switching back is immediate; a refresh
+  changes the key and retires them.
 
 The independent Layout Updater checks this repository’s main branch every
 15 minutes. Hovering over the Space Sidebar footer reveals a check icon

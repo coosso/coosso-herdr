@@ -5,18 +5,24 @@
 // Herdr's standalone SQLite ledger (`ledger.db`, beside the store file),
 // populated by incremental native log ingestors + an optional strict read-only
 // CC Switch bridge + v2 WebDAV monthly shard sync.
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { deserialize, serialize } from "node:v8";
 import {
   PRESENTATION_VERSION,
   compactDashboard,
   deriveDashboard,
+  deriveModelsSection,
   derivePopoverSummary,
+  deriveStatsSection,
   filterRowsByMachine,
+  isDay,
   leaderboard,
+  todayKey,
 } from "./analytics.js";
 import { readCommittedSnapshot } from "./collector.mjs";
 import { buildDashboardHtml } from "./export-html.mjs";
@@ -43,6 +49,8 @@ function usage() {
     "  presenter.mjs snapshot --store <file> --home <dir> [--options <json>]",
     "  presenter.mjs configure --store <file> --home <dir> --config <json> [--options <json>]",
     "  presenter.mjs prepare --store <file> [--options <json>]",
+    "  presenter.mjs section --section <plans|stats|models|agents|projects> --store <file> [--home <dir>] [--options <json>]",
+    "  presenter.mjs ingest --store <file> --home <dir> [--options <json>]",
     "  presenter.mjs status --store <file> [--options <json>]",
     "  presenter.mjs popover --store <file> --home <dir> [--options <json>]",
     "  presenter.mjs export-html --store <file> --home <dir> --out <file> [--app-home <dir>] [--options <json>]",
@@ -59,7 +67,7 @@ function parseArgs(argv) {
       options.help = true;
       continue;
     }
-    const match = /^--(store|home|config|options|out|app-home)(?:=(.*))?$/.exec(arg);
+    const match = /^--(store|home|config|options|out|app-home|section)(?:=(.*))?$/.exec(arg);
     if (!match) throw new Error(`unknown argument ${arg}`);
     const key = match[1];
     let value = match[2];
@@ -421,6 +429,193 @@ function readCachedIngestStats(db, config) {
   }
 }
 
+// What `prepare` reads from the ledger does not change when the person only
+// switches a period, metric or mode: the rows change with the ledger's own
+// events, and plan usage with those, the live limits and the clock. Reading
+// and deriving them is ~90% of a prepare, so `prepare` keeps them in one cache
+// file and rebuilds only what changed. Plan usage is also rebuilt each minute,
+// because its current windows move with time.
+const PREPARE_CACHE_VERSION = 2;
+const PLAN_CACHE_MS = 60_000;
+
+const digest = (value) => createHash("sha1").update(typeof value === "string" ? value : JSON.stringify(value ?? null)).digest("hex");
+
+function ledgerVersion(db) {
+  const events = db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_ms), 0) AS u FROM usage_events").get();
+  const rollups = db.prepare("SELECT COUNT(*) AS n FROM usage_rollups").get();
+  return `${events?.n ?? 0}:${events?.u ?? 0}:${rollups?.n ?? 0}`;
+}
+
+function quotaVersion(db) {
+  try {
+    const q = db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(observed_at_ms), 0) AS o, COALESCE(SUM(exhausted), 0) AS e FROM quota_snapshots").get();
+    return `${q?.n ?? 0}:${q?.o ?? 0}:${q?.e ?? 0}`;
+  } catch {
+    return "0:0:0";
+  }
+}
+
+function makeBaseSnapshotMeta(effectiveConfig, stats, sourceStats) {
+  const nowIso = new Date().toISOString();
+  return {
+    version: 1,
+    generatedAt: nowIso,
+    lastScanAt: nowIso,
+    lastCompletedScanAt: nowIso,
+    savedAt: nowIso,
+    config: effectiveConfig,
+    warnings: [],
+    warningCount: 0,
+    stats,
+    sourceStats,
+    scan: {
+      status: "complete",
+      generation: 1,
+      processed: stats.files ?? 0,
+      total: stats.files ?? 0,
+      files: stats.files ?? 0,
+      filesRead: stats.filesRead ?? 0,
+      bytesRead: 0,
+      decompressedBytes: 0,
+      errors: stats.errors ?? 0,
+      currentFile: null,
+      pendingFile: null,
+      workerPid: null,
+      error: null,
+    },
+  };
+}
+
+function cachedStatsForBase(db, effectiveConfig) {
+  const cached = readCachedIngestStats(db, effectiveConfig);
+  return {
+    stats: cached?.stats ?? {
+      files: 0,
+      filesRead: 0,
+      unchangedFiles: 0,
+      bytesRead: 0,
+      decompressedBytes: 0,
+      errors: 0,
+    },
+    sourceStats: cached?.sourceStats,
+  };
+}
+
+async function readPrepareCache(file) {
+  try {
+    const value = deserialize(await readFile(file));
+    return value?.version === PREPARE_CACHE_VERSION ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writePrepareCache(file, value) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    await writeFile(tmp, serialize({ ...value, version: PREPARE_CACHE_VERSION }));
+    await rename(tmp, file);
+  } catch {
+    // A cache that can't be written only costs the next prepare its speed.
+  }
+}
+
+async function loadPlanOnlyFromLedger(storePath, home, {
+  config = null,
+  liveLimits = null,
+  planMachine = "all",
+  cache = true,
+} = {}) {
+  const effectiveConfig = config ?? await loadSavedConfig(storePath, home);
+  const dataDir = path.dirname(storePath);
+  const ledgerFile = ledgerPathForStore(storePath);
+  const db = openLedger(ledgerFile);
+  try {
+    const { stats, sourceStats } = cachedStatsForBase(db, effectiveConfig);
+    const ver = ledgerVersion(db);
+    const qVer = quotaVersion(db);
+    const planCacheFile = path.join(dataDir, "plan-cache.v8");
+    const planKey = cache
+      ? digest([ver, qVer, planMachine || "all", liveLimits, Math.floor(Date.now() / PLAN_CACHE_MS)])
+      : null;
+    const cached = cache ? await readPrepareCache(planCacheFile) : null;
+    let planUsage;
+    if (cached && cached.planKey === planKey && cached.planUsage) {
+      planUsage = cached.planUsage;
+    } else {
+      const resolver = await loadAccountResolver(home);
+      planUsage = derivePlanUsageFromLedger(db, {
+        liveLimits,
+        machine: planMachine || "all",
+        persistLive: true,
+        resolver,
+      });
+      if (cache) {
+        await writePrepareCache(planCacheFile, { planKey, planUsage });
+      }
+    }
+    const warnings = [];
+    const remoteDisabled = await disabledMachines(dataDir, warnings);
+    const baseMeta = makeBaseSnapshotMeta(effectiveConfig, stats, sourceStats);
+    baseMeta.remoteDisabled = remoteDisabled;
+    baseMeta.remoteWarnings = warnings;
+    baseMeta.remoteTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return { planUsage, baseMeta, effectiveConfig, ledgerVersion: ver };
+  } finally {
+    db.close();
+  }
+}
+
+async function runIncrementalIngest(storePath, home, {
+  config = null,
+  budgetMs = 10_000,
+} = {}) {
+  const effectiveConfig = config ?? await loadSavedConfig(storePath, home);
+  const dataDir = path.dirname(storePath);
+  const ledgerFile = ledgerPathForStore(storePath);
+  const syncCfg = await readSyncConfig({ dataDir, home });
+  const db = openLedger(ledgerFile);
+  try {
+    const beforeVer = ledgerVersion(db);
+    const beforeQVer = quotaVersion(db);
+    const hadAnyData = Boolean(
+      db.prepare("SELECT 1 FROM usage_events LIMIT 1").get()
+      || db.prepare("SELECT 1 FROM usage_rollups LIMIT 1").get(),
+    );
+    const ingestResult = await refreshLocalLedger(db, {
+      home,
+      machineId: syncCfg.machineId,
+      displayName: syncCfg.machine,
+      sources: effectiveConfig.sources,
+      budgetMs,
+    });
+    const stats = buildAggregateStats(ingestResult, effectiveConfig);
+    const sourceStats = buildSourceStats(ingestResult, effectiveConfig);
+    try {
+      setMeta(db, "last_ingest_stats", JSON.stringify({ stats, sourceStats, at: new Date().toISOString() }));
+    } catch {
+      // Best-effort cache for subsequent reads.
+    }
+    const afterVer = ledgerVersion(db);
+    const afterQVer = quotaVersion(db);
+    const eventCount = Number(db.prepare("SELECT COUNT(*) AS n FROM usage_events").get()?.n ?? 0);
+    const warnings = [];
+    const remoteDisabled = await disabledMachines(dataDir, warnings);
+    const baseMeta = makeBaseSnapshotMeta(effectiveConfig, stats, sourceStats);
+    baseMeta.remoteDisabled = remoteDisabled;
+    baseMeta.remoteWarnings = warnings;
+    baseMeta.remoteTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const changed = beforeVer !== afterVer || beforeQVer !== afterQVer || (!hadAnyData && eventCount > 0);
+    return {
+      changed,
+      ledgerVersion: afterVer,
+      snapshot: compactSnapshot(baseMeta, eventCount),
+    };
+  } finally {
+    db.close();
+  }
+}
+
 async function loadLedgerSnapshot(storePath, home, {
   config = null,
   ingest = false,
@@ -429,6 +624,7 @@ async function loadLedgerSnapshot(storePath, home, {
   includePlanUsage = false,
   liveLimits = null,
   planMachine = "all",
+  cache = false,
 } = {}) {
   const effectiveConfig = config ?? await loadSavedConfig(storePath, home);
   const dataDir = path.dirname(storePath);
@@ -495,16 +691,43 @@ async function loadLedgerSnapshot(storePath, home, {
         error: null,
       },
     };
-    const snapshot = snapshotFromLedger(db, baseSnapshot, { touchTimestamps });
-    if (includePlanUsage) {
-      const resolver = await loadAccountResolver(home);
-      snapshot._planUsage = derivePlanUsageFromLedger(db, {
-        liveLimits,
-        machine: planMachine || "all",
-        persistLive: true,
-        resolver,
-      });
+    const useCache = cache && !touchTimestamps;
+    const cacheFile = path.join(dataDir, "prepare-cache.v8");
+    const planCacheFile = path.join(dataDir, "plan-cache.v8");
+    const ver = ledgerVersion(db);
+    const cached = useCache ? await readPrepareCache(cacheFile) : null;
+    const snapKey = useCache
+      ? digest([ver, effectiveConfig, Intl.DateTimeFormat().resolvedOptions().timeZone])
+      : null;
+    const snapHit = Boolean(cached && cached.snapKey === snapKey);
+    const snapshot = snapHit
+      ? { ...cached.snapshot, stats, sourceStats, scan: baseSnapshot.scan }
+      : snapshotFromLedger(db, baseSnapshot, { touchTimestamps });
+    if (useCache && !snapHit) {
+      const { _planUsage, ...plain } = snapshot;
+      await writePrepareCache(cacheFile, { snapKey, snapshot: plain });
     }
+    if (includePlanUsage) {
+      const qVer = quotaVersion(db);
+      const planKey = useCache ? digest([ver, qVer, planMachine || "all", liveLimits, Math.floor(Date.now() / PLAN_CACHE_MS)]) : null;
+      const planCached = useCache ? await readPrepareCache(planCacheFile) : null;
+      const planHit = Boolean(planCached && planCached.planKey === planKey && planCached.planUsage);
+      if (planHit) {
+        snapshot._planUsage = planCached.planUsage;
+      } else {
+        const resolver = await loadAccountResolver(home);
+        snapshot._planUsage = derivePlanUsageFromLedger(db, {
+          liveLimits,
+          machine: planMachine || "all",
+          persistLive: true,
+          resolver,
+        });
+        if (useCache) {
+          await writePrepareCache(planCacheFile, { planKey, planUsage: snapshot._planUsage });
+        }
+      }
+    }
+    snapshot._ledgerVersion = ver;
     return snapshot;
   } finally {
     db.close();
@@ -526,11 +749,14 @@ export async function run(argv, environment = {}) {
     const bundle = await buildRemoteBundle(path.dirname(fileURLToPath(import.meta.url)));
     return { exitCode: 0, stdout: `${JSON.stringify(bundle)}\n`, stderr: "" };
   }
-  if (!["snapshot", "configure", "prepare", "status", "popover", "export-html"].includes(command)) {
+  if (!["snapshot", "configure", "prepare", "section", "ingest", "status", "popover", "export-html"].includes(command)) {
     return { exitCode: 2, stdout: "", stderr: `unknown command ${command}\n${usage()}\n` };
   }
   if (!options.store) {
     return { exitCode: 2, stdout: "", stderr: "--store is required\n" };
+  }
+  if (command === "section" && !["plans", "stats", "models", "agents", "projects"].includes(options.section)) {
+    return { exitCode: 2, stdout: "", stderr: "--section must be one of plans, stats, models, agents, projects\n" };
   }
   if (command === "configure" && options.config === undefined) {
     return { exitCode: 2, stdout: "", stderr: "--config is required\n" };
@@ -571,7 +797,8 @@ export async function run(argv, environment = {}) {
 
   if (command === "popover") {
     const base = await loadLedgerSnapshot(storePath, home, {
-      ingest: true,
+      ingest: dashboardOptions.ingest !== false,
+      cache: true,
       includePlanUsage: true,
       liveLimits: dashboardOptions.liveLimits ?? null,
       planMachine: "all",
@@ -588,9 +815,137 @@ export async function run(argv, environment = {}) {
     return { exitCode: 0, stdout: `${JSON.stringify(summary)}\n`, stderr: "" };
   }
 
+  if (command === "ingest") {
+    const out = await runIncrementalIngest(storePath, home);
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify({
+        version: PRESENTATION_VERSION,
+        kind: "insights-ingest",
+        changed: out.changed,
+        ledgerVersion: out.ledgerVersion,
+        zone,
+        snapshot: out.snapshot,
+        error: null,
+      })}\n`,
+      stderr: "",
+    };
+  }
+
+  if (command === "section") {
+    const sec = options.section;
+    if (sec === "plans") {
+      const out = await loadPlanOnlyFromLedger(storePath, home, {
+        cache: true,
+        liveLimits: dashboardOptions.liveLimits ?? null,
+        planMachine: dashboardOptions.planMachine ?? "all",
+      });
+      return {
+        exitCode: 0,
+        stdout: `${JSON.stringify({
+          version: PRESENTATION_VERSION,
+          kind: "insights-section",
+          section: sec,
+          options: dashboardOptions,
+          zone,
+          ledgerVersion: out.ledgerVersion,
+          snapshot: compactSnapshot(out.baseMeta),
+          data: {
+            config: out.effectiveConfig,
+            includeCache: out.effectiveConfig.includeCache !== false,
+            planUsage: out.planUsage,
+          },
+          error: null,
+        })}\n`,
+        stderr: "",
+      };
+    }
+
+    const base = await loadLedgerSnapshot(storePath, home, {
+      ingest: false,
+      cache: true,
+      includePlanUsage: false,
+    });
+    const ver = base._ledgerVersion ?? null;
+    delete base._ledgerVersion;
+    const snapshot = await withMachines(base, storePath);
+    const config = normalizeConfig(snapshot?.config ?? {});
+    const today = isDay(dashboardOptions.today) ? dashboardOptions.today : todayKey();
+    const includeCache = config.includeCache;
+    const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+    const machines = Array.isArray(snapshot?.machines) ? snapshot.machines : [];
+    const remoteTimeZone = snapshot?.remoteTimeZone ?? null;
+    let data = null;
+    if (sec === "stats") {
+      const derived = deriveStatsSection(snapshot, dashboardOptions);
+      data = {
+        ...derived.payload,
+        overviewQuick: deriveOverviewQuick(derived.rows, derived.payload.includeCache),
+      };
+    } else if (sec === "models") {
+      data = deriveModelsSection(snapshot, dashboardOptions);
+    } else if (sec === "agents") {
+      const agentRows = typeof dashboardOptions.agentMachine === "string" && dashboardOptions.agentMachine
+        ? filterRowsByMachine(allRows, dashboardOptions.agentMachine)
+        : filterRowsByMachine(allRows, dashboardOptions.filters?.machine);
+      data = {
+        config,
+        machines,
+        remoteTimeZone,
+        includeCache,
+        today,
+        agents: deriveAgents(agentRows, {
+          today,
+          period: dashboardOptions.agentPeriod,
+          metric: dashboardOptions.agentMetric,
+          project: dashboardOptions.agentProject,
+          selected: dashboardOptions.agent,
+          includeCache,
+          weekStartsOn: config.weekStartsOn,
+        }),
+      };
+    } else if (sec === "projects") {
+      const projectRows = typeof dashboardOptions.projectMachine === "string" && dashboardOptions.projectMachine
+        ? filterRowsByMachine(allRows, dashboardOptions.projectMachine)
+        : filterRowsByMachine(allRows, dashboardOptions.filters?.machine);
+      data = {
+        config,
+        machines,
+        remoteTimeZone,
+        includeCache,
+        today,
+        projects: deriveProjects(projectRows, {
+          today,
+          period: dashboardOptions.projectPeriod,
+          metric: dashboardOptions.projectMetric,
+          agent: dashboardOptions.projectAgent,
+          selected: dashboardOptions.project,
+          includeCache,
+          weekStartsOn: config.weekStartsOn,
+        }),
+      };
+    }
+    return {
+      exitCode: 0,
+      stdout: `${JSON.stringify({
+        version: PRESENTATION_VERSION,
+        kind: "insights-section",
+        section: sec,
+        options: dashboardOptions,
+        zone,
+        ledgerVersion: ver,
+        snapshot: compactSnapshot(snapshot),
+        data,
+        error: null,
+      })}\n`,
+      stderr: "",
+    };
+  }
+
   if (command === "prepare" || command === "status") {
     const base = await loadLedgerSnapshot(storePath, home, {
       ingest: false,
+      cache: true,
       includePlanUsage: true,
       liveLimits: dashboardOptions.liveLimits ?? null,
       planMachine: dashboardOptions.planMachine ?? "all",

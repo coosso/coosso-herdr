@@ -5,8 +5,9 @@
 // `Background.pattern_slash`:
 // - Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline (click any bar to inspect cycle).
 // - Band 2 (Full Width): Unified Usage Breakdown Studio:
-//     - Left Rail: 3 clickable Stat-Tab Cards (`Peak full` / `Avg full` / `Avg usage`) showing
-//       core 7d tokens, effort-segmented bars, 5h estimates, and costs at a glance.
+//     - Left Rail: 3 clickable Stat-Tab Cards (`Current usage` / `Avg usage` / `Peak full`) showing
+//       core 7d tokens, effort-segmented bars, and costs at a glance; selecting any week above
+//       updates the `Current usage` card and synchronized Sankey to that week.
 //     - Right Panel: Synchronized GPU Cubic-Bezier Sankey Flow (`Model ──▶ Thinking Effort`),
 //       plus a Historical 7d Cycle Picker.
 import { Background, PathBuilder, div } from "gpui-kit";
@@ -21,8 +22,9 @@ import { G, H, R, T, card, mutedText } from "./ui.js";
 import { sharePct } from "./viz.js";
 import { effortColor, effortLabel, effortRank } from "../shared/effort.js";
 import { agentColor, modelColorMap } from "../shared/chart.js";
-import { MIN_7D_ANALYSIS_PCT } from "./plan-usage.js";
+import { MIN_7D_ANALYSIS_PCT, resolvePlanViewState } from "./plan-usage.js";
 import { formatTooltipNumber, modelDisplayName, tr } from "../shared/i18n.js";
+import "./hint.js"; // adds .hint(text) to elements
 
 const HERO_CHART_H = 108;
 const HERO_TOP_PAD = 28;
@@ -152,7 +154,7 @@ function buildSankeyRibbonPath(x0, yL0, yL1, x1, yR0, yR1) {
 // ---------------------------------------------------------------------------
 // Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline
 
-function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
+function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurrentIdx, ctx) {
   const { c, lang, includeCache, width = 960, onSelect7d } = ctx;
   const s = tr(lang);
   const accent = agentColor(account.harness);
@@ -267,7 +269,7 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
                   .px(5).py(1).rounded(4)
                   .bg(tint(EST_COLOR, "24")).border_1().border_color(tint(EST_COLOR, "78"))
                   .text_size(9).font_semibold().text_color(EST_COLOR).whitespace_nowrap()
-                  .tooltip(`${s("planRefBaseline7d")}: ${formatTooltipNumber(refLineVal, lang)} ${s("unitTokens")}`)
+                  .hint(`${s("planRefBaseline7d")}: ${formatTooltipNumber(refLineVal, lang)} ${s("unitTokens")}`)
                   .child(`${s("planRefShort")} ${formatCompact(refLineVal, lang)}`),
               )))
             // Plot Canvas
@@ -313,8 +315,8 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
                   return div().id(`ins-plan-col-${account.id}-${b.key}`).flex_grow(1.0).flex_basis(0).min_w(0).h_full().relative().rounded_t(6)
                     .cursor_pointer()
                     .hover((st) => st.bg(tint(accent, "10")))
-                    .on_click((_ev, clickCx) => onSelect7d?.(b.selected ? null : b.idx, clickCx))
-                    .tooltip(b.tip)
+                    .on_click((_ev, clickCx) => onSelect7d?.(b.selected && b.idx !== defaultCurrentIdx ? null : b.idx, clickCx))
+                    .hint(b.tip)
                     .when(b.selected, (x) => x.child(
                       div().absolute().top(0).left(0).size_full().rounded_t(6)
                         .bg(tint(accent, "12")).border_1().border_color(tint(accent, "36")),
@@ -371,7 +373,7 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
                   : (wideCols ? b.rangeStr : b.startShort);
                 return v_flex().flex_grow(1.0).flex_basis(0).min_w(0).items_center().gap(1)
                   .cursor_pointer()
-                  .on_click((_ev, clickCx) => onSelect7d?.(b.selected ? null : b.idx, clickCx))
+                  .on_click((_ev, clickCx) => onSelect7d?.(b.selected && b.idx !== defaultCurrentIdx ? null : b.idx, clickCx))
                   .child(div().w_full().text_center().truncate().text_size(9.5)
                     .text_color(b.selected ? c.text : (b.current ? accent : c.mutedForeground))
                     .when(b.selected || b.current, (x) => x.font_semibold())
@@ -383,9 +385,8 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, ctx) {
 
 // ---------------------------------------------------------------------------
 // Band 2 (Full Width): Unified Model → Thinking Effort Studio
-// Combines the 3 aggregate modes (Peak Full / Avg Full / Avg Usage) + Historical 7d Cycle
-// selector, visualized KPI Ribbon (effort-segmented quota bar, benchmark comparison, 5h spark
-// bars, cache/cost gauge), and full-width GPU Cubic-Bezier Sankey flow.
+// Combines the 3 equal-level modes (Current usage / Avg usage / Peak full) + Historical 7d Cycle
+// selector, effort-segmented quota bars, and full-width GPU Cubic-Bezier Sankey flow.
 
 function effortSegmentedBar(efforts, fillPct, includeCache, { show30Tick = false, height = 7, c, tooltip = null }) {
   const safeFill = Math.max(0, Math.min(100, Number(fillPct) || 0));
@@ -411,7 +412,7 @@ function effortSegmentedBar(efforts, fillPct, includeCache, { show30Tick = false
   }
 
   return div().w_full().h(height).rounded_full().bg(c.muted).relative().overflow_hidden()
-    .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+    .when(Boolean(tooltip), (el) => el.hint(tooltip))
     .children(segments.map((seg) => window.paint_path(
       seg.path,
       Background.linear_gradient(90, tint(seg.color, "cc"), seg.color),
@@ -472,11 +473,12 @@ function tokenComboRow({
     ));
 }
 
-function buildCycleSelectMenu(account, windows7d, selectedIdx, ctx) {
+function buildCycleSelectMenu(account, windows7d, currentIdx, defaultCurrentIdx, ctx) {
   const { c, lang, includeCache, cycleMenuOpen, onToggleCycleMenu, onSelect7d } = ctx;
   const s = tr(lang);
   const accent = agentColor(account.harness);
-  const selectedWin = selectedIdx !== null ? windows7d[selectedIdx] ?? null : null;
+  const selectedWin = currentIdx !== null ? windows7d[currentIdx] ?? null : null;
+  const isCustomCycle = currentIdx !== null && currentIdx !== defaultCurrentIdx;
 
   const triggerLabel = selectedWin
     ? `${selectedWin.isCurrent ? `${s("planCurrentShort")} · ` : ""}${format7dRange(selectedWin)}`
@@ -486,7 +488,7 @@ function buildCycleSelectMenu(account, windows7d, selectedIdx, ctx) {
     : null;
 
   const menuTotalW = 186;
-  const triggerW = selectedWin ? menuTotalW - 30 : menuTotalW;
+  const triggerW = isCustomCycle ? menuTotalW - 30 : menuTotalW;
   const trigger = Button.new(`ins-plan-cycle-trigger-${account.id}`)
     .w(triggerW).h(26).px(9).gap(6).items_center().justify_between().rounded(R.control)
     .bg(selectedWin ? tint(accent, "1a") : c.secondary)
@@ -516,29 +518,8 @@ function buildCycleSelectMenu(account, windows7d, selectedIdx, ctx) {
     menu.content(
       v_flex().w(276).max_h(320).overflow_y_scrollbar().p(4).gap(2).rounded(R.card)
         .bg(c.popover).border_1().border_color(c.border)
-        // Clear selection -> back to the 3 summary tabs
-        .child(
-          Button.new(`ins-plan-cycle-opt-summary-${account.id}`)
-            .w_full().h(28).px(8).gap(6).items_center().justify_between().rounded(R.control)
-            .cursor_pointer()
-            .when(selectedIdx === null, (el) => el.bg(c.selected))
-            .hover((st) => st.bg(c.subtle))
-            .on_click((_ev, clickCx) => {
-              onSelect7d?.(null, clickCx);
-              onToggleCycleMenu?.(false, clickCx);
-            })
-            .child(h_flex().items_center().gap(6).min_w(0)
-              .child(div().size(5.5).flex_none().rounded_full().bg(selectedIdx === null ? accent : c.dim))
-              .child(div().truncate().text_size(T.label).font_medium()
-                .text_color(selectedIdx === null ? c.text : c.mutedForeground)
-                .child(s("planCycleSelectNone"))))
-            .when(selectedIdx === null, (el) => el.child(
-              div().text_size(9.5).font_semibold().text_color(accent).child("✓"),
-            )),
-        )
-        .child(div().w_full().h(1).my(2).bg(c.border).opacity(0.65))
         .children(windows7d.map((w, idx) => {
-          const isSel = selectedIdx === idx;
+          const isSel = currentIdx === idx;
           const tok = pickTokens(w.actual, includeCache);
           const pctStr = w.exhausted
             ? "100%"
@@ -572,12 +553,12 @@ function buildCycleSelectMenu(account, windows7d, selectedIdx, ctx) {
 
   return h_flex().w(menuTotalW).flex_none().items_center().gap(4)
     .child(menu)
-    .when(Boolean(selectedWin), (el) => el.child(
+    .when(isCustomCycle, (el) => el.child(
       Button.new(`ins-plan-cycle-clear-${account.id}`)
         .size(26).flex_none().items_center().justify_center().rounded(R.control)
         .bg(c.secondary).border_1().border_color(c.border)
         .cursor_pointer().hover((st) => st.bg(c.subtle))
-        .tooltip(s("planCycleClearTip"))
+        .hint(s("planCycleClearTip"))
         .on_click((_ev, clickCx) => {
           onSelect7d?.(null, clickCx);
           onToggleCycleMenu?.(false, clickCx);
@@ -729,11 +710,9 @@ function summaryTabCard(account, tabId, view, { active, wide = true, includeCach
   const pctNum = view?.exhausted
     ? 100
     : (view?.peakPercent !== null && Number.isFinite(view?.peakPercent) ? view.peakPercent : null);
-  const fillPct = tabId === "avg_full"
-    ? 100
-    : (pctNum !== null
-      ? Math.max(0, Math.min(100, pctNum))
-      : (estTok && estTok > 0 ? Math.max(0, Math.min(100, (tok / estTok) * 100)) : 100));
+  const fillPct = pctNum !== null
+    ? Math.max(0, Math.min(100, pctNum))
+    : (estTok && estTok > 0 ? Math.max(0, Math.min(100, (tok / estTok) * 100)) : 100);
 
   const hitText = formatPctRate(trueCacheHitRate(view?.actual));
   const costVal = view?.actual?.cost ?? 0;
@@ -741,11 +720,18 @@ function summaryTabCard(account, tabId, view, { active, wide = true, includeCach
   const combo = shortComboParts(pb, lang);
   const pbShare = comboShareRate(pb, view?.actual, includeCache);
 
-  let title = s("planTabPeakFull");
+  let title = s("planTabCurrent");
   let badgeText = null;
   let badgeColor = accent;
   let subLeft = "";
-  if (tabId === "peak_full") {
+  if (tabId === "current") {
+    title = s("planTabCurrent");
+    badgeText = view?.exhausted
+      ? s("planPeakFullBadge")
+      : (pctNum !== null ? `${Math.round(pctNum)}%` : s("planStatusUnmeasured"));
+    badgeColor = statusColor(view, c, accent);
+    subLeft = `${format7dRange(view)} · ${s("hitShort")} ${hitText}`;
+  } else if (tabId === "peak_full") {
     title = view?.sourceKind === "exhausted" || view?.sourceKind === "near_full"
       ? s("planTabPeakFull")
       : s("planPeakObservedTitle");
@@ -754,11 +740,6 @@ function summaryTabCard(account, tabId, view, { active, wide = true, includeCach
       : (pctNum !== null ? `${Math.round(pctNum)}%` : s("planStatusUnmeasured"));
     badgeColor = view?.exhausted ? c.destructive : (pctNum !== null && pctNum >= 80 ? AMBER : accent);
     subLeft = `${format7dRange(view)} · ${s("hitShort")} ${hitText}`;
-  } else if (tabId === "avg_full") {
-    title = s("planTabAvgFull");
-    badgeText = s("planSampleCyclesBadge").replace("{n}", formatInt(view?.sampleCount ?? 0));
-    badgeColor = EST_COLOR;
-    subLeft = `${s("planAvgRequestsShort").replace("{n}", formatInt(view?.actual?.requests ?? 0))} · ${hitText}`;
   } else {
     title = s("planTabAvgActual");
     badgeText = pctNum !== null
@@ -781,7 +762,7 @@ function summaryTabCard(account, tabId, view, { active, wide = true, includeCach
     .h(UNIFIED_CARD_H).min_w(0).overflow_hidden().px(10.5).py(7).justify_between()
     .when(wide, (el) => el.w_full().flex_none())
     .when(!wide, (el) => el.flex_grow(1.0).flex_basis(0))
-    .rounded(R.control).cursor_pointer().tooltip(tip)
+    .rounded(R.control).cursor_pointer().hint(tip)
     .bg(active ? tint(accent, "16") : c.canvas)
     .border_1().border_color(active ? tint(accent, "88") : c.border)
     .hover((st) => st.bg(active ? tint(accent, "1e") : c.subtle))
@@ -816,11 +797,9 @@ function summaryTabCard(account, tabId, view, { active, wide = true, includeCach
       )));
 }
 
-function unifiedModelFlowCard(account, pool, windows7d, ctx) {
+function unifiedModelFlowCard(account, pool, windows7d, planState, ctx) {
   const {
     c, lang, includeCache, width = 960, logo,
-    summaryTab = "peak_full",
-    selected7dIndex = null,
     cycleMenuOpen = false,
     onSelectSummaryTab,
     onSelect7d,
@@ -832,23 +811,14 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
   const accent = agentColor(account.harness);
   const cal5h = pool.calibration?.["5h"] ?? {};
 
-  const isSingleCycle = selected7dIndex !== null && Boolean(windows7d[selected7dIndex]);
-  const summaryViews = pool.summaryViews ?? {};
-  const peakView = summaryViews.peakFull ?? windows7d[0] ?? null;
-  const avgFullView = summaryViews.avgFull ?? peakView;
-  const avgActualView = summaryViews.avgActual ?? peakView;
-
-  const activeView = isSingleCycle
-    ? { ...windows7d[selected7dIndex], mode: "cycle", sampleCount: 1, totalCycles: windows7d.length }
-    : (summaryTab === "avg_full"
-      ? avgFullView
-      : (summaryTab === "avg_actual" ? avgActualView : peakView));
+  const { effectiveTab, defaultCurrentIdx, currentIdx, views, activeView } = planState;
+  const isCurrentMode = effectiveTab === "current";
 
   if (!activeView) {
     return card(c, G.lg, G.sm).child(mutedText(s("planNoWindowsYet"), c));
   }
 
-  const mode = activeView.mode ?? "cycle";
+  const mode = activeView.mode ?? "current";
   const actTok = pickTokens(activeView.actual, includeCache);
   const bl = activeView.baseline ?? pool.baseline ?? null;
   const baselineName = bl ? `${modelDisplayName(bl.model, lang)} · ${effortLabel(bl.effort)}` : null;
@@ -862,18 +832,15 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
   if (mode === "peak_full") {
     activeChipText = `${s("planTabPeakFull")} · ${format7dRange(activeView)}`;
     activeChipColor = activeView.exhausted ? c.destructive : accent;
-  } else if (mode === "avg_full") {
-    activeChipText = `${s("planTabAvgFull")} · ${s("planSampleCyclesBadge").replace("{n}", formatInt(activeView.sampleCount))}`;
-    activeChipColor = EST_COLOR;
   } else if (mode === "avg_actual") {
     activeChipText = `${s("planTabAvgActual")} · ${s("planSampleCyclesBadge").replace("{n}", formatInt(activeView.sampleCount))}`;
     activeChipColor = accent;
   } else {
-    activeChipText = `${activeView.isCurrent ? `${s("planCurrentShort")} · ` : ""}${format7dRange(activeView)}`;
+    activeChipText = `${activeView.isCurrent ? s("planCurrentShort") : s("planTabCurrent")} · ${format7dRange(activeView)}`;
     activeChipColor = statusColor(activeView, c, accent);
   }
 
-  const showManualToggle = isSingleCycle
+  const showManualToggle = isCurrentMode
     && Boolean(onToggleManualExhausted)
     && (activeView.manualExhausted || (activeView.telemetry !== "measured" && !activeView.exhausted));
 
@@ -940,20 +907,20 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
   const leftColW = wide ? 186 : 134;
   const rightColW = wide ? 174 : 126;
 
-  // Left Integrated 3-Card Tab Stack (Peak Full / Avg Full / Avg Usage)
+  // Left Integrated 3-Card Tab Stack (Current usage / Avg usage / Peak full)
   const leftTabCards = [
-    summaryTabCard(account, "peak_full", peakView, {
-      active: !isSingleCycle && summaryTab === "peak_full",
+    summaryTabCard(account, "current", views.current, {
+      active: effectiveTab === "current",
       wide, cal5h, includeCache, lang, c, s,
       onClick: onSelectSummaryTab,
     }),
-    summaryTabCard(account, "avg_full", avgFullView, {
-      active: !isSingleCycle && summaryTab === "avg_full",
+    summaryTabCard(account, "avg_actual", views.avg_actual, {
+      active: effectiveTab === "avg_actual",
       wide, cal5h, includeCache, lang, c, s,
       onClick: onSelectSummaryTab,
     }),
-    summaryTabCard(account, "avg_actual", avgActualView, {
-      active: !isSingleCycle && summaryTab === "avg_actual",
+    summaryTabCard(account, "peak_full", views.peak_full, {
+      active: effectiveTab === "peak_full",
       wide, cal5h, includeCache, lang, c, s,
       onClick: onSelectSummaryTab,
     }),
@@ -979,7 +946,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
               if (compactLeft) {
                 return h_flex().absolute().top(leftLabelTops[idx]).left(0).w_full().h(19)
                   .items_center().justify_between().gap(5).px(4).rounded(R.control)
-                  .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                  .hover((st) => st.bg(c.subtle)).hint(tip)
                   .child(h_flex().items_center().gap(4).min_w(0)
                     .when(Boolean(icon), (x) => x.child(icon))
                     .child(div().min_w(0).truncate().text_size(9.5).font_semibold().text_color(c.text)
@@ -992,7 +959,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
               }
               return v_flex().absolute().top(leftLabelTops[idx]).left(0).w_full()
                 .gap(1.5).px(5).py(2).rounded(R.control)
-                .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                .hover((st) => st.bg(c.subtle)).hint(tip)
                 .child(h_flex().w_full().items_center().justify_between().gap(5)
                   .child(h_flex().items_center().gap(5).min_w(0)
                     .when(Boolean(icon), (x) => x.child(icon))
@@ -1031,7 +998,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
               if (compactRight) {
                 return h_flex().absolute().top(rightLabelTops[idx]).left(0).w_full().h(19)
                   .items_center().justify_between().gap(5).px(4).rounded(R.control)
-                  .hover((st) => st.bg(c.subtle)).tooltip(tip)
+                  .hover((st) => st.bg(c.subtle)).hint(tip)
                   .child(h_flex().items_center().gap(4.5).flex_none()
                     .child(div().size(5.5).flex_none().rounded_full().bg(effClr))
                     .child(div().text_size(9.5).font_semibold().text_color(c.text).whitespace_nowrap()
@@ -1043,7 +1010,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
                       .child(sharePct(e.share))));
               }
               return v_flex().absolute().top(rightLabelTops[idx]).left(0).w_full()
-                .gap(1.5).px(5).py(2).rounded(R.control).hover((st) => st.bg(c.subtle)).tooltip(tip)
+                .gap(1.5).px(5).py(2).rounded(R.control).hover((st) => st.bg(c.subtle)).hint(tip)
                 .child(h_flex().w_full().items_center().justify_between().gap(5)
                   .child(h_flex().items_center().gap(5)
                     .child(div().size(6).flex_none().rounded_full().bg(effClr))
@@ -1065,7 +1032,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
 
   // Right Header Left Group: Historical 7d Cycle Picker aligned flush to the Right Panel's top-left + optional Manual Exhausted action
   const cycleControls = h_flex().flex_none().h(26).items_center().gap(6)
-    .child(buildCycleSelectMenu(account, windows7d, isSingleCycle ? selected7dIndex : null, {
+    .child(buildCycleSelectMenu(account, windows7d, currentIdx, defaultCurrentIdx, {
       c, lang, includeCache, cycleMenuOpen, onToggleCycleMenu, onSelect7d,
     }))
     .when(showManualToggle, (el) => el.child(
@@ -1074,7 +1041,7 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
         .bg(activeView.manualExhausted ? tint(c.destructive, "1c") : c.secondary)
         .border_1().border_color(activeView.manualExhausted ? tint(c.destructive, "55") : c.border)
         .cursor_pointer().hover((st) => st.bg(c.subtle))
-        .tooltip(activeView.manualExhausted ? s("planUnmarkExhaustedTip") : s("planMarkExhaustedTip"))
+        .hint(activeView.manualExhausted ? s("planUnmarkExhaustedTip") : s("planMarkExhaustedTip"))
         .on_click((_ev, clickCx) => {
           if (manualBusy) return;
           onToggleManualExhausted({
@@ -1100,14 +1067,14 @@ function unifiedModelFlowCard(account, pool, windows7d, ctx) {
     ))
     .when(Boolean(baselineShort), (el) => el.child(
       div().truncate().text_size(9.5).text_color(c.dim)
-        .tooltip(s("planBaselineTip").replace("{baseline}", baselineName))
+        .hint(s("planBaselineTip").replace("{baseline}", baselineName))
         .child(s("planBaselineLine").replace("{baseline}", baselineShort)),
     ))
     .when(Number.isFinite(activeView.mixRate) && Boolean(baselineName), (el) => el.child(
       div().h(22).flex_none().flex().items_center().px(7).rounded_full().bg(c.secondary).border_1().border_color(c.border)
-        .tooltip(s("planBaselineTip").replace("{baseline}", baselineName))
+        .hint(s("planBaselineTip").replace("{baseline}", baselineName))
         .text_size(9.5).font_semibold().text_color(rateTone(activeView.mixRate, c)).whitespace_nowrap()
-        .child((isSingleCycle ? s("planMixRate") : s("planViewMixRate")).replace("{rate}", formatRatio(activeView.mixRate))),
+        .child((isCurrentMode ? s("planMixRate") : s("planViewMixRate")).replace("{rate}", formatRatio(activeView.mixRate))),
     ));
 
   return card(c, 12, 9).w_full()
@@ -1148,7 +1115,7 @@ export function planUsageBody(planUsage, ctx) {
   const {
     c, lang, width = 960,
     selectedAccount,
-    summaryTab = "peak_full",
+    summaryTab = "current",
     selected7dIndex = null,
     cycleMenuOpen = false,
     includeCache,
@@ -1176,24 +1143,20 @@ export function planUsageBody(planUsage, ctx) {
     return card(c, G.lg, G.sm).child(mutedText(s("planNoWindowsYet"), c));
   }
 
-  const safeIdx = Number.isInteger(selected7dIndex) && selected7dIndex >= 0 && selected7dIndex < windows7d.length
-    ? selected7dIndex
-    : null;
+  const planState = resolvePlanViewState(pool, { summaryTab, selected7dIndex });
 
   return v_flex().w_full().gap(10)
     // Band 1 (Full Width): Hero Direct-Labeled 7d Cycles Timeline
-    .child(fullWidthCyclesCard(account, pool, windows7d, safeIdx, {
+    .child(fullWidthCyclesCard(account, pool, windows7d, planState.highlightedBarIdx, planState.defaultCurrentIdx, {
       c, lang, includeCache, width, onSelect7d,
     }))
     // Band 2 (Full Width): Unified Usage Breakdown Studio (Left 3 Stat-Tab Cards + Right Sankey)
-    .child(unifiedModelFlowCard(account, pool, windows7d, {
+    .child(unifiedModelFlowCard(account, pool, windows7d, planState, {
       c,
       lang,
       includeCache,
       width,
       logo,
-      summaryTab,
-      selected7dIndex: safeIdx,
       cycleMenuOpen,
       onSelectSummaryTab,
       onSelect7d,

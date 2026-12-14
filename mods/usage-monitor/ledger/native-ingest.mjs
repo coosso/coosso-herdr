@@ -31,7 +31,36 @@ import {
 const MAX_TRAVERSAL = 100_000;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const MAX_BLOB = 16 * 1024 * 1024;
-const NATIVE_PARSER_VERSION = 4;
+const NATIVE_PARSER_VERSION = 5;
+const MIN_PLAUSIBLE_LATENCY_MS = 100;
+const MAX_PLAUSIBLE_LATENCY_MS = 60 * 60 * 1000;
+const SAME_FLUSH_SLACK_MS = 100;
+const MAX_CHAIN_HOPS = 32;
+const MAX_STATE_CHAIN = 128;
+const MAX_STATE_API_REQS = 64;
+const MAX_STATE_MSG_TIMINGS = 16;
+
+function plausibleLatencyMs(ms) {
+  if (!Number.isFinite(ms)) return 0;
+  const delta = Math.floor(ms);
+  return delta >= MIN_PLAUSIBLE_LATENCY_MS && delta <= MAX_PLAUSIBLE_LATENCY_MS ? delta : 0;
+}
+
+function estimatedLatencyMs(startMs, endMs) {
+  if (!(startMs > 0) || !(endMs > startMs)) return 0;
+  return plausibleLatencyMs(endMs - startMs);
+}
+
+function estimatedFirstTokenMs(startMs, firstOutputMs, latencyMs) {
+  if (!(startMs > 0) || !(firstOutputMs > startMs) || !(latencyMs > 0)) return 0;
+  const delta = Math.floor(firstOutputMs - startMs);
+  return delta > 0 && delta <= latencyMs ? delta : 0;
+}
+
+function tailEntriesObject(map, limit) {
+  const entries = [...map.entries()];
+  return Object.fromEntries(entries.length > limit ? entries.slice(entries.length - limit) : entries);
+}
 
 export const DEFAULT_NATIVE_SOURCES = Object.freeze([
   { id: "claude", adapter: "claude", enabled: true, roots: ["~/.claude/projects"] },
@@ -348,6 +377,25 @@ async function ingestClaudeFile(filePath, info, ctx) {
   const state = sameFile && prev.state
     ? { ...prev.state }
     : { sessionId: "", project: "unknown", fallbackTs: null, accountUuid: "" };
+  const chain = new Map(Object.entries(state.recentChain ?? {}));
+  const apiRequests = new Map(Object.entries(state.recentApiReqs ?? {}));
+  const msgTimings = new Map(Object.entries(state.recentMsgTimings ?? {}));
+  const resolveClaudeStartMs = (timing) => {
+    let chainStart = 0;
+    let cursor = timing.firstParent || "";
+    for (let hop = 0; hop < MAX_CHAIN_HOPS && cursor; hop += 1) {
+      const node = chain.get(cursor);
+      if (!node) break;
+      if (!node.a) {
+        if (node.t > 0) chainStart = node.t;
+        break;
+      }
+      cursor = node.p || "";
+    }
+    const sentMs = timing.requestRef ? (apiRequests.get(timing.requestRef) || 0) : 0;
+    if (chainStart > 0 && sentMs > 0) return Math.max(chainStart, sentMs);
+    return chainStart || sentMs;
+  };
   const cutoff = ctx.cutoffs.get("claude") ?? null;
   let inserted = 0;
   let merged = 0;
@@ -366,6 +414,18 @@ async function ingestClaudeFile(filePath, info, ctx) {
     if (typeof rec.accountUuid === "string" && rec.accountUuid) state.accountUuid = rec.accountUuid;
     const tsMs = parseTs(rec.timestamp) ?? state.fallbackTs;
     if (tsMs && !state.fallbackTs) state.fallbackTs = tsMs;
+
+    if (typeof rec.uuid === "string" && rec.uuid) {
+      chain.set(rec.uuid, {
+        p: typeof rec.parentUuid === "string" ? rec.parentUuid : "",
+        t: parseTs(rec.timestamp) ?? 0,
+        a: rec.type === "attachment" ? 1 : 0,
+      });
+    }
+    if (rec.type === "api-request" && typeof rec.id === "string" && rec.id) {
+      const reqTs = parseTs(rec.timestamp);
+      if (reqTs) apiRequests.set(rec.id, reqTs);
+    }
 
     if (rec.type === "system" && rec.subtype === "turn_duration" && Number.isFinite(rec.durationMs) && rec.durationMs > 0) {
       if (state.lastEventId) {
@@ -388,6 +448,39 @@ async function ingestClaudeFile(filePath, info, ctx) {
     if (cutoff && utcDay(tsMs) <= cutoff) continue;
 
     const msg = rec.message;
+    const msgId = typeof msg.id === "string" && msg.id ? msg.id : "";
+    let latencyMs = 0;
+    let firstTokenMs = 0;
+    if (msgId) {
+      const blockEndMs = parseTs(rec.timestamp) ?? 0;
+      let timing = msgTimings.get(msgId);
+      if (!timing) {
+        const startsAtFirstBlock = rec.apiBlockIndex == null || rec.apiBlockIndex === 0;
+        let firstOutputMs = 0;
+        const thinkDur = Number(rec.thinkingDurationMs);
+        if (startsAtFirstBlock && blockEndMs > 0 && Number.isFinite(thinkDur) && thinkDur > 0
+          && Array.isArray(msg.content) && msg.content[0]?.type === "thinking") {
+          firstOutputMs = Math.floor(blockEndMs - thinkDur);
+        }
+        timing = {
+          firstParent: typeof rec.parentUuid === "string" ? rec.parentUuid : "",
+          requestRef: typeof rec.requestRef === "string" ? rec.requestRef : "",
+          startsAtFirstBlock,
+          firstOutputMs,
+          endMs: blockEndMs,
+        };
+        msgTimings.set(msgId, timing);
+      } else if (blockEndMs > timing.endMs) {
+        timing.endMs = blockEndMs;
+      }
+      if (msg.stop_reason && timing.startsAtFirstBlock && timing.endMs > 0) {
+        const startMs = resolveClaudeStartMs(timing);
+        latencyMs = estimatedLatencyMs(startMs, timing.endMs);
+        if (latencyMs > 0 && timing.firstOutputMs > 0) {
+          firstTokenMs = estimatedFirstTokenMs(startMs, timing.firstOutputMs, latencyMs);
+        }
+      }
+    }
     const usage = msg.usage && typeof msg.usage === "object" ? msg.usage : null;
     if (!usage) continue;
 
@@ -403,7 +496,6 @@ async function ingestClaudeFile(filePath, info, ctx) {
     const effort = resolveEventEffort(rec.perTurnEffort || rec.effort, model);
     const sessionId = sid || state.sessionId || path.basename(filePath, ".jsonl");
     const project = (typeof rec.cwd === "string" && rec.cwd) ? rec.cwd : (state.project || "unknown");
-    const msgId = typeof msg.id === "string" && msg.id ? msg.id : "";
     const eventId = msgId
       ? `claude:${msgId}`
       : (typeof rec.uuid === "string" && rec.uuid ? `claude:uuid:${rec.uuid}` : `claude:h:${sha256Short(sessionId, tsMs, line)}`);
@@ -430,6 +522,8 @@ async function ingestClaudeFile(filePath, info, ctx) {
       reasoningTokens,
       costUsd,
       costSource: costUsd > 0 ? "pricing" : "none",
+      latencyMs,
+      firstTokenMs,
       source: "native",
       effort,
       accountId: ctx.resolver ? ctx.resolver.resolveClaudeAccount(state.accountUuid) : "claude",
@@ -438,6 +532,10 @@ async function ingestClaudeFile(filePath, info, ctx) {
     if (res.inserted) inserted += 1;
     else if (res.merged) merged += 1;
   }
+
+  state.recentChain = tailEntriesObject(chain, MAX_STATE_CHAIN);
+  state.recentApiReqs = tailEntriesObject(apiRequests, MAX_STATE_API_REQS);
+  state.recentMsgTimings = tailEntriesObject(msgTimings, MAX_STATE_MSG_TIMINGS);
 
   setCursor(ctx.db, cursorKey, {
     v: NATIVE_PARSER_VERSION,
@@ -508,8 +606,48 @@ async function ingestCodexFile(filePath, info, ctx) {
       hasTokenUsageRecords: false,
       lastTotalRaw: null,
       lastTotalKey: "",
+      timer: {
+        lastBoundaryMs: 0,
+        lastTokenCountMs: 0,
+        requestStartMs: 0,
+        lastModelOutputMs: 0,
+        toolOutputAfterModelOutputMs: 0,
+        firstOutputMs: 0,
+      },
     };
   }
+  if (!state.timer) {
+    state.timer = {
+      lastBoundaryMs: 0,
+      lastTokenCountMs: 0,
+      requestStartMs: 0,
+      lastModelOutputMs: 0,
+      toolOutputAfterModelOutputMs: 0,
+      firstOutputMs: 0,
+    };
+  }
+  const finishCodexTimer = (endCandidateMs, { fromUsageRecord = false } = {}) => {
+    const t = state.timer;
+    const startMs = t.requestStartMs || t.lastBoundaryMs;
+    const firstOutputMs = t.firstOutputMs;
+    const waitedForTools = !fromUsageRecord
+      && t.toolOutputAfterModelOutputMs > 0
+      && (!(endCandidateMs > 0) || endCandidateMs - t.toolOutputAfterModelOutputMs <= SAME_FLUSH_SLACK_MS);
+    const endMs = waitedForTools && t.lastModelOutputMs > 0 ? t.lastModelOutputMs : endCandidateMs;
+    state.timer = {
+      lastBoundaryMs: Math.max(t.lastBoundaryMs, endCandidateMs || 0),
+      lastTokenCountMs: endCandidateMs || t.lastTokenCountMs,
+      requestStartMs: 0,
+      lastModelOutputMs: 0,
+      toolOutputAfterModelOutputMs: 0,
+      firstOutputMs: 0,
+    };
+    const latencyMs = estimatedLatencyMs(startMs, endMs);
+    const firstTokenMs = latencyMs > 0 && firstOutputMs > 0
+      ? estimatedFirstTokenMs(startMs, firstOutputMs, latencyMs)
+      : 0;
+    return { latencyMs, firstTokenMs };
+  };
 
   const cutoff = ctx.cutoffs.get("codex") ?? null;
   let inserted = 0;
@@ -571,6 +709,7 @@ async function ingestCodexFile(filePath, info, ctx) {
     }
 
     if (rec.type === "turn_context") {
+      if (tsMs) state.timer.lastBoundaryMs = Math.max(state.timer.lastBoundaryMs, tsMs);
       if (typeof payload.model === "string" && payload.model) state.model = payload.model;
       if (typeof payload.cwd === "string" && payload.cwd) state.project = payload.cwd;
       const turnEffort = payload.effort ?? payload.collaboration_mode?.settings?.reasoning_effort;
@@ -578,8 +717,60 @@ async function ingestCodexFile(filePath, info, ctx) {
       continue;
     }
 
+    if (rec.type === "response_item" && tsMs) {
+      const itemType = String(payload.type ?? "");
+      const t = state.timer;
+      if (itemType === "message") {
+        if (payload.role === "assistant") {
+          const trailsTokenCount = !t.requestStartMs && t.lastTokenCountMs > 0 && tsMs - t.lastTokenCountMs <= SAME_FLUSH_SLACK_MS;
+          if (!trailsTokenCount) {
+            if (!t.requestStartMs) t.requestStartMs = t.lastBoundaryMs;
+            t.lastModelOutputMs = tsMs;
+            t.toolOutputAfterModelOutputMs = 0;
+          }
+        } else {
+          t.lastBoundaryMs = Math.max(t.lastBoundaryMs, tsMs);
+        }
+      } else if (itemType === "reasoning" || itemType.endsWith("_call")) {
+        const trailsTokenCount = !t.requestStartMs && t.lastTokenCountMs > 0 && tsMs - t.lastTokenCountMs <= SAME_FLUSH_SLACK_MS;
+        if (!trailsTokenCount) {
+          if (!t.requestStartMs) t.requestStartMs = t.lastBoundaryMs;
+          t.lastModelOutputMs = tsMs;
+          t.toolOutputAfterModelOutputMs = 0;
+        }
+      } else if (itemType.endsWith("_output")) {
+        t.lastBoundaryMs = Math.max(t.lastBoundaryMs, tsMs);
+        if (t.lastModelOutputMs > 0) t.toolOutputAfterModelOutputMs = tsMs;
+      }
+      continue;
+    }
+
+    if (rec.type === "event_msg" && (payload.type === "task_started" || payload.type === "turn_aborted") && tsMs) {
+      state.timer = {
+        lastBoundaryMs: Math.max(state.timer.lastBoundaryMs, tsMs),
+        lastTokenCountMs: state.timer.lastTokenCountMs,
+        requestStartMs: 0,
+        lastModelOutputMs: 0,
+        toolOutputAfterModelOutputMs: 0,
+        firstOutputMs: 0,
+      };
+      continue;
+    }
+
+    if (rec.type === "event_msg" && payload.type === "item_completed") {
+      const itemType = payload.item?.type;
+      const startedAt = parseTs(payload.started_at_ms);
+      if ((itemType === "Reasoning" || itemType === "AgentMessage") && startedAt) {
+        state.timer.firstOutputMs = state.timer.firstOutputMs > 0
+          ? Math.min(state.timer.firstOutputMs, startedAt)
+          : startedAt;
+      }
+      continue;
+    }
+
     if (rec.type === "token_usage_record") {
       state.hasTokenUsageRecords = true;
+      const timing = finishCodexTimer(tsMs || 0, { fromUsageRecord: true });
       const v = codexVectorFrom(payload.usage);
       if (!v || !tsMs) continue;
       if (v.input + v.output + v.cacheRead + v.cacheWrite === 0) continue;
@@ -610,6 +801,8 @@ async function ingestCodexFile(filePath, info, ctx) {
         reasoningTokens: v.reasoning,
         costUsd,
         costSource: costUsd > 0 ? "pricing" : "none",
+        latencyMs: timing.latencyMs,
+        firstTokenMs: timing.firstTokenMs,
         source: "native",
         effort,
         accountId: ctx.resolver ? ctx.resolver.resolveCodexAccount(state.codexAccountId) : "codex",
@@ -676,6 +869,7 @@ async function ingestCodexFile(filePath, info, ctx) {
         charge = lastV;
       }
       if (!charge || charge.input + charge.output + charge.cacheRead + charge.cacheWrite === 0) continue;
+      const timing = finishCodexTimer(tsMs, { fromUsageRecord: false });
       if (cutoff && utcDay(tsMs) <= cutoff) continue;
 
       const sessionId = String(payload.thread_id ?? payload.session_id ?? state.sessionId);
@@ -703,6 +897,8 @@ async function ingestCodexFile(filePath, info, ctx) {
         reasoningTokens: charge.reasoning,
         costUsd,
         costSource: costUsd > 0 ? "pricing" : "none",
+        latencyMs: timing.latencyMs,
+        firstTokenMs: timing.firstTokenMs,
         source: "native",
         effort,
         accountId: ctx.resolver ? ctx.resolver.resolveCodexAccount(state.codexAccountId) : "codex",
@@ -808,6 +1004,8 @@ async function ingestAntigravityDb(filePath, info, ctx) {
           reasoningTokens: gen.tokens.reasoning,
           costUsd,
           costSource: costUsd > 0 ? "pricing" : "none",
+          latencyMs: nonNegInt(gen.latencyMs),
+          firstTokenMs: nonNegInt(gen.firstTokenMs),
           source: "native",
           effort,
           accountId: ctx.resolver ? ctx.resolver.resolveAgyAccount({ conversationId: conversation, tsMs }) : "agy",
@@ -845,7 +1043,7 @@ async function ingestPiFile(filePath, info, ctx) {
   let inserted = 0;
   let merged = 0;
 
-  const recordUsage = (usage, { sessionId, project, tsMs, model, provider, identity }) => {
+  const recordUsage = (usage, { sessionId, project, tsMs, model, provider, identity, latencyMs = 0 }) => {
     if (!usage || typeof usage !== "object" || !tsMs) return;
     if (cutoff && utcDay(tsMs) <= cutoff) return;
     const inputTokens = nonNegInt(usage.input);
@@ -885,6 +1083,7 @@ async function ingestPiFile(filePath, info, ctx) {
       reasoningTokens,
       costUsd,
       costSource: exactCost > 0 ? "exact" : (costUsd > 0 ? "pricing" : "none"),
+      latencyMs: nonNegInt(latencyMs),
       source: "native",
     }, { matchCrossSource: true, matchWindowMs: 15_000 });
     if (res.inserted) inserted += 1;
@@ -925,7 +1124,13 @@ async function ingestPiFile(filePath, info, ctx) {
       const msg = rec.message;
       if (msg.role !== "assistant" && msg.role !== "toolResult") continue;
       if (!msg.usage) continue;
-      const tsMs = parseTs(rec.timestamp ?? msg.timestamp) ?? state.headerTs;
+      const entryTs = parseTs(rec.timestamp);
+      const msgTs = parseTs(msg.timestamp);
+      const tsMs = entryTs ?? msgTs ?? state.headerTs;
+      const reportedDur = Number(msg.duration ?? rec.duration);
+      const latencyMs = Number.isFinite(reportedDur) && reportedDur > 0
+        ? plausibleLatencyMs(Math.round(reportedDur))
+        : (msgTs && entryTs ? estimatedLatencyMs(msgTs, entryTs) : 0);
       const id = rec.id ?? msg.responseId ?? msg.toolCallId ?? sha256Short(tsMs, line);
       recordUsage(msg.usage, {
         sessionId: state.sessionId,
@@ -934,6 +1139,7 @@ async function ingestPiFile(filePath, info, ctx) {
         model: msg.model,
         provider: msg.provider,
         identity: String(id),
+        latencyMs,
       });
       continue;
     }
@@ -1019,6 +1225,7 @@ async function ingestOpenCodeDb(filePath, info, ctx) {
           costUsd,
           costSource: costUsd > 0 ? "pricing" : "none",
           activeMs: parsed.durationMs || 0,
+          latencyMs: plausibleLatencyMs(parsed.durationMs || 0),
           source: "native",
         }, { matchCrossSource: true, matchWindowMs: 15_000 });
         if (res.inserted) inserted += 1;
@@ -1054,6 +1261,7 @@ async function ingestDshFile(filePath, info, ctx) {
   let project = "unknown";
   let inserted = 0;
   let merged = 0;
+  const stepStarts = new Map();
 
   for (const line of lines) {
     let rec;
@@ -1068,12 +1276,36 @@ async function ingestDshFile(filePath, info, ctx) {
       if (typeof rec.cwd === "string" && rec.cwd) project = rec.cwd;
       continue;
     }
+    if (rec.type === "step/start") {
+      const startTime = parseTs(rec.time ?? rec.timestamp);
+      if (startTime) {
+        stepStarts.set(`${rec.data?.turn ?? ""}:${rec.data?.step ?? ""}`, startTime);
+      }
+      continue;
+    }
     if (rec.type !== "assistant/message") continue;
     const usage = rec.data?.usage;
     if (!usage || typeof usage !== "object") continue;
 
     const tsMs = parseTs(rec.time ?? rec.timestamp);
     if (!tsMs || (cutoff && utcDay(tsMs) <= cutoff)) continue;
+
+    const stepKey = `${rec.data?.turn ?? ""}:${rec.data?.step ?? ""}`;
+    const stepStart = stepStarts.get(stepKey) ?? 0;
+    stepStarts.delete(stepKey);
+    const latencyMs = stepStart > 0 ? estimatedLatencyMs(stepStart, tsMs) : 0;
+    let firstOutputMs = 0;
+    if (latencyMs > 0 && Array.isArray(rec.data?.stream)) {
+      for (const chunk of rec.data.stream) {
+        for (const candidate of [chunk?.time, chunk?.time0]) {
+          const t = parseTs(candidate);
+          if (t && (firstOutputMs === 0 || t < firstOutputMs)) firstOutputMs = t;
+        }
+      }
+    }
+    const firstTokenMs = latencyMs > 0 && firstOutputMs > 0
+      ? estimatedFirstTokenMs(stepStart, firstOutputMs, latencyMs)
+      : 0;
 
     const msg = rec.data?.message ?? {};
     const model = String(msg.source?.model || rec.data?.model || "unknown");
@@ -1107,6 +1339,8 @@ async function ingestDshFile(filePath, info, ctx) {
       reasoningTokens: reasoning,
       costUsd,
       costSource: costUsd > 0 ? "pricing" : "none",
+      latencyMs,
+      firstTokenMs,
       source: "native",
     }, { matchCrossSource: true, matchWindowMs: 15_000 });
     if (res.inserted) inserted += 1;
@@ -1198,6 +1432,9 @@ async function ingestCopilotFile(filePath, info, ctx) {
     const output = nonNegInt(usage.outputTokens ?? usage.output_tokens);
     const reasoning = nonNegInt(usage.reasoningTokens ?? usage.reasoning_tokens);
     const activeMs = nonNegInt(usage.duration);
+    const latencyMs = activeMs > 0 ? plausibleLatencyMs(activeMs) : 0;
+    const rawTtft = nonNegInt(Math.round(Number(usage.timeToFirstTokenMs) || 0));
+    const firstTokenMs = rawTtft > 0 && (latencyMs === 0 || rawTtft <= latencyMs) ? rawTtft : 0;
     if (input + output + cacheRead + cacheWrite === 0) continue;
 
     // Copilot's `usage.cost` is premium request credits (e.g. 1), not USD; compute USD via pricing table.
@@ -1227,6 +1464,8 @@ async function ingestCopilotFile(filePath, info, ctx) {
       costUsd,
       costSource: costUsd > 0 ? "pricing" : "none",
       activeMs,
+      latencyMs,
+      firstTokenMs,
       source: "native",
     }, { matchCrossSource: true, matchWindowMs: 15_000 });
     if (res.inserted) inserted += 1;

@@ -124,6 +124,8 @@ function serializeEventLine(r) {
   };
   if (r.effort) payload.ef = r.effort;
   if (r.account_id) payload.acc = r.account_id;
+  if (r.latency_ms > 0) payload.lat = r.latency_ms;
+  if (r.first_token_ms > 0) payload.ttft = r.first_token_ms;
   return JSON.stringify(payload);
 }
 
@@ -132,7 +134,8 @@ export function buildLocalMonthShard(db, machineId, month) {
   const rows = db.prepare(`
     SELECT event_id, ts_ms, harness, provider, model, session_id, project,
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-           reasoning_tokens, cost_usd, cost_source, active_ms, source, effort, account_id
+           reasoning_tokens, cost_usd, cost_source, active_ms, source, effort, account_id,
+           latency_ms, first_token_ms
     FROM usage_events
     WHERE machine_id = ? AND month_utc = ? AND source != 'sync'
     ORDER BY event_id ASC
@@ -263,6 +266,8 @@ export function mergeShardNdjson(db, machineId, ndjsonText, { isSelfRehydrate = 
         costUsd: nonNegFloat(ev.cost),
         costSource: String(ev.cs || (ev.cost > 0 ? "pricing" : "none")),
         activeMs: nonNegInt(ev.act),
+        latencyMs: nonNegInt(ev.lat),
+        firstTokenMs: nonNegInt(ev.ttft),
         source: isSelfRehydrate ? String(ev.src || "native") : "sync",
         effort: typeof ev.ef === "string" ? ev.ef : "",
         accountId: typeof ev.acc === "string" ? ev.acc : "",

@@ -1664,6 +1664,50 @@ function pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelDa
   };
 }
 
+export const PLAN_SUMMARY_TABS = Object.freeze(["current", "avg_actual", "peak_full"]);
+
+// Resolves the active Plan Usage view and the 3 equal-level summary cards
+// (Current usage / Avg usage / Peak full). Selecting a week in the top 7d
+// chart drives the Current card directly; avgFull is no longer a tab.
+export function resolvePlanViewState(pool, { summaryTab = "current", selected7dIndex = null } = {}) {
+  const windows7d = pool?.windows7d ?? [];
+  const defaultCurrentIdx = windows7d.length > 0
+    ? Math.max(0, windows7d.findIndex((w) => w.isCurrent))
+    : null;
+  const safeSelectedIdx = Number.isInteger(selected7dIndex) && selected7dIndex >= 0 && selected7dIndex < windows7d.length
+    ? selected7dIndex
+    : null;
+  const currentIdx = safeSelectedIdx ?? defaultCurrentIdx;
+  const currentWin = currentIdx !== null ? (windows7d[currentIdx] ?? null) : null;
+  const currentView = currentWin
+    ? { ...currentWin, mode: "current", sampleCount: 1, totalCycles: windows7d.length }
+    : null;
+
+  const summaryViews = pool?.summaryViews ?? {};
+  const peakView = summaryViews.peakFull ?? windows7d[0] ?? null;
+  const avgActualView = summaryViews.avgActual ?? peakView;
+  const effectiveTab = summaryTab === "avg_actual" || summaryTab === "peak_full" ? summaryTab : "current";
+  const activeView = effectiveTab === "avg_actual"
+    ? avgActualView
+    : (effectiveTab === "peak_full" ? peakView : currentView);
+
+  return {
+    tabs: PLAN_SUMMARY_TABS,
+    effectiveTab,
+    defaultCurrentIdx,
+    selected7dIndex: safeSelectedIdx,
+    currentIdx,
+    isCustomCycle: safeSelectedIdx !== null && safeSelectedIdx !== defaultCurrentIdx,
+    highlightedBarIdx: effectiveTab === "current" || safeSelectedIdx !== null ? currentIdx : null,
+    views: {
+      current: currentView,
+      avg_actual: avgActualView,
+      peak_full: peakView,
+    },
+    activeView,
+  };
+}
+
 export function derivePlanUsage({
   events = [],
   snapshots = [],

@@ -311,10 +311,13 @@ export function statsPanel(panel) {
   // Tabs sit on the edge next to the bar: bottom in the popover, top in the
   // menu-bar window.
   if (panel.standalone) {
-    return panelShell(panel)
+    const body = panelShell(panel)
       .child(footer(PANEL.STATS, panel, s))
       .child(rule(t))
       .child(statsPanelContent(panel));
+    // The host opens the window wider than the panel (room for Limits' side
+    // cards): pin Stats to the panel's own width too. It has no side cards.
+    return menubarWithFlyout(body, { groups: [] }, {}, panel);
   }
   return panelShell(panel)
     .child(statsPanelContent(panel))

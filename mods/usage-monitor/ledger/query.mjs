@@ -17,6 +17,70 @@ export const ACTIVE_GAP_MS = 10 * 60 * 1000;
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const usd = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
 
+const MIN_LATENCY_MS = 100;
+const MAX_LATENCY_MS = 60 * 60 * 1000;
+const MAX_TTFT_MS = 10 * 60 * 1000;
+const SPEED_MIN_OUTPUT_TOKENS = 100;
+const SPEED_MIN_GENERATION_MS = 100;
+const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
+const SPEED_ESTIMATE_MIN_DURATION_MS = 1000;
+const SPEED_MAX_TPS = 10_000;
+
+function quantizeTimingMs(ms) {
+  if (ms < 1000) return Math.max(50, Math.round(ms / 50) * 50);
+  if (ms < 5000) return Math.round(ms / 100) * 100;
+  if (ms < 20000) return Math.round(ms / 500) * 500;
+  if (ms < 60000) return Math.round(ms / 2000) * 2000;
+  return Math.round(ms / 5000) * 5000;
+}
+
+function recordRowTiming(row, output, latencyMs, firstTokenMs) {
+  const hasLat = latencyMs >= MIN_LATENCY_MS && latencyMs <= MAX_LATENCY_MS;
+  const hasTtft = firstTokenMs > 0 && firstTokenMs <= MAX_TTFT_MS && (!hasLat || firstTokenMs <= latencyMs);
+  if (!hasLat && !hasTtft) return;
+  if (!row.timing) {
+    row.timing = {
+      ttftSum: 0,
+      ttftCount: 0,
+      ttftBins: {},
+      latencySum: 0,
+      latencyCount: 0,
+      speedOut: 0,
+      speedGenMs: 0,
+      speedCount: 0,
+      estSpeedOut: 0,
+      estSpeedMs: 0,
+      estSpeedCount: 0,
+    };
+  }
+  const tm = row.timing;
+  if (hasTtft) {
+    tm.ttftSum += firstTokenMs;
+    tm.ttftCount += 1;
+    const bin = quantizeTimingMs(firstTokenMs);
+    tm.ttftBins[bin] = (tm.ttftBins[bin] || 0) + 1;
+  }
+  if (hasLat) {
+    tm.latencySum += latencyMs;
+    tm.latencyCount += 1;
+    if (hasTtft) {
+      const genMs = latencyMs - firstTokenMs;
+      if (output >= SPEED_MIN_OUTPUT_TOKENS && genMs >= SPEED_MIN_GENERATION_MS
+        && output * 1000 <= SPEED_MAX_TPS * genMs) {
+        tm.speedOut += output;
+        tm.speedGenMs += genMs;
+        tm.speedCount += 1;
+      }
+    }
+    if (output >= SPEED_ESTIMATE_MIN_OUTPUT_TOKENS && latencyMs >= SPEED_ESTIMATE_MIN_DURATION_MS
+      && output * 1000 <= SPEED_MAX_TPS * latencyMs) {
+      tm.estSpeedOut += output;
+      tm.estSpeedMs += latencyMs;
+      tm.estSpeedCount += 1;
+    }
+  }
+}
+
 function addTokens(into, tk) {
   into.input += tk.input;
   into.output += tk.output;
@@ -90,10 +154,13 @@ export function rowsFromLedger(db) {
     return row;
   };
 
+  const eventCols = new Set(db.prepare("PRAGMA table_info(usage_events)").all().map((c) => c.name));
+  const latExpr = eventCols.has("latency_ms") ? "latency_ms" : "0 AS latency_ms";
+  const ttftExpr = eventCols.has("first_token_ms") ? "first_token_ms" : "0 AS first_token_ms";
   const eventsStmt = db.prepare(`
     SELECT machine_id, ts_ms, harness, provider, model, session_id, project,
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-           reasoning_tokens, cost_usd, active_ms
+           reasoning_tokens, cost_usd, active_ms, ${latExpr}, ${ttftExpr}
     FROM usage_events
     ORDER BY ts_ms
   `);
@@ -124,6 +191,7 @@ export function rowsFromLedger(db) {
     row.cost += cost;
     row.activeMs += act;
     if (act > row.longestTaskMs) row.longestTaskMs = act;
+    recordRowTiming(row, output, num(ev.latency_ms), num(ev.first_token_ms));
     if (!row.firstMs || ms < row.firstMs) row.firstMs = ms;
     if (ms > row.lastMs) row.lastMs = ms;
     const sessionKey = `${ev.machine_id}\u0000${session}`;

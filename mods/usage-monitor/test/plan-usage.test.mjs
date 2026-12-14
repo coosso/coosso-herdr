@@ -15,10 +15,12 @@ import {
 import {
   FIVE_HOUR_MS,
   MIN_7D_ANALYSIS_PCT,
+  PLAN_SUMMARY_TABS,
   SEVEN_DAY_MS,
   baselineStatsFrom,
   classifyEventPool,
   derivePlanUsage,
+  resolvePlanViewState,
 } from "../stats/plan-usage.js";
 import {
   createEventWriter,
@@ -778,4 +780,110 @@ test("cycleStats covers every 7d cycle: all-time tokens, cycle count and the bus
   assert.equal(st.peakNonCacheTokens, 10 * 3_000);
   assert.equal(pool.windows7d.length, 1);
   assert.ok(st.sinceMs <= now - 16 * day);
+});
+
+test("resolvePlanViewState orders Current / Avg / Peak without Avg full, defaults to Current, and follows week selection", () => {
+  const now = Date.UTC(2026, 3, 20, 12, 0, 0);
+  const day = 86400 * 1000;
+  const events = [];
+  for (let i = 0; i < 6; i += 1) {
+    events.push({
+      tsMs: now - 10 * day + i * 3600_000,
+      harness: "claude",
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      effort: "high",
+      accountId: "claude:u@test.com",
+      sessionId: "old-s",
+      input: 10_000,
+      output: 2_000,
+      cacheRead: 80_000,
+      cacheWrite: 1_000,
+      cost: 1.5,
+    });
+  }
+  for (let i = 0; i < 3; i += 1) {
+    events.push({
+      tsMs: now - 1 * day + i * 3600_000,
+      harness: "claude",
+      provider: "anthropic",
+      model: "claude-sonnet-5-5",
+      effort: "medium",
+      accountId: "claude:u@test.com",
+      sessionId: "cur-s",
+      input: 5_000,
+      output: 1_000,
+      cacheRead: 40_000,
+      cacheWrite: 500,
+      cost: 0.5,
+    });
+  }
+  const snapshots = [
+    {
+      accountId: "claude:u@test.com",
+      harness: "claude",
+      poolId: "default",
+      windowKind: "7d",
+      windowId: "weekly_all",
+      durationSec: 7 * 86400,
+      resetsAtMs: now - 5 * day,
+      observedAtMs: now - 6 * day,
+      usedPercent: 100,
+      exhausted: true,
+      source: "live",
+    },
+    {
+      accountId: "claude:u@test.com",
+      harness: "claude",
+      poolId: "default",
+      windowKind: "7d",
+      windowId: "weekly_all",
+      durationSec: 7 * 86400,
+      resetsAtMs: now + 2 * day,
+      observedAtMs: now - 1000,
+      usedPercent: 40,
+      exhausted: false,
+      source: "live",
+    },
+  ];
+  const derived = derivePlanUsage({ events, snapshots, nowMs: now });
+  const pool = derived.accounts.find((a) => a.id === "claude:u@test.com").pools.default;
+  assert.ok(pool.windows7d.length >= 2);
+  assert.deepEqual([...PLAN_SUMMARY_TABS], ["current", "avg_actual", "peak_full"]);
+
+  // Default state: Current tab selected, pointing at the current 7d cycle.
+  const def = resolvePlanViewState(pool);
+  assert.equal(def.effectiveTab, "current");
+  assert.equal(def.defaultCurrentIdx, 0);
+  assert.equal(def.currentIdx, 0);
+  assert.equal(def.highlightedBarIdx, 0);
+  assert.equal(def.isCustomCycle, false);
+  assert.equal(def.views.current.endMs, pool.windows7d[0].endMs);
+  assert.equal(def.activeView.endMs, pool.windows7d[0].endMs);
+  assert.equal(def.activeView.mode, "current");
+
+  // Selecting an earlier week in the top chart updates the Current card and active view to that week.
+  const picked = resolvePlanViewState(pool, { summaryTab: "current", selected7dIndex: 1 });
+  assert.equal(picked.effectiveTab, "current");
+  assert.equal(picked.currentIdx, 1);
+  assert.equal(picked.highlightedBarIdx, 1);
+  assert.equal(picked.isCustomCycle, true);
+  assert.equal(picked.views.current.endMs, pool.windows7d[1].endMs);
+  assert.equal(picked.views.current.actual.tokens, pool.windows7d[1].actual.tokens);
+  assert.equal(picked.activeView.endMs, pool.windows7d[1].endMs);
+
+  // Switching to Avg usage or Peak full shows that view while Current keeps tracking the selected week.
+  const avg = resolvePlanViewState(pool, { summaryTab: "avg_actual", selected7dIndex: 1 });
+  assert.equal(avg.effectiveTab, "avg_actual");
+  assert.equal(avg.activeView.mode, "avg_actual");
+  assert.equal(avg.views.current.endMs, pool.windows7d[1].endMs);
+
+  const peak = resolvePlanViewState(pool, { summaryTab: "peak_full" });
+  assert.equal(peak.effectiveTab, "peak_full");
+  assert.equal(peak.activeView.mode, "peak_full");
+  assert.equal(peak.highlightedBarIdx, null);
+
+  // Removed legacy avg_full tab falls back cleanly to current.
+  const legacy = resolvePlanViewState(pool, { summaryTab: "avg_full" });
+  assert.equal(legacy.effectiveTab, "current");
 });

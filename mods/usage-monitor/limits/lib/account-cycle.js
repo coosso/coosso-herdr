@@ -76,6 +76,21 @@ function summarizeLifetime(pool, windows7d) {
   return out;
 }
 
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
+/**
+ * How long the account has been subscribed, in weeks: the real time since its
+ * first recorded cycle began, not the number of 7-day cycles (weeks without
+ * use have no cycle). One decimal under 10 weeks, whole weeks after; null
+ * without a start.
+ */
+export function subscriptionWeeks(sinceMs, nowMs) {
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(nowMs) || nowMs <= sinceMs) return null;
+  const weeks = (nowMs - sinceMs) / WEEK_MS;
+  if (weeks >= 10) return Math.round(weeks);
+  return Math.max(0.1, Math.round(weeks * 10) / 10);
+}
+
 /**
  * Extracts a compact per-account current-cycle summary list from `planUsage`.
  * Small enough to live in `shared.json` without affecting QuickJS render speed.

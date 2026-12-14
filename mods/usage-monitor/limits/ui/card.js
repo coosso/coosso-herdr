@@ -2,11 +2,12 @@ import { div, svg } from "gpui-kit";
 import { HoverCard, h_flex, v_flex } from "gpui-base";
 import { DIMMED, LEFT_COLUMN_W, NO_READING, PERCENT_COLUMN_W, activeAccountDot, levelColor, limitNumberColor, modIcon, numberCell, providerIcon, usageBar } from "./kit.js";
 import { hasMultiAccountSwitcher } from "../lib/view.js";
-import { ACCOUNT_CARD, buildFlyoutAccounts, flyoutCardHeight, providerHarness } from "../lib/account-cycle.js";
+import { ACCOUNT_CARD, buildFlyoutAccounts, flyoutCardHeight, providerHarness, subscriptionWeeks } from "../lib/account-cycle.js";
 import { QUOTA_LINE_GAP, QUOTA_LINE_H, quotaLine } from "./focus.js";
 import { dayKeyAt, formatCompact } from "../../stats/analytics.js";
 import { agentColor } from "../../shared/chart.js";
 import { localizeLimitStatus, localizeTickHint, localizeTimeLeft, localizeWindowLabel, tr } from "../../shared/i18n.js";
+import "../../stats/hint.js"; // adds .hint(text) to elements
 
 const PANEL_BAR_W = 110;
 const HOVER_OPEN_MS = 110;
@@ -51,7 +52,7 @@ function cardRow(r, providerId, t, lang, barW = PANEL_BAR_W, idPrefix = "ul", ti
   const leftW = lang === "zh" ? 50 : LEFT_COLUMN_W;
   return v_flex().gap(3)
     .child(h_flex().id(`${idPrefix}-row-${providerId}-${r.id}`).gap(8).items_center()
-      .when(tips && hint != null, (e) => e.tooltip(hint))
+      .when(tips && hint != null, (e) => e.hint(hint))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(localizeWindowLabel(r.long, lang)))
       .child(usageBar(barW, r.fill, r.tick, levelColor(r.level, t), t))
       .child(numberCell(PERCENT_COLUMN_W, r.percent).text_color(limitNumberColor(r.level, r.percent, t)))
@@ -119,13 +120,18 @@ const statText = (value, t, { color = null, size = 10.5, bold = true } = {}) => 
   .text_color(color ?? (value === NO_READING ? t.dim : t.foreground))
   .child(value);
 
-// The account's token figures as a 2×2 table in the quota lines' two-line
-// rhythm: history on top, now below, every figure right-aligned in its column.
-//   Total  18.4亿 │ Peak   11.9亿
-//   This   2.35亿 │ Plan    4 wk
-// Only this cycle wears the provider's color.
-function statsBlock(life, current, hasCycle, accent, t, lang, s) {
+// The account's figures as a 2×2 table in the quota lines' two-line rhythm:
+// subscription length and total on top, now and peak below, every figure
+// right-aligned in its column.
+//   Subscribed 6.2 wk │ Total  18.4亿
+//   Now        2.35亿 │ Peak   11.9亿
+// The three token figures are layered by color: now in the text color (white
+// on dark themes), peak and total in the theme's magenta and cyan, which the
+// quota levels (red/yellow/green) and the provider colors don't use. The
+// length is context, so it stays muted.
+function statsBlock(life, current, hasCycle, t, lang, s, nowMs) {
   const fmt = (n) => (n > 0 ? formatCompact(n, lang) : NO_READING);
+  const weeks = subscriptionWeeks(life?.sinceMs ?? null, nowMs);
   const cell = (label, value, color = null) => h_flex().flex_1().min_w(0).items_center().justify_between().gap(6)
     .child(statText(label, t, { color: t.dim, size: 9.5, bold: false }))
     .child(statText(value, t, { color }));
@@ -135,12 +141,12 @@ function statsBlock(life, current, hasCycle, accent, t, lang, s) {
     .child(b);
   return v_flex().flex_1().min_w(0).gap(QUOTA_LINE_GAP).justify_center()
     .child(row(
-      cell(s("accountTotalShort"), life ? fmt(life.total) : NO_READING),
-      cell(s("accountPeakShort"), fmt(life?.peak ?? 0)),
+      cell(s("accountPlanShort"), weeks != null ? s("accountWeeksValue").replace("{n}", String(weeks)) : NO_READING, weeks != null ? t.muted : null),
+      cell(s("accountTotalShort"), life ? fmt(life.total) : NO_READING, life && life.total > 0 ? t.ansi6 ?? t.accent : null),
     ))
     .child(row(
-      cell(s("accountNowShort"), hasCycle ? fmt(current) : NO_READING, hasCycle && current > 0 ? accent : null),
-      cell(s("accountPlanShort"), life && life.cycles > 0 ? s("accountWeeksValue").replace("{n}", String(life.cycles)) : NO_READING),
+      cell(s("accountNowShort"), hasCycle ? fmt(current) : NO_READING),
+      cell(s("accountPeakShort"), fmt(life?.peak ?? 0), life && life.peak > 0 ? t.ansi5 ?? t.accent : null),
     ));
 }
 
@@ -193,7 +199,7 @@ function accountDetailCard(g, acct, t, lang, s, idPrefix, panel, { width, height
         .opacity(acct.dim ? DIMMED : 1)
         .children(lines))
       .child(div().w(1).h(2 * QUOTA_LINE_H + QUOTA_LINE_GAP).flex_none().bg(t.border))
-      .child(statsBlock(life, current, Boolean(cycle?.isCurrent), accent, t, lang, s)));
+      .child(statsBlock(life, current, Boolean(cycle?.isCurrent), t, lang, s, Date.now())));
 
   return div().id(`${idPrefix}-detail-card-${rowKey}`)
     .w(width).h(height).flex_none().overflow_hidden().rounded(8)
@@ -260,7 +266,7 @@ function header(g, t, lang, s, idPrefix = "ul", trailing = null, panel = null, m
   const tip = singleAccountLabel && status ? `${singleAccountLabel} · ${status}` : (singleAccountLabel || status);
   const account = headerAccount(g, t, s, panel, multi);
   return h_flex().id(`${idPrefix}-head-${id}`).gap(6).items_center()
-    .when(tooltipsOn(panel) && Boolean(tip), (el) => el.tooltip(tip))
+    .when(tooltipsOn(panel) && Boolean(tip), (el) => el.hint(tip))
     .child(providerIcon(id, g.icon, t.foreground))
     .child(div().font_semibold().flex_none().whitespace_nowrap().child(g.name))
     .when(Boolean(account), (e) => e.child(account))
@@ -294,7 +300,7 @@ export function limitsGroup(g, _arrows, panel, options = {}) {
   // A balance is one number: it sits on the header line instead of a row of its own.
   const balance = g.kind === "balance" && g.balance != null
     ? div().flex_none().font_semibold().text_color(t.foreground)
-      .when(tooltipsOn(panel), (el) => el.tooltip(s(g.valueLabel ?? "accountBalance"))).child(g.balance)
+      .when(tooltipsOn(panel), (el) => el.hint(s(g.valueLabel ?? "accountBalance"))).child(g.balance)
     : null;
 
   const core = v_flex().w_full().gap(6)

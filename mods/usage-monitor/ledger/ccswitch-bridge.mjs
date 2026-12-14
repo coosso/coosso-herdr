@@ -29,7 +29,7 @@ import {
 
 const CCSWITCH_REL = [".cc-switch", "cc-switch.db"];
 const HARNESS_MAP = { agy: "antigravity" };
-const BRIDGE_VERSION = 1;
+const BRIDGE_VERSION = 2;
 
 const nonNegInt = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const nonNegFloat = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
@@ -228,12 +228,15 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
 
   try {
     cc = new DatabaseSync(file, { readOnly: true });
+    const ccCols = new Set(cc.prepare("PRAGMA table_info(proxy_request_logs)").all().map((col) => col.name));
+    const latExpr = ccCols.has("latency_ms") ? "latency_ms" : "0 AS latency_ms";
+    const ttftExpr = ccCols.has("first_token_ms") ? "first_token_ms" : "0 AS first_token_ms";
     const rows = lastRowId > 0
       ? cc.prepare(`
           SELECT rowid, request_id, provider_id, app_type, model, pricing_model,
                  session_id, created_at, input_token_semantics, input_tokens,
                  output_tokens, cache_read_tokens, cache_creation_tokens,
-                 total_cost_usd, data_source
+                 total_cost_usd, data_source, ${latExpr}, ${ttftExpr}
           FROM proxy_request_logs
           WHERE request_id NOT LIKE 'sync:%'
             AND (rowid > ? OR created_at >= ?)
@@ -243,7 +246,7 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
           SELECT rowid, request_id, provider_id, app_type, model, pricing_model,
                  session_id, created_at, input_token_semantics, input_tokens,
                  output_tokens, cache_read_tokens, cache_creation_tokens,
-                 total_cost_usd, data_source
+                 total_cost_usd, data_source, ${latExpr}, ${ttftExpr}
           FROM proxy_request_logs
           WHERE request_id NOT LIKE 'sync:%'
           ORDER BY rowid ASC
@@ -283,6 +286,9 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
         const eventId = canonicalCcSwitchEventId(c.app_type, c.request_id);
         if (!eventId) continue;
 
+        const latencyMs = nonNegInt(c.latency_ms);
+        const firstTokenMs = nonNegInt(c.first_token_ms);
+
         const res = writer.upsert({
           eventId,
           machineId,
@@ -299,6 +305,8 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
           reasoningTokens: 0,
           costUsd,
           costSource: ccCost > 0 ? "ccswitch" : (costUsd > 0 ? "pricing" : "none"),
+          latencyMs,
+          firstTokenMs: (latencyMs === 0 || firstTokenMs <= latencyMs) ? firstTokenMs : 0,
           source: "ccswitch",
           externalRef: String(c.request_id || ""),
           updatedMs: nowMs,

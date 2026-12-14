@@ -6,6 +6,8 @@ import {
   formatCost,
   formatCostCompact,
   formatHitRate,
+  formatLatencyMs,
+  formatTps,
   machineLabel,
 } from "../../stats/analytics.js";
 import { OTHER_CHART_COLOR, chartXLabel, modelColorMap } from "../../shared/chart.js";
@@ -44,6 +46,20 @@ function summaryGrid(totals, lang, s, t) {
     .child(kpiTile(s("requests"), formatCompact(totals.messages, lang), t))
     .child(kpiTile(s("totalCost"), formatCost(totals.cost), t))
     .child(kpiTile(s("cacheHit"), formatHitRate(totals.input, totals.cacheRead), t));
+}
+
+function speedStrip(timing, s, t) {
+  if (!timing || (timing.ttftP50Ms == null && timing.tokensPerSec == null)) return null;
+  const ttft = formatLatencyMs(timing.ttftP50Ms);
+  const tps = formatTps(timing.tokensPerSec, { estimated: timing.tpsEstimated });
+  const cell = (label, value) => h_flex().flex_1().min_w(0).items_center().justify_between().gap(6)
+    .child(div().text_size(9.5).text_color(t.dim).truncate().child(label))
+    .child(div().text_size(11).font_semibold().text_color(value === "—" ? t.dim : t.foreground).whitespace_nowrap().child(value));
+  return h_flex().w_full().px(8).py(5).gap(10).items_center().rounded(6)
+    .border_1().border_color(t.border).bg(t.surface ?? t.background)
+    .child(cell(s("ttftLabel"), ttft))
+    .child(div().w(1).h(12).flex_none().bg(t.border))
+    .child(cell(s("speedLabel"), tps));
 }
 
 function modelChart(series, range, selectedMetric, onMetricPick, lang, s, t) {
@@ -150,15 +166,16 @@ export function statsPanelContent(panel) {
     : div().py(32).flex().justify_center().text_size(11.5).text_color(t.dim)
       .child(s(statsLoading ? "loadingStats" : "noUsageData"));
   const kpis = ready ? summaryGrid(periodData.totals, lang, s, t) : null;
+  const speed = ready ? speedStrip(periodData.totals?.timing, s, t) : null;
   const chart = ready ? modelChart(series, periodData.range, statsMetric, act.setStatsMetric, lang, s, t) : null;
   const filler = ready ? null : div().flex_1();
 
   // The chart (or the filler) takes the free height, so the switches stay
   // flush with the panel edges. The bottom-bar popover reads bottom-up from
-  // the bar: machine, chart, totals, period. The menu-bar window hangs from
-  // the top, so it runs the other way: period, totals, chart, machine.
+  // the bar: machine, chart, speed, totals, period. The menu-bar window hangs
+  // from the top, so it runs the other way: period, totals, speed, chart, machine.
   const rows = panel.standalone
-    ? [periodSwitch, status, kpis, chart, filler, machineSwitch]
-    : [machineSwitch, status, chart, kpis, filler, periodSwitch];
+    ? [periodSwitch, status, kpis, speed, chart, filler, machineSwitch]
+    : [machineSwitch, status, chart, speed, kpis, filler, periodSwitch];
   return v_flex().flex_1().min_h(0).gap(8).children(rows.filter(Boolean));
 }

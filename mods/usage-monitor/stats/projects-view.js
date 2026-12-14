@@ -43,6 +43,7 @@ import {
   projectColorMap,
 } from "../shared/chart.js";
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel } from "../shared/i18n.js";
+import "./hint.js"; // adds .hint(text) to elements
 
 export const PROJECTS_PAGE_SIZE = 7;
 const PROJECT_ROW_H = 66;
@@ -97,7 +98,7 @@ function projectRow(project, {
     .border_color(selected ? c.border : c.card)
     .when(selected, (el) => el.bg(c.selected))
     .when(!selected, (el) => el.hover((st) => st.bg(c.subtle).border_color(c.subtle)))
-    .tooltip(pathTip)
+    .hint(pathTip)
     .on_click((_e, cx) => onSelect(project.key, cx))
     .child(div().w(3).my(2).flex_none().rounded_full().when(selected, (el) => el.bg(color)))
     .child(v_flex().flex_1().min_w(0).justify_between()
@@ -212,7 +213,7 @@ function sessionsContent(detail, ctx, pageSize = SESSIONS_PAGE_SIZE) {
     ].filter(Boolean).join("\n");
 
     return h_flex().id(`ins-proj-session-${paged.start + idx}`).w_full().h(SESSION_ROW_H).flex_none()
-      .items_center().gap(G.sm).tooltip(tip)
+      .items_center().gap(G.sm).hint(tip)
       // Lines between rows only: the last one never doubles the pager.
       .when(idx > 0, (el) => el.border_t(1).border_color(c.border))
       .child(h_flex().w(92).flex_none().min_w(0).items_center().gap(5)
@@ -379,10 +380,10 @@ function detailPane(project, detail, ctx, projectColor = null) {
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(div().text_size(15).font_semibold().text_color(c.text).truncate().child(title))
             .child(div().text_size(T.small).text_color(c.dim).truncate()
-              .tooltip(subpathTooltip).child(pathSubtitle))))
+              .hint(subpathTooltip).child(pathSubtitle))))
         .child(h_flex().flex_none().items_center().gap(4)
           .when((detail.subpaths?.length ?? 0) > 1, (el) => el.child(
-            smallTag(s("subpathsBadge").replace("{n}", formatInt(detail.paths.length)), c).tooltip(subpathTooltip),
+            smallTag(s("subpathsBadge").replace("{n}", formatInt(detail.paths.length)), c).hint(subpathTooltip),
           ))
           .children(machineTags.map((tag) => smallTag(tag, c)))))
       .child(kpiBand(kpis, c, { compact: compactKpi })))

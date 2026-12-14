@@ -114,4 +114,17 @@ describe("agents", () => {
 
     assert.equal(deriveAgents(rows, { today: null }), null);
   });
+
+  it("carries each agent's last-30-day tokens whatever the period, for the legend's order", () => {
+    const rows = [
+      row({ day: "2026-12-07", harness: "claude" }),
+      row({ day: "2026-11-20", harness: "claude" }),
+      row({ day: "2026-12-01", harness: "codex", session: "codex:s2" }),
+      row({ day: "2026-09-01", harness: "codex", session: "codex:s3" }),
+    ];
+    const week = deriveAgents(rows, { today: "2026-12-07", period: "week" });
+    assert.deepEqual(week.monthTokens, { claude: 2000, codex: 1000 }, "the September codex row is outside 30 days");
+    const noCache = deriveAgents(rows, { today: "2026-12-07", period: "all", includeCache: false });
+    assert.ok(noCache.monthTokens.claude < 2000, "follows the cache setting");
+  });
 });

@@ -369,6 +369,16 @@ export function deriveAgents(rows, options = {}) {
     limit: 6,
   });
 
+  // Each agent's tokens over the last 30 days, whatever the period: the trend
+  // legend ranks agents by it.
+  const monthTokens = {};
+  const monthRange = periodRange("month", { today, weekStartsOn: options.weekStartsOn });
+  for (const row of filterRowsByRange(rows, monthRange)) {
+    if (projectFilter !== "all" && (isRollupSession(row.session) || projectKey(row.project) !== projectFilter)) continue;
+    const key = row.harness || "unknown";
+    monthTokens[key] = (monthTokens[key] ?? 0) + rowTokenTotal(row, includeCache);
+  }
+
   const summary = {
     totalAgents: list.length,
     totalTokens: list.reduce((sum, a) => sum + a.tokens, 0),
@@ -390,6 +400,7 @@ export function deriveAgents(rows, options = {}) {
     includeCache,
     summary,
     series,
+    monthTokens,
     list,
     selected,
     detail: selected

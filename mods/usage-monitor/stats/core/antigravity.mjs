@@ -88,6 +88,18 @@ function timestamp(bytes) {
   return seconds > 0 && nanos < 1e9 && Number.isSafeInteger(ms) &&
     Number.isFinite(new Date(ms).getTime()) ? ms : null;
 }
+function durationMs(bytes) {
+  if (!bytes) return null;
+  try {
+    const fields = protobufFields(bytes);
+    const seconds = integer(fields, 1), nanos = integer(fields, 2);
+    if (seconds < 0 || nanos < 0 || nanos >= 1e9) return null;
+    const ms = seconds * 1000 + Math.floor(nanos / 1e6);
+    return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
 function responseId(usage) { return text(blob(usage, 11)); }
 export function antigravityProvider(model) {
   // Model publisher, not the account/billing gateway used by Antigravity.
@@ -120,9 +132,19 @@ export function decodeAntigravityGeneration(bytes) {
     if (outputText + reasoning !== output) throw new Error("inconsistent output accounting");
     // A system-prompt estimate alone is not measured request usage.
     if (input + output + cacheRead === 0) continue;
+    // Field 11 is time-to-first-token (Duration) and field 12 is streaming
+    // duration (Duration); decode best-effort so unexpected wire types never
+    // obscure token accounting.
+    const firstTokenMs = durationMs(blob(inner, 11));
+    const streamingMs = durationMs(blob(inner, 12));
+    const latencyMs = firstTokenMs !== null && streamingMs !== null && firstTokenMs + streamingMs > 0
+      ? firstTokenMs + streamingMs
+      : 0;
     generations.push({
       step, model: text(blob(inner, 19)) || "unknown", modelLabel: text(blob(inner, 21)) || "", responseId: responseId(usage),
       tokens: { input: system + input, output, cacheRead, cacheWrite: 0, reasoning },
+      latencyMs,
+      firstTokenMs: latencyMs > 0 ? firstTokenMs : 0,
     });
   }
   if (!recognizedUsage) throw new Error("unrecognized generation metadata");

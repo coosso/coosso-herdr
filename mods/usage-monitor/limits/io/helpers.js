@@ -162,7 +162,7 @@ export async function setStatsTimeZone(timeZone) {
   }
 }
 
-export async function readStatsUsage(liveLimits = null) {
+export async function readStatsUsage(liveLimits = null, { ingest = true } = {}) {
   try {
     const nodeBin = await resolveNodeBinary();
     const store = `${ledgerDataDir()}/stats.json`;
@@ -175,8 +175,11 @@ export async function readStatsUsage(liveLimits = null) {
       "--home",
       home(),
     ];
-    if (liveLimits && Object.keys(liveLimits).length > 0) {
-      args.push("--options", JSON.stringify({ liveLimits }));
+    const opts = {};
+    if (liveLimits && Object.keys(liveLimits).length > 0) opts.liveLimits = liveLimits;
+    if (ingest === false) opts.ingest = false;
+    if (Object.keys(opts).length > 0) {
+      args.push("--options", JSON.stringify(opts));
     }
     const result = await exec(
       nodeBin,

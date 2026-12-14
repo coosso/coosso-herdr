@@ -26,6 +26,7 @@ import { shared } from "herdr";
 import { KEY_ZONE } from "./zone.js";
 import { ago } from "../limits/lib/format.js";
 import { LANGUAGES, localizeLimitStatus, localizeWindowLabel, tr } from "./i18n.js";
+import "../stats/hint.js"; // adds .hint(text) to elements
 
 function settingRow({ title, desc, control, divided = false }, c) {
   return h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md).py(9)
@@ -514,7 +515,7 @@ function apiReading(p, ctx, configured) {
   if (!configured) return mutedText(s("apiKeyNotSet"), c);
   if (report?.keySource && report.status !== "ok") {
     const text = localizeLimitStatus(report.message, lang);
-    return div().max_w(320).truncate().text_size(T.small).text_color(c.destructive).tooltip(text).child(text);
+    return div().max_w(320).truncate().text_size(T.small).text_color(c.destructive).hint(text).child(text);
   }
   if (report?.balance) {
     return h_flex().items_center().gap(G.xs).child(mutedText(s(report.valueLabel ?? "accountBalance"), c))
@@ -737,7 +738,7 @@ function syncSourcesTab(ctx) {
   const webdavCard = card(c, G.md, G.sm)
     .child(h_flex().w_full().items_center().justify_between().gap(G.md)
       .child(v_flex().flex_1().min_w(0).child(cardHeader(s("cardWebdavTitle"), s("cardWebdavDesc"), c)))
-      .child(h_flex().flex_none().items_center().gap(6).tooltip(s("autoSyncDesc"))
+      .child(h_flex().flex_none().items_center().gap(6).hint(s("autoSyncDesc"))
         .child(div().text_size(T.small).text_color(c.mutedForeground).child(s("autoSync")))
         .child(toggleSwitch("ui-set-webdav-on", enabled, (_next, cx) => syncAct.toggleEnabled(cx), c, { label: s("autoSync") }))))
     .child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(G.md).pt(G.sm).border_t(1).border_color(c.border)

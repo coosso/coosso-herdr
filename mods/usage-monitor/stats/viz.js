@@ -22,6 +22,7 @@ import {
   chartXLabel,
 } from "../shared/chart.js";
 import { formatTooltipNumber, tr } from "../shared/i18n.js";
+import "./hint.js"; // adds .hint(text) to elements
 
 
 
@@ -112,13 +113,13 @@ export function numCell(width, text, c, { strong = false, tooltip = null, color 
   return div().w(width).flex_none().text_right().text_size(T.body).truncate()
     .when(strong, (el) => el.font_medium())
     .text_color(color ?? (strong ? c.text : c.mutedForeground))
-    .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+    .when(Boolean(tooltip), (el) => el.hint(tooltip))
     .child(text);
 }
 
 export function headCell(width, text, c, tooltip = null) {
   return div().w(width).flex_none().text_right()
-    .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
+    .when(Boolean(tooltip), (el) => el.hint(tooltip))
     .child(metaLabel(text, c));
 }
 
@@ -176,7 +177,7 @@ export function pagerBar({
     .disabled(!enabled)
     .opacity(enabled ? 1 : 0.35)
     .accessibility_label(label)
-    .tooltip(label)
+    .hint(label)
     .when(enabled, (el) => el.cursor_pointer().hover((st) => st.bg(c.subtle))
       .on_click((_e, cx) => onPage(targetPage, cx)))
     .child(div().text_size(11).font_medium().text_color(enabled ? c.text : c.dim).child(glyph));
@@ -185,7 +186,7 @@ export function pagerBar({
     .pt(compact ? 2 : 4)
     .when(divided, (el) => el.border_t(1).border_color(c.border))
     .child(div().flex_1().min_w(0).truncate().text_size(T.label).text_color(c.dim)
-      .tooltip(leftText).child(leftText))
+      .hint(leftText).child(leftText))
     .when(totalPages > 1, (el) => el.child(h_flex().flex_none().items_center().gap(4)
       .child(navBtn("prev", "‹", s("prevPage"), hasPrev, page - 1))
       .child(div().min_w(34).flex().justify_center().text_size(T.label).text_color(c.mutedForeground)
@@ -204,7 +205,7 @@ export function kpiBand(items, c, { compact = false } = {}) {
       .when(index < items.length - 1, (el) => el.pr(padR))
       .child(metaLabel(item.label, c).truncate())
       .child(div().text_size(valueSize).font_semibold().text_color(item.color ?? c.text).truncate()
-        .when(Boolean(item.tooltip), (el) => el.tooltip(item.tooltip))
+        .when(Boolean(item.tooltip), (el) => el.hint(item.tooltip))
         .child(item.value))
       .when(Boolean(item.note), (el) => el.child(mutedText(item.note, c).truncate()))));
 }
@@ -236,7 +237,7 @@ export function shareRibbon({
       const share = total > 0 ? item.total / total : 0;
       const tip = `${label} · ${formatMetricTooltip(item.total, metric, lang, { turnsLabel })} (${sharePct(share)})`;
       const interactive = Boolean(onSelect && item.key !== "Other");
-      return div().h_full().flex_grow(Math.max(0.001, item.total)).bg(color).tooltip(tip)
+      return div().h_full().flex_grow(Math.max(0.001, item.total)).bg(color).hint(tip)
         .when(interactive, (el) => el.cursor_pointer().hover((st) => st.opacity(0.85))
           .on_click((_e, cx) => onSelect(item.key, cx)));
     }));
@@ -254,7 +255,7 @@ export function shareRibbon({
         .when(active, (el) => el.bg(c.selected))
         .when(!active && interactive, (el) => el.cursor_pointer().hover((st) => st.bg(c.subtle)))
         .when(interactive, (el) => el.on_click((_e, cx) => onSelect(item.key, cx)))
-        .tooltip(`${label} · ${formatMetricTooltip(item.total, metric, lang, { turnsLabel })} (${sharePct(share)})`)
+        .hint(`${label} · ${formatMetricTooltip(item.total, metric, lang, { turnsLabel })} (${sharePct(share)})`)
         .child(div().size(7).flex_none().rounded_full().bg(color))
         .child(div().max_w(140).truncate().text_size(T.small).when(active, (e) => e.font_medium())
           .text_color(active ? c.text : c.mutedForeground).child(label))
@@ -292,7 +293,7 @@ export function stackedTrendCard({
   const axisWidth = metric === "cost" ? 44 : metric === "active" ? 46 : lang === "zh" ? 42 : 32;
 
   const bar = (bucket) => v_flex().flex_1().min_w(0).h(height).justify_end()
-    .tooltip(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatMetricWithUnit(bucket.total, metric, lang, { turnsLabel })}`)
+    .hint(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatMetricWithUnit(bucket.total, metric, lang, { turnsLabel })}`)
     .when(bucket.total > 0 && maxTotal > 0, (el) => el.child(
       v_flex().w_full().flex_none()
         .h(Math.max(2, Math.round((bucket.total / maxTotal) * height)))
@@ -302,7 +303,7 @@ export function stackedTrendCard({
           const pct = bucket.total > 0 ? ` (${sharePct(seg.value / bucket.total)})` : "";
           return div().w_full().flex_grow(Math.max(0.001, seg.value))
             .bg(colorMap.get(seg.key) ?? OTHER_CHART_COLOR)
-            .tooltip(`${segLabel} · ${formatMetricWithUnit(seg.value, metric, lang, { turnsLabel })}${pct}`);
+            .hint(`${segLabel} · ${formatMetricWithUnit(seg.value, metric, lang, { turnsLabel })}${pct}`);
         })),
     ));
 
@@ -330,7 +331,7 @@ export function stackedTrendCard({
         const display = labelFor(item);
         return h_flex().items_center().gap(G.xs)
           .child(div().size(7).flex_none().rounded_full().bg(colorMap.get(item.key) ?? OTHER_CHART_COLOR))
-          .child(div().max_w(150).truncate().text_size(T.label).text_color(c.mutedForeground).tooltip(display).child(display));
+          .child(div().max_w(150).truncate().text_size(T.label).text_color(c.mutedForeground).hint(display).child(display));
       }))
     : null;
 
@@ -383,12 +384,12 @@ export function tokenCompositionCard(comp, c, lang = "en") {
         .child(smallTag(`${s("cacheHit")} ${hitRate}`, c, { color: c.text }))))
     .child(h_flex().w_full().h(9).gap(2).rounded_full().overflow_hidden().bg(c.muted)
       .children(activeParts.map((part) => div().h_full().flex_grow(Math.max(0.001, part.value)).bg(part.color)
-        .tooltip(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(part.value / comp.total)})`))))
+        .hint(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(part.value / comp.total)})`))))
     .child(h_flex().w_full().flex_wrap().gap_x(G.lg).gap_y(G.xs).items_center()
       .children(parts.map((part) => {
         const share = comp.total > 0 ? part.value / comp.total : 0;
         return h_flex().items_center().gap(5)
-          .tooltip(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")} (${sharePct(share)})`)
+          .hint(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")} (${sharePct(share)})`)
           .child(div().size(7).flex_none().rounded_full().bg(part.color))
           .child(div().text_size(T.small).text_color(c.mutedForeground).child(part.label))
           .child(div().text_size(T.small).font_medium().text_color(c.text).child(formatCompact(part.value, lang)))
@@ -423,12 +424,12 @@ export function inlineTokenComposition(comp, c, lang = "en") {
         .child(smallTag(`${s("cacheHit")} ${hitRate}`, c, { color: c.text }))))
     .child(h_flex().w_full().h(8).gap(2).rounded_full().overflow_hidden().bg(c.muted)
       .children(activeParts.map((part) => div().h_full().flex_grow(Math.max(0.001, part.value)).bg(part.color)
-        .tooltip(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(part.value / comp.total)})`))))
+        .hint(`${part.label} · ${formatTooltipNumber(part.value, lang)} (${sharePct(part.value / comp.total)})`))))
     .child(h_flex().w_full().flex_wrap().gap_x(G.md).gap_y(2).items_center()
       .children(parts.map((part) => {
         const share = comp.total > 0 ? part.value / comp.total : 0;
         return h_flex().items_center().gap(4)
-          .tooltip(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")} (${sharePct(share)})`)
+          .hint(`${part.label}: ${formatTooltipNumber(part.value, lang)} ${s("unitTokens")} (${sharePct(share)})`)
           .child(div().size(6).flex_none().rounded_full().bg(part.color))
           .child(div().text_size(T.label).text_color(c.mutedForeground).child(part.label))
           .child(div().text_size(T.label).font_medium().text_color(c.text).child(formatCompact(part.value, lang)))
@@ -458,7 +459,7 @@ export function inlineMiniTrend({
   const axisLabel = (text) => div().text_size(8.5).text_color(c.dim).whitespace_nowrap().child(text);
 
   const bar = (bucket) => v_flex().flex_1().min_w(0).h(height).justify_end()
-    .tooltip(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatMetricWithUnit(bucket.total, metric, lang, { turnsLabel })}`)
+    .hint(`${chartBucketTitle(bucket, series.granularity, lang)} · ${formatMetricWithUnit(bucket.total, metric, lang, { turnsLabel })}`)
     .when(bucket.total > 0 && maxTotal > 0, (el) => el.child(
       v_flex().w_full().flex_none()
         .h(Math.max(2, Math.round((bucket.total / maxTotal) * height)))
@@ -468,7 +469,7 @@ export function inlineMiniTrend({
           const pct = bucket.total > 0 ? ` (${sharePct(seg.value / bucket.total)})` : "";
           return div().w_full().flex_grow(Math.max(0.001, seg.value))
             .bg(colorMap.get(seg.key) ?? OTHER_CHART_COLOR)
-            .tooltip(`${segLabel} · ${formatMetricWithUnit(seg.value, metric, lang, { turnsLabel })}${pct}`);
+            .hint(`${segLabel} · ${formatMetricWithUnit(seg.value, metric, lang, { turnsLabel })}${pct}`);
         })),
     ));
 
@@ -548,7 +549,7 @@ export function breakdownBarCard({
 
     return h_flex().id(`${idPrefix}-${paged.start + idx}`).w_full().h(rowH).flex_none()
       .items_center().gap(6).px(4).rounded(R.control)
-      .tooltip(tipParts.join("\n"))
+      .hint(tipParts.join("\n"))
       .when(clickable, (el) => el.cursor_pointer().hover((st) => st.bg(c.subtle))
         .on_click((_e, cx) => onClickEntry(entry, cx)))
       .child(h_flex().w(labelW).flex_none().min_w(0).items_center().gap(5)

@@ -29,7 +29,7 @@ import { effectivePrefs, inPanel } from "./lib/prefs.js";
 import { sessionView } from "./lib/session.js";
 import { NEVER_FETCHED, crashedState, fetchedState } from "./lib/fetch-state.js";
 import { isApiQuota } from "./lib/quota-groups.js";
-import { activityRootsById, confirmedStates, dueAgents, tracksActivity } from "./lib/activity.js";
+import { activityRootsById, confirmedStates, dueAgents, tracksActivity, wokeFromSleep } from "./lib/activity.js";
 import { KEY_API_ACCOUNTS, withApiAccounts } from "./lib/api-accounts.js";
 import { formatCompact } from "../stats/analytics.js";
 import { focusBar } from "./ui/focus.js";
@@ -60,7 +60,7 @@ export default class LimitsController {
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
       statsBusy: false, statsReadAtMs: 0, statsMachine: "all",
-      syncBusy: false, lastSyncAtMs: 0,
+      syncBusy: false, lastSyncAtMs: 0, lastTickAtMs: null,
       lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
       panelMinH: 0, panelH: 0, ulItemHeights: {}, menubarContentH: 0, menubarFooterH: 0,
       menubarWin: null,
@@ -90,6 +90,13 @@ export default class LimitsController {
   }
 
   tick(cx, force) {
+    const nowMs = Date.now();
+    const prevTickAtMs = this.lastTickAtMs;
+    this.lastTickAtMs = nowMs;
+    if (!force && wokeFromSleep(prevTickAtMs, nowMs, TICK_MS)) {
+      cx.notify();
+      return;
+    }
     const st = states();
     const prefs = this.prefs();
     const providers = this.providers;
@@ -106,7 +113,7 @@ export default class LimitsController {
     if (agentsDue.length) this.fetchActiveAgents(agentsDue, providers, cx);
     this.readSession(cx);
     this.readStats(cx, force);
-    if (force || Date.now() - this.lastSyncAtMs >= WEBDAV_SYNC_EVERY_MS) {
+    if (force || nowMs - this.lastSyncAtMs >= WEBDAV_SYNC_EVERY_MS) {
       this.runBackgroundSync(cx);
     }
     cx.notify();
@@ -117,13 +124,17 @@ export default class LimitsController {
   fetchActiveAgents(due, providers, cx) {
     if (this.activityBusy) return;
     this.activityBusy = true;
+    const startedAtMs = Date.now();
     cx.spawn(async (later) => {
       const activity = await readAgentActivity(activityRootsById(providers));
       this.activityBusy = false;
+      // If activity couldn't be read or the machine slept mid-check (e.g. a
+      // brief DarkWake), skip this round instead of polling every agent blindly.
+      if (activity == null || wokeFromSleep(startedAtMs, Date.now(), TICK_MS)) return;
       const now = nowS();
-      const go = activity == null ? due : dueAgents(due, activity, { now, fetchedAt: this.lastFetchAtS, every: FETCH_EVERY_S });
+      const go = dueAgents(due, activity, { now, fetchedAt: this.lastFetchAtS, every: FETCH_EVERY_S });
       for (const p of go) this.fetch(p, later);
-      const confirmed = activity == null ? {} : confirmedStates(due.filter((p) => !go.includes(p)), activity, states(), now);
+      const confirmed = confirmedStates(due.filter((p) => !go.includes(p)), activity, states(), now);
       if (Object.keys(confirmed).length) setShared(KEY_STATE, { ...states(), ...confirmed });
       later.notify();
     });
@@ -155,7 +166,17 @@ export default class LimitsController {
     this.statsReadAtMs = Date.now();
     const liveLimits = compactLivePlanLimits(states());
     cx.spawn(async (later) => {
-      const data = await readStatsUsage(liveLimits);
+      // Cold open (menubar popup or first bar tick): paint cached stats immediately
+      // before running incremental log ingestion in the background.
+      if (cached == null) {
+        const fast = await readStatsUsage(liveLimits, { ingest: false });
+        if (fast) {
+          if (rememberZone(fast.zone)) this.seenZoneKey = zoneKey(fast.zone);
+          setShared(KEY_STATS, fast);
+          later.notify();
+        }
+      }
+      const data = await readStatsUsage(liveLimits, { ingest: true });
       this.statsBusy = false;
       if (data) {
         // Seen first here: the other views pick the zone up from shared state.

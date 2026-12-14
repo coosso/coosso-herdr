@@ -33,7 +33,7 @@ import {
   stackedTrendCard,
   stamp,
 } from "./viz.js";
-import { agentTrendRowsCard, filterPills } from "./trend-forms.js";
+import { agentTrendStackCard, filterPills } from "./trend-forms.js";
 import {
   OTHER_CHART_COLOR,
   agentColor,
@@ -43,6 +43,7 @@ import {
   projectColorMap,
 } from "../shared/chart.js";
 import { formatTooltipNumber, modelDisplayName, rangeLabel, tr, weeksSpanLabel } from "../shared/i18n.js";
+import "./hint.js"; // adds .hint(text) to elements
 
 export const AGENTS_PAGE_SIZE = 7;
 const AGENT_ROW_H = 66;
@@ -101,7 +102,7 @@ function agentRow(agent, {
     .border_color(selected ? c.border : c.card)
     .when(selected, (el) => el.bg(c.selected))
     .when(!selected, (el) => el.hover((st) => st.bg(c.subtle).border_color(c.subtle)))
-    .tooltip(tip)
+    .hint(tip)
     .on_click((_e, cx) => onSelect(agent.id, cx))
     .child(div().w(3).my(2).flex_none().rounded_full().when(selected, (el) => el.bg(color)))
     .child(v_flex().flex_1().min_w(0).justify_between()
@@ -208,13 +209,13 @@ function agentSessionsBlock(detail, ctx) {
     ].filter(Boolean).join("\n");
 
     return h_flex().id(`ins-agent-session-${paged.start + idx}`).w_full().h(SESSION_ROW_H).flex_none()
-      .items_center().gap(G.sm).tooltip(tip)
+      .items_center().gap(G.sm).hint(tip)
       // Lines between rows only: the last one never doubles the pager.
       .when(idx > 0, (el) => el.border_t(1).border_color(c.border))
       .child(div().w(124).flex_none().min_w(0).truncate().text_size(T.body)
         .text_color(session.projectKey ? c.text : c.dim)
         .when(canJump, (el) => el.cursor_pointer().hover((st) => st.text_color(c.accent))
-          .tooltip(s("projClickProjectTip"))
+          .hint(s("projClickProjectTip"))
           .on_click((_e, cx) => openProject(session.projectKey, cx)))
         .child(projLabel))
       .child(h_flex().flex_1().min_w(0).items_center().gap(5)
@@ -370,7 +371,7 @@ function agentDetailPane(detail, ctx) {
             .child(div().text_size(T.small).text_color(c.dim).truncate().child(subtitleParts))))
         .child(h_flex().flex_none().items_center().gap(4)
           .when(Boolean(rollupTip), (el) => el.child(
-            smallTag(s("rollupBadge").replace("{tokens}", formatCompact(detail.rollupTokens, lang)), c).tooltip(rollupTip),
+            smallTag(s("rollupBadge").replace("{tokens}", formatCompact(detail.rollupTokens, lang)), c).hint(rollupTip),
           ))
           .children(machineTags.map((tag) => smallTag(tag, c)))))
       .child(kpiBand(kpis, c, { compact: compactKpi })))
@@ -423,7 +424,7 @@ export function agentsBody(agents, ctx) {
     metric === "tokens" ? (agents.includeCache ? s("cacheIncluded") : s("cacheExcluded")) : null,
   ].filter(Boolean).join(" · ");
 
-  const trend = agentTrendRowsCard({
+  const trend = agentTrendStackCard({
     id: "ins-agents-trend",
     title: s("agentTrendTitle"),
     subtitle: trendSubtitle,
@@ -434,6 +435,7 @@ export function agentsBody(agents, ctx) {
     lang,
     c,
     emptyText: s("agentNone"),
+    rankOf: (item) => agents.monthTokens?.[item.key],
   });
 
   const wide = width >= 860;

@@ -388,6 +388,104 @@ export function formatBytes(value) {
   return `${scaled.toFixed(decimals).replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1")} ${units[unit]}`;
 }
 
+export function formatLatencyMs(ms) {
+  const value = finite(ms);
+  if (value <= 0) return "—";
+  if (value < 1000) return `${Math.round(value)}ms`;
+  if (value < 10_000) return `${(value / 1000).toFixed(1)}s`;
+  if (value < 60_000) return `${Math.round(value / 1000)}s`;
+  const mins = Math.floor(value / 60_000);
+  const secs = Math.round((value % 60_000) / 1000);
+  return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
+}
+
+export function formatTps(tps, { estimated = false, short = false } = {}) {
+  const value = finite(tps);
+  if (value <= 0) return "—";
+  const num = value >= 100 ? String(Math.round(value)) : String(round1(value));
+  const prefix = estimated ? "~" : "";
+  return `${prefix}${num} ${short ? "t/s" : "tok/s"}`;
+}
+
+function createTimingAcc() {
+  return {
+    ttftSum: 0,
+    ttftCount: 0,
+    ttftBins: new Map(),
+    latencySum: 0,
+    latencyCount: 0,
+    speedOut: 0,
+    speedGenMs: 0,
+    speedCount: 0,
+    estSpeedOut: 0,
+    estSpeedMs: 0,
+    estSpeedCount: 0,
+  };
+}
+
+function addTiming(acc, timing) {
+  if (!timing || typeof timing !== "object") return;
+  acc.ttftSum += finite(timing.ttftSum);
+  acc.ttftCount += finite(timing.ttftCount);
+  acc.latencySum += finite(timing.latencySum);
+  acc.latencyCount += finite(timing.latencyCount);
+  acc.speedOut += finite(timing.speedOut);
+  acc.speedGenMs += finite(timing.speedGenMs);
+  acc.speedCount += finite(timing.speedCount);
+  acc.estSpeedOut += finite(timing.estSpeedOut);
+  acc.estSpeedMs += finite(timing.estSpeedMs);
+  acc.estSpeedCount += finite(timing.estSpeedCount);
+  if (timing.ttftBins && typeof timing.ttftBins === "object") {
+    for (const [binKey, count] of Object.entries(timing.ttftBins)) {
+      const ms = Number(binKey);
+      const n = finite(count);
+      if (ms > 0 && n > 0) acc.ttftBins.set(ms, (acc.ttftBins.get(ms) ?? 0) + n);
+    }
+  }
+}
+
+function quantileFromBins(binsMap, total, q) {
+  if (!(total > 0) || binsMap.size === 0) return null;
+  const entries = [...binsMap.entries()].sort((a, b) => a[0] - b[0]);
+  const target = Math.max(1, Math.ceil(total * q));
+  let seen = 0;
+  for (const [ms, count] of entries) {
+    seen += count;
+    if (seen >= target) return ms;
+  }
+  return entries[entries.length - 1][0];
+}
+
+export function finalizeTiming(acc) {
+  if (!acc) return null;
+  const hasTtft = acc.ttftCount > 0;
+  const hasLat = acc.latencyCount > 0;
+  const hasExactTps = acc.speedGenMs > 0 && acc.speedOut > 0;
+  const hasEstTps = !hasExactTps && acc.estSpeedMs > 0 && acc.estSpeedOut > 0;
+  if (!hasTtft && !hasLat && !hasExactTps && !hasEstTps) return null;
+  const ttftAvgMs = hasTtft ? Math.round(acc.ttftSum / acc.ttftCount) : null;
+  const ttftP50Ms = hasTtft ? (quantileFromBins(acc.ttftBins, acc.ttftCount, 0.5) ?? ttftAvgMs) : null;
+  const ttftP95Ms = hasTtft ? (quantileFromBins(acc.ttftBins, acc.ttftCount, 0.95) ?? ttftAvgMs) : null;
+  const tokensPerSec = hasExactTps
+    ? round1(acc.speedOut / (acc.speedGenMs / 1000))
+    : hasEstTps
+      ? round1(acc.estSpeedOut / (acc.estSpeedMs / 1000))
+      : null;
+  return {
+    ttftP50Ms,
+    ttftP95Ms,
+    ttftAvgMs,
+    ttftSamples: acc.ttftCount,
+    avgLatencyMs: hasLat ? Math.round(acc.latencySum / acc.latencyCount) : null,
+    latencySamples: acc.latencyCount,
+    tokensPerSec,
+    tpsEstimated: hasEstTps,
+    tpsSamples: hasExactTps ? acc.speedCount : (hasEstTps ? acc.estSpeedCount : 0),
+    tpsOutTokens: hasExactTps ? acc.speedOut : (hasEstTps ? acc.estSpeedOut : 0),
+    tpsDurationMs: hasExactTps ? acc.speedGenMs : (hasEstTps ? acc.estSpeedMs : 0),
+  };
+}
+
 export function initials(name) {
   return String(name ?? "").trim()[0]?.toUpperCase() ?? "?";
 }
@@ -475,6 +573,7 @@ export function sumTokens(rows, includeCache = true) {
   let longestTaskMs = 0;
   const sessions = new Set();
   const days = new Set();
+  const timingAcc = createTimingAcc();
   for (const row of rows ?? []) {
     const tokens = normalizeTokens(row?.tokens);
     input += tokens.input;
@@ -489,6 +588,7 @@ export function sumTokens(rows, includeCache = true) {
     cost += finite(row?.cost);
     activeMs += finite(row?.activeMs);
     longestTaskMs = Math.max(longestTaskMs, finite(row?.longestTaskMs));
+    if (row?.timing) addTiming(timingAcc, row.timing);
     if (row?.session) sessions.add(row.session);
     if (isDay(row?.day)) days.add(row.day);
   }
@@ -505,6 +605,7 @@ export function sumTokens(rows, includeCache = true) {
     longestTaskMs,
     sessions: sessions.size,
     days: days.size,
+    timing: finalizeTiming(timingAcc),
   };
 }
 
@@ -795,12 +896,13 @@ export function leaderboard(rows, previousRows, options = {}) {
   const hasPrevious = Array.isArray(previousRows);
   const groups = new Map();
   const allSessions = new Set();
+  const totalTimingAcc = createTimingAcc();
 
   for (const row of rows ?? []) {
     const name = displayName(row?.[groupBy], groupBy);
     let group = groups.get(name);
     if (!group) {
-      group = { name, tokens: 0, cost: 0, rows: 0, messages: 0, longestTaskMs: 0, input: 0, cacheRead: 0, sessions: new Set(), providers: new Map(), models: new Map(), agents: new Map() };
+      group = { name, tokens: 0, cost: 0, rows: 0, messages: 0, longestTaskMs: 0, input: 0, cacheRead: 0, timingAcc: createTimingAcc(), sessions: new Set(), providers: new Map(), models: new Map(), agents: new Map() };
       groups.set(name, group);
     }
     const tokens = rowTokenTotal(row, includeCache);
@@ -812,6 +914,10 @@ export function leaderboard(rows, previousRows, options = {}) {
     group.longestTaskMs = Math.max(group.longestTaskMs, finite(row?.longestTaskMs));
     group.input += finite(row?.tokens?.input);
     group.cacheRead += finite(row?.tokens?.cacheRead);
+    if (row?.timing) {
+      addTiming(group.timingAcc, row.timing);
+      addTiming(totalTimingAcc, row.timing);
+    }
     if (row?.harness) group.agents.set(row.harness, (group.agents.get(row.harness) ?? 0) + value);
     if (row?.session) {
       group.sessions.add(row.session);
@@ -863,6 +969,7 @@ export function leaderboard(rows, previousRows, options = {}) {
       longestTaskMs: group.longestTaskMs,
       // Share of prompt tokens served from cache; null when nothing was read.
       cacheHitRate: group.input + group.cacheRead > 0 ? group.cacheRead / (group.input + group.cacheRead) : null,
+      timing: finalizeTiming(group.timingAcc),
       agents: [...group.agents.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id),
       sessions: group.sessions.size,
       share: totalValue > 0 ? value / totalValue : 0,
@@ -887,6 +994,7 @@ export function leaderboard(rows, previousRows, options = {}) {
     totalCost,
     totalValue,
     totalSessions: allSessions.size,
+    timing: finalizeTiming(totalTimingAcc),
     hasPrevious,
     limit,
   };
@@ -1214,6 +1322,41 @@ function resolvedDashboardOptions(options = {}, fallbackToday = todayKey()) {
  * One complete dashboard derivation. Keep this pure so the native view can
  * memoize it without serializing a snapshot for a cache key.
  */
+/**
+ * Every heatmap day's breakdown, so the detail under the heatmap follows the
+ * pointer with no round trip to this helper. One compact array per day with
+ * use: [input, output, cacheWrite, cacheRead, total, top model, its provider,
+ * its sublabel, top agent]. Days without use are absent.
+ */
+export function heatmapDayDetails(rows, heatmap, includeCache = true) {
+  const days = new Set((heatmap?.cells ?? []).filter((cell) => !cell.future).map((cell) => cell.date));
+  const byDay = new Map();
+  for (const row of rows ?? []) {
+    if (!days.has(row?.day)) continue;
+    if (!byDay.has(row.day)) byDay.set(row.day, []);
+    byDay.get(row.day).push(row);
+  }
+  const out = {};
+  for (const [day, dayRows] of byDay) {
+    const t = sumTokens(dayRows, includeCache);
+    const top = leaderboard(dayRows, null, { groupBy: "model", includeCache, limit: 1 }).entries[0] ?? null;
+    out[day] = [t.input, t.output, t.cacheWrite, t.cacheRead, t.total,
+      top?.name ?? null, top?.provider ?? null, top?.sublabel ?? null, topAgentId(dayRows, includeCache)];
+  }
+  return out;
+}
+
+/** Unpacks one `heatmapDayDetails` entry into the detail card's shapes. */
+export function dayDetailOf(details, day) {
+  const d = details?.[day];
+  if (!Array.isArray(d)) return { totals: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0 }, top: null, agent: null };
+  return {
+    totals: { input: d[0] ?? 0, output: d[1] ?? 0, cacheWrite: d[2] ?? 0, cacheRead: d[3] ?? 0, total: d[4] ?? 0 },
+    top: d[5] ? { name: d[5], provider: d[6] ?? null, sublabel: d[7] ?? "" } : null,
+    agent: d[8] ?? null,
+  };
+}
+
 export function deriveDashboard(snapshot, options = {}) {
   const config = normalizeConfig(snapshot?.config ?? {});
   const settings = resolvedDashboardOptions({
@@ -1273,6 +1416,7 @@ export function deriveDashboard(snapshot, options = {}) {
     : null;
   const selectedTopAgent = topAgentId(selectedRows, includeCache);
   const lifetimeTopAgent = topAgentId(rows, includeCache);
+  const dayDetails = heatmapDayDetails(rows, heatmap, includeCache);
 
   const facetStatsByField = facetStatsAll(modelRows, filters, includeCache);
   const facets = {};
@@ -1317,23 +1461,19 @@ export function deriveDashboard(snapshot, options = {}) {
     lifetimeTop,
     selectedTopAgent,
     lifetimeTopAgent,
+    dayDetails,
     facets,
     modelSeries,
   };
 }
 
-/**
- * The small dashboard payload the native view may hold. Raw snapshot rows are
- * intentionally omitted so QuickJS parses bounded presentation data, never the
- * full analytics input on every refresh or filter change.
- */
-export function compactDashboard(derived) {
+function compactFacets(rawFacets, filters) {
   // The native menus display only 250 values. Do not ship thousands of hidden
   // facet records into QuickJS; retain the selected value and full totals.
-  const facets = Object.fromEntries(Object.entries(derived?.facets ?? {}).map(([field, facet]) => {
+  return Object.fromEntries(Object.entries(rawFacets ?? {}).map(([field, facet]) => {
     const all = facet.stats ?? [];
     const stats = all.slice(0, 250);
-    const selected = derived?.filters?.[field];
+    const selected = filters?.[field];
     if (selected && selected !== "all" && !stats.some((stat) => stat.value === selected)) {
       const retained = all.find((stat) => stat.value === selected);
       if (retained) {
@@ -1343,8 +1483,182 @@ export function compactDashboard(derived) {
     }
     return [field, { ...facet, stats, truncated: all.length > stats.length, totalCount: all.length }];
   }));
-  const heatmap = derived?.heatmap ?? {};
-  const leaders = derived?.leaders ?? {};
+}
+
+function compactHeatmap(heatmap = {}) {
+  return {
+    mode: heatmap.mode,
+    weekStartsOn: heatmap.weekStartsOn,
+    includeCache: heatmap.includeCache,
+    weeks: heatmap.weeks ?? [],
+    maxValue: heatmap.maxValue ?? 0,
+    windowTotal: heatmap.windowTotal ?? 0,
+    months: heatmap.months ?? [],
+    range: heatmap.range,
+  };
+}
+
+function compactLeaders(leaders = {}) {
+  return {
+    groupBy: leaders.groupBy,
+    metric: leaders.metric ?? "tokens",
+    entries: leaders.entries ?? [],
+    totalGroups: leaders.totalGroups ?? 0,
+    totalTokens: leaders.totalTokens ?? 0,
+    totalRequests: leaders.totalRequests ?? 0,
+    totalCost: leaders.totalCost ?? 0,
+    totalValue: leaders.totalValue ?? leaders.totalTokens ?? 0,
+    totalSessions: leaders.totalSessions ?? 0,
+    timing: leaders.timing ?? null,
+    hasPrevious: Boolean(leaders.hasPrevious),
+    limit: leaders.limit ?? 0,
+  };
+}
+
+/**
+ * Computes only the Overview / Token Usage section (KPI strip, heatmap, day
+ * details, and rows for overview quick cards) without running model series,
+ * leaderboards, or facet scans.
+ */
+export function deriveStatsSection(snapshot, options = {}) {
+  const config = normalizeConfig(snapshot?.config ?? {});
+  const settings = resolvedDashboardOptions({
+    ...options,
+    today: isDay(options.today) ? options.today : todayKey(),
+  });
+  const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+  const rows = filterRowsByMachine(allRows, settings.filters.machine);
+  const { heatmapMode, today } = settings;
+  const years = availableYears(rows, today);
+  const includeCache = config.includeCache;
+
+  const lifetime = sumTokens(rows, includeCache);
+  const peak = peakDay(rows, includeCache);
+  const streaks = streakStats(rows, { today, includeCache });
+  const heatmap = buildHeatmap(rows, {
+    endDay: today,
+    weekStartsOn: config.weekStartsOn,
+    mode: heatmapMode,
+    includeCache,
+  });
+  const selectedInRange = heatmap.cells.find((cell) => cell.date === settings.selectedDay && !cell.future);
+  const selectedDay = selectedInRange ? settings.selectedDay : heatmap.range.dataEnd;
+  const selectedRows = rows.filter((row) => row.day === selectedDay);
+  const selectedTotals = sumTokens(selectedRows, includeCache);
+  const selectedTop = selectedRows.length
+    ? leaderboard(selectedRows, null, { groupBy: "model", includeCache, limit: 1 }).entries[0]
+    : null;
+  const lifetimeTop = rows.length
+    ? leaderboard(rows, null, { groupBy: "model", includeCache, limit: 1 }).entries[0] ?? null
+    : null;
+  const selectedTopAgent = topAgentId(selectedRows, includeCache);
+  const lifetimeTopAgent = topAgentId(rows, includeCache);
+  const dayDetails = heatmapDayDetails(rows, heatmap, includeCache);
+
+  return {
+    rows,
+    payload: {
+      config,
+      machines: Array.isArray(snapshot?.machines) ? snapshot.machines : [],
+      remoteTimeZone: snapshot?.remoteTimeZone ?? null,
+      years,
+      heatmapMode,
+      includeCache,
+      today,
+      lifetime,
+      peak,
+      streaks,
+      selectedDay,
+      selectedTotals,
+      selectedTop: selectedTop ?? null,
+      lifetimeTop: lifetimeTop ?? null,
+      selectedTopAgent: selectedTopAgent ?? null,
+      lifetimeTopAgent: lifetimeTopAgent ?? null,
+      dayDetails: dayDetails ?? {},
+      selectedRowCount: selectedRows.length,
+      rowCount: rows.length,
+      heatmap: compactHeatmap(heatmap),
+    },
+  };
+}
+
+/**
+ * Computes only the Models section (range, facets, stacked model trend series,
+ * and model leaderboard) without building the heatmap or overview totals.
+ */
+export function deriveModelsSection(snapshot, options = {}) {
+  const config = normalizeConfig(snapshot?.config ?? {});
+  const settings = resolvedDashboardOptions({
+    ...options,
+    today: isDay(options.today) ? options.today : todayKey(),
+  });
+  const allRows = Array.isArray(snapshot?.rows) ? snapshot.rows : [];
+  const rows = filterRowsByMachine(allRows, settings.filters.machine);
+  const { filters, period, year, modelMetric, leaderboardGroup, today } = settings;
+  const modelRows = settings.modelMachine === null ? rows : filterRowsByMachine(allRows, settings.modelMachine);
+  const years = availableYears(modelRows.length ? modelRows : rows, today);
+  const includeCache = config.includeCache;
+
+  const dimensionRows = filterRows(modelRows, filters);
+  const range = periodRange(period, { today, weekStartsOn: config.weekStartsOn, year });
+  const periodRows = filterRowsByRange(dimensionRows, range);
+  const previousRows = range.previous ? filterRowsByRange(dimensionRows, range.previous) : null;
+
+  const totals = sumTokens(periodRows, includeCache);
+  const leaders = leaderboard(periodRows, previousRows, {
+    groupBy: leaderboardGroup,
+    metric: modelMetric,
+    includeCache,
+    limit: 50,
+  });
+  const modelSeries = buildModelSeries(dimensionRows, {
+    period,
+    startDay: range.start,
+    endDay: range.end,
+    periodLabel: range.label,
+    weekStartsOn: config.weekStartsOn,
+    metric: modelMetric,
+    includeCache,
+  });
+  const facetStatsByField = facetStatsAll(modelRows, filters, includeCache);
+  const rawFacets = {};
+  for (const field of ["source", "provider", "model", "project"]) {
+    const stats = facetStatsByField[field];
+    const total = stats.reduce((sum, stat) => sum + stat.tokens, 0);
+    rawFacets[field] = {
+      stats,
+      total,
+      totalMeta: formatCompact(total),
+      totalTooltip: `${formatInt(total)} tokens`,
+    };
+  }
+
+  return {
+    config,
+    machines: Array.isArray(snapshot?.machines) ? snapshot.machines : [],
+    remoteTimeZone: snapshot?.remoteTimeZone ?? null,
+    years,
+    filters,
+    period,
+    year,
+    modelMetric,
+    leaderboardGroup,
+    includeCache,
+    today,
+    range,
+    totals,
+    facets: compactFacets(rawFacets, filters),
+    modelSeries: modelSeries ?? null,
+    leaders: compactLeaders(leaders),
+  };
+}
+
+/**
+ * The small dashboard payload the native view may hold. Raw snapshot rows are
+ * intentionally omitted so QuickJS parses bounded presentation data, never the
+ * full analytics input on every refresh or filter change.
+ */
+export function compactDashboard(derived) {
   return {
     config: derived?.config ?? {},
     machines: Array.isArray(derived?.snapshot?.machines) ? derived.snapshot.machines : [],
@@ -1369,37 +1683,17 @@ export function compactDashboard(derived) {
     lifetimeTop: derived?.lifetimeTop ?? null,
     selectedTopAgent: derived?.selectedTopAgent ?? null,
     lifetimeTopAgent: derived?.lifetimeTopAgent ?? null,
+    dayDetails: derived?.dayDetails ?? {},
     selectedRowCount: Array.isArray(derived?.selectedRows) ? derived.selectedRows.length : 0,
     rowCount: Array.isArray(derived?.rows) ? derived.rows.length : 0,
-    facets,
+    facets: compactFacets(derived?.facets, derived?.filters),
     modelSeries: derived?.modelSeries ?? null,
     projects: derived?.projects ?? null,
     agents: derived?.agents ?? null,
     planUsage: derived?.planUsage ?? null,
     overviewQuick: derived?.overviewQuick ?? null,
-    heatmap: {
-      mode: heatmap.mode,
-      weekStartsOn: heatmap.weekStartsOn,
-      includeCache: heatmap.includeCache,
-      weeks: heatmap.weeks ?? [],
-      maxValue: heatmap.maxValue ?? 0,
-      windowTotal: heatmap.windowTotal ?? 0,
-      months: heatmap.months ?? [],
-      range: heatmap.range,
-    },
-    leaders: {
-      groupBy: leaders.groupBy,
-      metric: leaders.metric ?? "tokens",
-      entries: leaders.entries ?? [],
-      totalGroups: leaders.totalGroups ?? 0,
-      totalTokens: leaders.totalTokens ?? 0,
-      totalRequests: leaders.totalRequests ?? 0,
-      totalCost: leaders.totalCost ?? 0,
-      totalValue: leaders.totalValue ?? leaders.totalTokens ?? 0,
-      totalSessions: leaders.totalSessions ?? 0,
-      hasPrevious: Boolean(leaders.hasPrevious),
-      limit: leaders.limit ?? 0,
-    },
+    heatmap: compactHeatmap(derived?.heatmap),
+    leaders: compactLeaders(derived?.leaders),
   };
 }
 
@@ -1492,12 +1786,25 @@ export function dashboardMarkdown(dashboard, options = {}) {
     lines.push("_No usage in this period._", "");
   } else {
     lines.push(`${formatInt(leaders.totalTokens)} tokens · ${formatInt(leaders.totalSessions)} sessions · ${formatInt(leaders.totalGroups)} models`, "");
+    const hasTiming = leaders.entries.some((entry) => entry?.timing?.ttftP50Ms != null || entry?.timing?.tokensPerSec != null);
     lines.push(leaders.groupBy === "provider"
-      ? "| # | Provider | Models | Tokens | Share | Sessions | vs previous |"
-      : "| # | Model | Provider(s) | Tokens | Share | Sessions | vs previous |");
-    lines.push("| ---: | --- | --- | ---: | ---: | ---: | --- |");
+      ? (hasTiming
+        ? "| # | Provider | Models | Tokens | Share | TTFT (P50) | Speed | Sessions | vs previous |"
+        : "| # | Provider | Models | Tokens | Share | Sessions | vs previous |")
+      : (hasTiming
+        ? "| # | Model | Provider(s) | Tokens | Share | TTFT (P50) | Speed | Sessions | vs previous |"
+        : "| # | Model | Provider(s) | Tokens | Share | Sessions | vs previous |"));
+    lines.push(hasTiming
+      ? "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"
+      : "| ---: | --- | --- | ---: | ---: | ---: | --- |");
     for (const entry of leaders.entries) {
-      lines.push(`| ${formatInt(entry.rank)} | ${markdownCell(entry.name)} | ${markdownCell(entry.sublabel)} | ${formatInt(entry.tokens)} | ${round1(Number(entry.sharePct) || 0)}% | ${formatInt(entry.sessions)} | ${markdownChange(entry)} |`);
+      if (hasTiming) {
+        const ttftText = formatLatencyMs(entry.timing?.ttftP50Ms);
+        const speedText = formatTps(entry.timing?.tokensPerSec, { estimated: entry.timing?.tpsEstimated });
+        lines.push(`| ${formatInt(entry.rank)} | ${markdownCell(entry.name)} | ${markdownCell(entry.sublabel)} | ${formatInt(entry.tokens)} | ${round1(Number(entry.sharePct) || 0)}% | ${ttftText} | ${speedText} | ${formatInt(entry.sessions)} | ${markdownChange(entry)} |`);
+      } else {
+        lines.push(`| ${formatInt(entry.rank)} | ${markdownCell(entry.name)} | ${markdownCell(entry.sublabel)} | ${formatInt(entry.tokens)} | ${round1(Number(entry.sharePct) || 0)}% | ${formatInt(entry.sessions)} | ${markdownChange(entry)} |`);
+      }
     }
     if (leaders.totalGroups > leaders.entries.length) {
       lines.push("", `Showing top ${leaders.entries.length} of ${leaders.totalGroups} by tokens.`);
@@ -1584,6 +1891,37 @@ export function isPresentation(value) {
       && !Array.isArray(value.snapshot.config)
       && Number.isInteger(value.snapshot.rowCount) && value.snapshot.rowCount >= 0
       && (value.dashboard === null || isDashboard(value.dashboard)),
+  );
+}
+
+/** Validates a per-section payload produced by `presenter.mjs section`. */
+export function isSectionPayload(value) {
+  return Boolean(
+    value
+      && typeof value === "object"
+      && value.kind === "insights-section"
+      && value.version === PRESENTATION_VERSION
+      && typeof value.section === "string"
+      && value.snapshot
+      && typeof value.snapshot === "object"
+      && value.snapshot.config
+      && typeof value.snapshot.config === "object"
+      && (value.data === null || typeof value.data === "object"),
+  );
+}
+
+/** Validates a lightweight ingest payload produced by `presenter.mjs ingest`. */
+export function isIngestPayload(value) {
+  return Boolean(
+    value
+      && typeof value === "object"
+      && value.kind === "insights-ingest"
+      && value.version === PRESENTATION_VERSION
+      && typeof value.changed === "boolean"
+      && value.snapshot
+      && typeof value.snapshot === "object"
+      && value.snapshot.config
+      && typeof value.snapshot.config === "object",
   );
 }
 

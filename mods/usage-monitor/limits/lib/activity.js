@@ -4,6 +4,16 @@
 
 export const ACTIVE_S = 5 * 60;
 export const IDLE_S = 60 * 60;
+export const SLEEP_GAP_FACTOR = 2;
+
+// A periodic tick that arrives much later than expected means the machine was
+// asleep (including brief macOS DarkWakes). Skip background polling on that
+// tick so helper CLIs aren't launched mid-sleep or before the network settles.
+export function wokeFromSleep(lastTickMs, nowMs, tickMs) {
+  if (typeof lastTickMs !== "number" || !Number.isFinite(lastTickMs)) return false;
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || !(tickMs > 0)) return false;
+  return nowMs - lastTickMs >= tickMs * SLEEP_GAP_FACTOR;
+}
 
 export const activityRootsOf = (p) => (Array.isArray(p?.activityRoots) ? p.activityRoots : null);
 

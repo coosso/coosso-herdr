@@ -21,7 +21,7 @@ import {
 import agy, { optimisticSwitchAgyState } from "../limits/providers/agy.js";
 import { PROVIDERS } from "../limits/providers/index.js";
 import { cardModel, compactAccountLabel, hasMultiAccountSwitcher } from "../limits/lib/view.js";
-import { accountCardHeight, buildFlyoutAccounts, compactLivePlanLimits, flyoutBottomMargin, flyoutCardHeight, matchPlanAccount, summarizePlanAccounts } from "../limits/lib/account-cycle.js";
+import { accountCardHeight, buildFlyoutAccounts, compactLivePlanLimits, flyoutBottomMargin, flyoutCardHeight, matchPlanAccount, subscriptionWeeks, summarizePlanAccounts } from "../limits/lib/account-cycle.js";
 import { effectivePrefs, toggleWindow } from "../limits/lib/prefs.js";
 import { focusModel } from "../limits/lib/focus.js";
 import { settingsRows } from "../limits/lib/settings.js";
@@ -486,4 +486,15 @@ test("switching accounts keeps the flyout cards in place", () => {
   const order = (g) => buildFlyoutAccounts(g, []).accounts.map((a) => a.email);
   assert.deepEqual(order(group("c@x.io")), ["a@x.io", "b@x.io", "c@x.io"]);
   assert.deepEqual(order(group("a@x.io")), ["a@x.io", "b@x.io", "c@x.io"]);
+});
+
+test("subscriptionWeeks is the real time since the first cycle, not the cycle count", () => {
+  const DAY = 24 * 3600 * 1000;
+  const since = Date.UTC(2026, 9, 29);
+  assert.equal(subscriptionWeeks(since, since + 43 * DAY), 6.1, "43 days, though it spans 7 cycles");
+  assert.equal(subscriptionWeeks(since, since + 14 * DAY), 2, "whole weeks drop the .0");
+  assert.equal(subscriptionWeeks(since, since + 2 * 3600 * 1000), 0.1, "a fresh plan still shows a length");
+  assert.equal(subscriptionWeeks(since, since + 100 * DAY), 14, "whole weeks from 10 on");
+  assert.equal(subscriptionWeeks(null, since), null);
+  assert.equal(subscriptionWeeks(since, since - DAY), null, "a start in the future is no reading");
 });

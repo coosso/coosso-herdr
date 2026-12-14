@@ -15,6 +15,22 @@ export function recentChange(values) {
   return recent / before - 1;
 }
 
+/**
+ * The legend's rows top-down: agents by their last-30-day tokens (rankOf),
+ * biggest first, ties and missing ranks by the window total; "Other" last.
+ */
+export function legendOrder(items, rankOf = null) {
+  const rank = (item) => {
+    const r = rankOf ? Number(rankOf(item)) : NaN;
+    return Number.isFinite(r) ? r : 0;
+  };
+  return [
+    ...items.filter((item) => item.key !== "Other")
+      .sort((a, b) => (rank(b) - rank(a)) || (b.total - a.total) || String(a.key).localeCompare(String(b.key))),
+    ...items.filter((item) => item.key === "Other"),
+  ];
+}
+
 // Five steps of one hue (the project's own), zero in the muted track.
 export const STEPS = ["40", "66", "99", "cc", "ff"];
 
