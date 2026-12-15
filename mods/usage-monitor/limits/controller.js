@@ -419,7 +419,7 @@ export default class LimitsController {
       }
       if (this.panel === PANEL.STATS) {
         const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
-        const minStatsH = Math.ceil(380 * zoom);
+        const minStatsH = Math.ceil(440 * zoom);
         const curH = shared(KEY_MENUBAR_SIZE)?.height;
         if (typeof curH === "number" && curH < minStatsH) this.reportMenubarHeight(minStatsH);
       }

@@ -887,3 +887,122 @@ test("resolvePlanViewState orders Current / Avg / Peak without Avg full, default
   const legacy = resolvePlanViewState(pool, { summaryTab: "avg_full" });
   assert.equal(legacy.effectiveTab, "current");
 });
+
+test("transient 0% blip during an exhausted week does not split the cycle or leave a phantom window", () => {
+  withLedger((db) => {
+    const w = createQuotaWriter(db);
+    const ev = createEventWriter(db);
+    const local = ensureLocalMachine(db);
+    const acc = "agy:wjw6500@gmail.com";
+    const rReal = Date.UTC(2026, 11, 12, 23, 28, 4); // Dec 13 07:28:04 +08
+    const tExhausted = Date.UTC(2026, 11, 11, 6, 0, 0);
+    const tBlip = Date.UTC(2026, 11, 11, 8, 30, 4); // Dec 11 16:30:04 +08
+    const tResume = Date.UTC(2026, 11, 12, 22, 23, 58); // Dec 13 06:23:58 +08
+    const tNextIdle1 = Date.UTC(2026, 11, 13, 14, 0, 14);
+    const tNextIdle2 = Date.UTC(2026, 11, 13, 21, 52, 17);
+    const tNextActive = Date.UTC(2026, 11, 14, 7, 55, 46);
+    const rNextActive = Date.UTC(2026, 11, 21, 1, 47, 1);
+
+    const pushEv = (id, tsMs) => ev.upsert({
+      eventId: id, machineId: local.machineId, tsMs, harness: "antigravity",
+      provider: "google", model: "gemini-4-neon", effort: "high", accountId: acc,
+      sessionId: "s", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 5000, costUsd: 0.05, source: "native",
+    });
+    pushEv("e-main-1", Date.UTC(2026, 11, 10, 4, 0, 0));
+    pushEv("e-probe-dec12", Date.UTC(2026, 11, 12, 0, 51, 0)); // Dec 12 08:51 +08 while exhausted
+    pushEv("e-next-1", Date.UTC(2026, 11, 14, 1, 50, 0));
+
+    const snap = (observedAtMs, usedPercent, resetsAtMs) => ({
+      accountId: acc, harness: "antigravity", poolId: "gemini",
+      windowKind: "7d", windowId: "gemini-weekly", durationSec: 7 * 86400,
+      observedAtMs, usedPercent, resetsAtMs, source: "live",
+    });
+
+    // 1. Exhausted cycle reports 100%
+    w.record(snap(tExhausted, 100, rReal));
+    // 2. Transient 0% glitch reports reset = now + 7d
+    w.record(snap(tBlip, 0, tBlip + SEVEN_DAY_MS - 1000));
+    // 3. Real exhausted cycle resumes reporting 100% until just before reset
+    w.record(snap(tResume, 100, rReal));
+    // 4. After real reset, idle 0% rolling window slides forward across multiple polls
+    w.record(snap(tNextIdle1, 0, rReal + SEVEN_DAY_MS));
+    w.record(snap(tNextIdle2, 0, tNextIdle2 + SEVEN_DAY_MS - 2000));
+    // 5. First real usage pins the new active cycle
+    w.record(snap(tNextActive, 12, rNextActive));
+
+    const rows = quotaRows(db, acc);
+    assert.equal(rows.length, 2, "only the exhausted cycle and new active cycle should exist");
+    assert.equal(rows[0].resets_at_ms, rReal);
+    assert.equal(rows[0].ended_at_ms, 0, "reopened exhausted cycle keeps its natural reset end");
+    assert.equal(rows[0].used_percent, 100);
+    assert.equal(rows[1].resets_at_ms, rNextActive);
+    assert.equal(rows[1].used_percent, 12);
+
+    const derived = derivePlanUsageFromLedger(db, { persistLive: false, nowMs: tNextActive + 60_000 });
+    const pool = derived.accounts.find((a) => a.id === acc).pools.gemini;
+    assert.equal(pool.windows7d.length, 2, "no phantom Dec 11-13 cycle");
+    assert.equal(pool.windows7d[0].isCurrent, true);
+    assert.equal(pool.windows7d[0].actual.requests, 1);
+    assert.equal(pool.windows7d[1].status, "exhausted");
+    assert.equal(pool.windows7d[1].endMs, rReal);
+    assert.equal(pool.windows7d[1].actual.requests, 2, "Dec 12 probe event stays in the Dec 6-13 exhausted cycle");
+  });
+});
+
+test("coalesceSnapshots & openLedger migration heal pre-existing falsely closed cycles with sandwiched 0% phantoms", () => {
+  const acc = "agy:wjw6500@gmail.com";
+  const rReal = Date.UTC(2026, 11, 12, 23, 28, 4);
+  const tBlip = Date.UTC(2026, 11, 11, 8, 30, 3);
+  const tResume = Date.UTC(2026, 11, 12, 22, 23, 58);
+  const rNext = Date.UTC(2026, 11, 21, 1, 47, 1);
+  const now = Date.UTC(2026, 11, 14, 8, 0, 0);
+
+  // Direct pure derivePlanUsage with raw corrupted snapshot history
+  const events = [
+    { tsMs: Date.UTC(2026, 11, 10, 4, 0, 0), harness: "antigravity", provider: "google", model: "gemini-4-neon", effort: "high", accountId: acc, sessionId: "s1", input: 1000, output: 200, cacheRead: 5000, cost: 0.05 },
+    { tsMs: Date.UTC(2026, 11, 12, 0, 51, 0), harness: "antigravity", provider: "google", model: "gemini-4-hydrogen", effort: "low", accountId: acc, sessionId: "s2", input: 13743, output: 19, cacheRead: 0, cost: 0.01 },
+    { tsMs: Date.UTC(2026, 11, 14, 1, 50, 0), harness: "antigravity", provider: "google", model: "gemini-4-neon", effort: "high", accountId: acc, sessionId: "s3", input: 1000, output: 200, cacheRead: 5000, cost: 0.05 },
+  ];
+  const snapshots = [
+    { accountId: acc, harness: "antigravity", poolId: "gemini", windowKind: "7d", resetsAtMs: rReal, observedAtMs: tResume, startedAtMs: 0, endedAtMs: tBlip, usedPercent: 100, latestPercent: 100, exhausted: true, source: "live" },
+    { accountId: acc, harness: "antigravity", poolId: "gemini", windowKind: "7d", resetsAtMs: tBlip + SEVEN_DAY_MS, observedAtMs: tBlip + 1000, startedAtMs: tBlip, endedAtMs: rReal, usedPercent: 0, latestPercent: 0, exhausted: false, source: "live" },
+    { accountId: acc, harness: "antigravity", poolId: "gemini", windowKind: "7d", resetsAtMs: rNext, observedAtMs: now, startedAtMs: Date.UTC(2026, 11, 14, 1, 8, 12), endedAtMs: 0, usedPercent: 12, latestPercent: 11, exhausted: false, source: "live" },
+  ];
+  const pool = derivePlanUsage({ events, snapshots, nowMs: now }).accounts.find((a) => a.id === acc).pools.gemini;
+  assert.equal(pool.windows7d.length, 2);
+  assert.equal(pool.windows7d[1].endMs, rReal);
+  assert.equal(pool.windows7d[1].status, "exhausted");
+  assert.equal(pool.windows7d[1].actual.requests, 2);
+
+  // Migration on openLedger repairs corrupted rows on disk
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herdr-heal-"));
+  const file = path.join(dir, "ledger.db");
+  try {
+    const db1 = openLedger(file);
+    db1.prepare(`
+      INSERT INTO quota_snapshots (
+        snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+        duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+        exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+      ) VALUES (?, ?, 'antigravity', 'gemini', '7d', 'gemini-weekly', 604800, ?, ?, ?, ?, ?, '', 'live', '', ?, ?)
+    `).run("real", acc, rReal, tResume, 100, 100, 1, 0, tBlip);
+    db1.prepare(`
+      INSERT INTO quota_snapshots (
+        snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+        duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+        exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+      ) VALUES (?, ?, 'antigravity', 'gemini', '7d', 'gemini-weekly', 604800, ?, ?, ?, ?, ?, '', 'live', '', ?, ?)
+    `).run("phantom", acc, tBlip + SEVEN_DAY_MS, tBlip + 1000, 0, 0, 0, tBlip, rReal);
+    db1.close();
+
+    const db2 = openLedger(file);
+    const rows = quotaRows(db2, acc);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].resets_at_ms, rReal);
+    assert.equal(rows[0].used_percent, 100);
+    assert.equal(rows[0].ended_at_ms, 0);
+    db2.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

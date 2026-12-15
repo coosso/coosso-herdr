@@ -252,6 +252,41 @@ function ensureLedgerMigrations(db) {
   if (quotaCols.size > 0 && !quotaCols.has("ended_at_ms")) {
     db.exec("ALTER TABLE quota_snapshots ADD COLUMN ended_at_ms INTEGER NOT NULL DEFAULT 0;");
   }
+  // Heal any historical cycle prematurely closed by a transient 0% API blip
+  // before the cycle itself kept reporting live readings (`observed_at_ms > ended_at_ms`).
+  if (quotaCols.has("ended_at_ms") && quotaCols.has("started_at_ms")) {
+    const falselyClosed = db.prepare(`
+      SELECT snapshot_id, account_id, window_id, resets_at_ms, observed_at_ms, ended_at_ms
+      FROM quota_snapshots
+      WHERE ended_at_ms > 0 AND observed_at_ms > ended_at_ms
+    `).all();
+    if (falselyClosed.length > 0) {
+      const delPhantom = db.prepare(`
+        DELETE FROM quota_snapshots
+        WHERE account_id = ?
+          AND window_id = ?
+          AND snapshot_id != ?
+          AND used_percent = 0
+          AND exhausted = 0
+          AND observed_at_ms <= ?
+          AND resets_at_ms > ?
+          AND (started_at_ms = ? OR (started_at_ms > 0 AND started_at_ms < ?))
+      `);
+      const reopen = db.prepare("UPDATE quota_snapshots SET ended_at_ms = 0 WHERE snapshot_id = ?");
+      for (const row of falselyClosed) {
+        delPhantom.run(
+          row.account_id,
+          row.window_id,
+          row.snapshot_id,
+          row.observed_at_ms,
+          row.resets_at_ms,
+          row.ended_at_ms,
+          row.observed_at_ms,
+        );
+        reopen.run(row.snapshot_id);
+      }
+    }
+  }
 }
 
 /** Opens and initializes the standalone SQLite ledger database. */
@@ -604,7 +639,7 @@ export const RESET_DROP_PCT = 5;
 
 export function createQuotaWriter(db) {
   const findNearStmt = db.prepare(`
-    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source
+    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source, ended_at_ms
     FROM quota_snapshots
     WHERE account_id = ?
       AND window_id = ?
@@ -615,7 +650,7 @@ export function createQuotaWriter(db) {
 
   // The cycle currently being filled for this window: the newest one not closed by a reset.
   const findOpenStmt = db.prepare(`
-    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent
+    SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, started_at_ms
     FROM quota_snapshots
     WHERE account_id = ? AND window_id = ? AND ended_at_ms = 0
     ORDER BY observed_at_ms DESC
@@ -623,6 +658,18 @@ export function createQuotaWriter(db) {
   `);
 
   const closeStmt = db.prepare("UPDATE quota_snapshots SET ended_at_ms = ? WHERE snapshot_id = ?");
+  const reopenStmt = db.prepare("UPDATE quota_snapshots SET ended_at_ms = 0 WHERE snapshot_id = ?");
+  const setStartStmt = db.prepare("UPDATE quota_snapshots SET started_at_ms = ? WHERE snapshot_id = ?");
+  const deleteByIdStmt = db.prepare("DELETE FROM quota_snapshots WHERE snapshot_id = ?");
+  const deletePhantomByStartStmt = db.prepare(`
+    DELETE FROM quota_snapshots
+    WHERE account_id = ?
+      AND window_id = ?
+      AND snapshot_id != ?
+      AND started_at_ms = ?
+      AND used_percent = 0
+      AND exhausted = 0
+  `);
 
   const updateStmt = db.prepare(`
     UPDATE quota_snapshots SET
@@ -709,6 +756,16 @@ export function createQuotaWriter(db) {
         && resetsAtMs > open.resets_at_ms + jitterMs
         && open.resets_at_ms > observedAtMs;
       if (sameReset && !dropped) return update(open);
+      // An unstarted idle window (0% used) reports a rolling reset time (`now + duration`)
+      // on every poll until the first request lands; slide it forward in place instead of
+      // closing it and spawning dead 0% cycles.
+      if (earlyReset && open.used_percent === 0 && !open.exhausted) {
+        const pinned = resetsAtMs - durationSec * 1000;
+        if (open.started_at_ms > 0 && pinned >= open.started_at_ms) {
+          setStartStmt.run(0, open.snapshot_id);
+        }
+        return update(open);
+      }
       if (dropped || earlyReset) {
         // A new reset time pins the new window's start (reset - duration); a drop under
         // the same reset time only tells us the reset came after the last reading.
@@ -720,7 +777,21 @@ export function createQuotaWriter(db) {
     if (!startedAtMs) {
       // A late or out-of-order reading of an older cycle.
       const existing = findNearStmt.get(accountId, windowId, resetsAtMs - jitterMs, resetsAtMs + jitterMs, resetsAtMs);
-      if (existing) return update(existing);
+      if (existing) {
+        // If this cycle was prematurely closed by a transient 0% API blip and is still
+        // reporting live afterwards, reopen it and remove the phantom 0% row.
+        if (existing.ended_at_ms > 0 && observedAtMs > existing.ended_at_ms) {
+          reopenStmt.run(existing.snapshot_id);
+          deletePhantomByStartStmt.run(accountId, windowId, existing.snapshot_id, existing.ended_at_ms);
+          if (open && open.snapshot_id !== existing.snapshot_id
+            && open.used_percent === 0 && !open.exhausted
+            && open.observed_at_ms <= observedAtMs
+            && open.resets_at_ms > existing.resets_at_ms + jitterMs) {
+            deleteByIdStmt.run(open.snapshot_id);
+          }
+        }
+        return update(existing);
+      }
     }
 
     const bucket = Math.round(resetsAtMs / (windowKind === "7d" ? 3600_000 : 300_000));

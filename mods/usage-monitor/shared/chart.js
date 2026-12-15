@@ -333,3 +333,103 @@ export function chartBucketTitle(bucket, granularity, lang = "en") {
     || (granularity === "week" ? `Week of ${dayLabel(bucket.start)}` : dayLabel(bucket.start, { weekday: true }));
 }
 
+/**
+ * Orders a stacked chart's model legend top-down by token volume in the same
+ * window, keeping "Other" last regardless of the active metric.
+ */
+export function orderModelsByTokens(models, tokenSeries = null) {
+  const list = Array.isArray(models) ? models.filter((name) => typeof name === "string" && name.length > 0) : [];
+  if (list.length <= 1) return [...list];
+  const sparks = tokenSeries?.sparks && typeof tokenSeries.sparks === "object" ? tokenSeries.sparks : null;
+  const tokenTotals = new Map();
+  if (sparks) {
+    for (const [name, vals] of Object.entries(sparks)) {
+      if (!Array.isArray(vals)) continue;
+      let sum = 0;
+      for (const v of vals) sum += Number(v) > 0 ? Number(v) : 0;
+      tokenTotals.set(name, sum);
+    }
+  } else if (Array.isArray(tokenSeries?.weeks)) {
+    for (const bucket of tokenSeries.weeks) {
+      for (const seg of bucket?.segments ?? []) {
+        if (!seg?.name || seg.name === "Other") continue;
+        const amount = Number(seg.tokens ?? seg.value ?? 0);
+        if (amount > 0) tokenTotals.set(seg.name, (tokenTotals.get(seg.name) ?? 0) + amount);
+      }
+    }
+  }
+  const named = [];
+  let hasOther = false;
+  list.forEach((name, idx) => {
+    if (name === "Other") hasOther = true;
+    else named.push({ name, idx, tokens: tokenTotals.get(name) ?? 0 });
+  });
+  if (tokenTotals.size > 0) {
+    named.sort((a, b) => (b.tokens - a.tokens) || (a.idx - b.idx));
+  }
+  const ordered = named.map((entry) => entry.name);
+  if (hasOther) ordered.push("Other");
+  return ordered;
+}
+
+function seriesMetricTotals(series) {
+  const totals = new Map();
+  if (!series || typeof series !== "object") return { totals, windowTotal: 0 };
+  const sparks = series.sparks && typeof series.sparks === "object" ? series.sparks : null;
+  if (sparks) {
+    for (const [name, vals] of Object.entries(sparks)) {
+      if (!Array.isArray(vals)) continue;
+      let sum = 0;
+      for (const v of vals) sum += Number(v) > 0 ? Number(v) : 0;
+      totals.set(name, sum);
+    }
+  } else if (Array.isArray(series.weeks)) {
+    for (const bucket of series.weeks) {
+      for (const seg of bucket?.segments ?? []) {
+        if (!seg?.name || seg.name === "Other") continue;
+        const amount = Number(seg.value ?? seg.tokens ?? 0);
+        if (amount > 0) totals.set(seg.name, (totals.get(seg.name) ?? 0) + amount);
+      }
+    }
+  }
+  const windowTotal = Number(series.windowTotal) > 0 ? Number(series.windowTotal) : 0;
+  return { totals, windowTotal };
+}
+
+/**
+ * Builds popup chart legend rows ordered top-down by token volume ("Other"
+ * last), attaching each model's window tokens, requests, and cost.
+ */
+export function modelLegendRows(models, seriesByMetric = null) {
+  const tokenSeries = seriesByMetric?.tokens ?? null;
+  const ordered = orderModelsByTokens(models, tokenSeries);
+  if (ordered.length === 0) return [];
+  const tok = seriesMetricTotals(tokenSeries);
+  const req = seriesMetricTotals(seriesByMetric?.requests ?? null);
+  const cost = seriesMetricTotals(seriesByMetric?.cost ?? null);
+
+  let namedTok = 0;
+  let namedReq = 0;
+  let namedCost = 0;
+  const rows = [];
+  for (const name of ordered) {
+    if (name === "Other") continue;
+    const tokens = tok.totals.get(name) ?? 0;
+    const requests = req.totals.get(name) ?? 0;
+    const usd = cost.totals.get(name) ?? 0;
+    namedTok += tokens;
+    namedReq += requests;
+    namedCost += usd;
+    rows.push({ name, tokens, requests, cost: usd });
+  }
+  if (ordered.includes("Other")) {
+    rows.push({
+      name: "Other",
+      tokens: Math.max(0, tok.windowTotal - namedTok),
+      requests: Math.max(0, req.windowTotal - namedReq),
+      cost: Math.max(0, cost.windowTotal - namedCost),
+    });
+  }
+  return rows;
+}
+

@@ -217,7 +217,10 @@ function coalesceSnapshots(snapshots, durationMs) {
     const source = String(s.source || "live");
     const isManual = source === "manual";
     const startedAtMs = Number(s.startedAtMs) > 0 ? Math.floor(Number(s.startedAtMs)) : null;
-    const endedAtMs = Number(s.endedAtMs) > 0 ? Math.floor(Number(s.endedAtMs)) : null;
+    // A cycle observed live after its recorded `endedAtMs` was closed prematurely
+    // (e.g., by a transient 0% API blip); ignore that invalid early end.
+    const rawEndedAtMs = Number(s.endedAtMs) > 0 ? Math.floor(Number(s.endedAtMs)) : null;
+    const endedAtMs = rawEndedAtMs !== null && rawEndedAtMs >= observedAtMs ? rawEndedAtMs : null;
 
     const prev = merged.at(-1);
     const sameCycle = prev
@@ -270,18 +273,31 @@ function coalesceSnapshots(snapshots, durationMs) {
       });
     }
   }
+  // Drop transient 0% phantom rows observed while an earlier real cycle was still
+  // reporting live afterwards (e.g. a one-off `0%, reset = now + 7d` API glitch
+  // during an exhausted week); otherwise it would falsely split the active cycle.
+  const cleaned = merged.filter((cand) => {
+    if (cand.peakPercent > 0 || cand.exhausted || cand.hasManual) return true;
+    const superseded = merged.some((other) => other !== cand
+      && (other.peakPercent > 0 || other.exhausted)
+      && other.resetsAtMs < cand.resetsAtMs
+      && other.startMs <= cand.observedAtMs
+      && other.observedAtMs > cand.observedAtMs);
+    return !superseded;
+  });
+
   // One reset ends a cycle and starts the next, so cycles never overlap. A new window
   // starting before the previous one's reset time means that one was reset early: it
   // ends where the new one starts (reset time minus duration is exact for the new one).
-  merged.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-  for (let i = 1; i < merged.length; i += 1) {
-    const prev = merged[i - 1];
-    if (prev.endMs > merged[i].startMs) {
-      prev.endMs = Math.max(prev.startMs, merged[i].startMs);
+  cleaned.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  for (let i = 1; i < cleaned.length; i += 1) {
+    const prev = cleaned[i - 1];
+    if (prev.endMs > cleaned[i].startMs) {
+      prev.endMs = Math.max(prev.startMs, cleaned[i].startMs);
       prev.closed = true;
     }
   }
-  return merged;
+  return cleaned;
 }
 
 function defaultWeeklyAnchorMs(nowMs) {
