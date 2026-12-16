@@ -95,8 +95,12 @@ function panelSwitcher(active, act, s, t) {
 
 function footer(active, panel, s) {
   const { t, act, cooling, standalone } = panel;
+  const left = standalone
+    ? h_flex().flex_1().gap(2).justify_start().items_center()
+      .child(iconButton({ id: "ul-quit", icon: "power", label: s("quitApp"), enabled: true, onClick: act.quitApp }, t))
+    : div().flex_1();
   const row = h_flex().w_full().gap(6).items_center()
-    .child(div().flex_1())
+    .child(left)
     .child(panelSwitcher(active, act, s, t))
     .child(h_flex().flex_1().gap(2).justify_end().items_center()
       .child(iconButton({ id: "ul-refresh", icon: "refresh", label: cooling ? s("refreshing") : s("refreshNow"), enabled: !cooling, onClick: act.refresh }, t))

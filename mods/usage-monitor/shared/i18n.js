@@ -29,6 +29,7 @@ const DICT = {
     openFullStats: "Open Usage Monitor",
     openSettingsTab: "Open settings",
     openSettingsBtn: "Open Settings",
+    quitApp: "Quit Herdr",
 
     // Popover switcher & limits panel
     modeLimits: "Limits",
@@ -502,7 +503,7 @@ const DICT = {
 
     // Settings: Sync & Sources
     cardWebdavTitle: "Token Ledger Sync (WebDAV v2)",
-    cardWebdavDesc: "Merges token usage from all your machines through a WebDAV folder.",
+    cardWebdavDesc: "Merges token usage, quota cycles, pricing, and shared stats settings across machines through a WebDAV folder.",
     autoSync: "Auto sync",
     autoSyncDesc: "Sync every 5 minutes in the background.",
     webdavAccount: "WebDAV account",
@@ -560,6 +561,7 @@ const DICT = {
     openFullStats: "打开 Usage Monitor",
     openSettingsTab: "打开设置",
     openSettingsBtn: "打开设置",
+    quitApp: "退出 Herdr",
 
     // Popover switcher & limits panel
     modeLimits: "额度",
@@ -1033,7 +1035,7 @@ const DICT = {
 
     // Settings: Sync & Sources
     cardWebdavTitle: "Token 账本云同步 (WebDAV v2)",
-    cardWebdavDesc: "通过 WebDAV 合并各台电脑的 Token 用量。",
+    cardWebdavDesc: "通过 WebDAV 合并各台电脑的 Token 用量、套餐配额周期、模型定价与统计设置。",
     autoSync: "自动同步",
     autoSyncDesc: "后台每 5 分钟同步一次。",
     webdavAccount: "WebDAV 账户",

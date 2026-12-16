@@ -1006,3 +1006,79 @@ test("coalesceSnapshots & openLedger migration heal pre-existing falsely closed 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("multi-machine coalesceSnapshots reconciles jittered resets, pre-reset polls, and unclosed legacy rows", () => {
+  const acc = "claude:team@proton.me";
+  const r = Date.UTC(2026, 11, 17, 19, 0, 0);
+  const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+  const t1b = Date.UTC(2026, 11, 14, 12, 10, 0); // Machine B saw reset 1 at 12:10
+  const t1a = Date.UTC(2026, 11, 14, 12, 13, 0); // Machine A saw reset 1 at 12:13
+  const t2a = Date.UTC(2026, 11, 14, 12, 28, 0); // Machine A saw reset 2 at 12:28 (15 min later)
+  const t3a = Date.UTC(2026, 11, 15, 12, 23, 0); // Machine A saw reset 3 at Dec 15 12:23
+  const t4b = Date.UTC(2026, 11, 16, 8, 0, 0);   // Machine B woke up after all resets
+
+  const ev = (tsMs) => ({
+    tsMs, harness: "claude", provider: "anthropic", model: "claude-opus-5-5", effort: "medium",
+    accountId: acc, sessionId: `s-${tsMs}`, input: 1000, output: 500, cacheRead: 10_000, cost: 0.2,
+  });
+  const events = [
+    ev(t0 - H),         // Cycle 1
+    ev(t1a + 5 * 60_000), // Cycle 2 (between 12:13 and 12:28)
+    ev(t2a + H),        // Cycle 3 (between Dec 14 12:28 and Dec 15 12:23)
+    ev(t3a + H),        // Cycle 4 (after Dec 15 12:23)
+  ];
+
+  // Mix of Machine A's 4 split cycles, Machine B's jittered reset 1, Machine B sleeping through resets 2-3,
+  // plus a stale unclosed reading observed at t0 (before reset 1).
+  const snapshots = [
+    // Machine A's chain
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t1a, startedAtMs: 0, endedAtMs: t1a, usedPercent: 42, latestPercent: 42, source: "live" },
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t2a, startedAtMs: t1a, endedAtMs: t2a, usedPercent: 13, latestPercent: 13, source: "live" },
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t3a, startedAtMs: t2a, endedAtMs: t3a, usedPercent: 25, latestPercent: 25, source: "live" },
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t3a + 60_000, startedAtMs: t3a, endedAtMs: 0, usedPercent: 0, latestPercent: 0, source: "live" },
+    // Machine B saw reset 1 at 12:10, then slept until t4b
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t1b, startedAtMs: 0, endedAtMs: t1b, usedPercent: 40, latestPercent: 40, source: "live" },
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t4b, startedAtMs: t1b, endedAtMs: 0, usedPercent: 7, latestPercent: 7, source: "live" },
+    // Machine C's stale unclosed reading from t0 (< t1a) must merge into Cycle 1, NOT corrupt Cycle 4!
+    { accountId: acc, harness: "claude", poolId: "default", windowKind: "7d", resetsAtMs: r, observedAtMs: t0, startedAtMs: 0, endedAtMs: 0, usedPercent: 30, latestPercent: 30, source: "live" },
+  ];
+
+  const pool = derivePlanUsage({ events, snapshots, nowMs: t4b + H }).accounts.find((a) => a.id === acc).pools.default;
+  assert.equal(pool.windows7d.length, 4, "must yield exactly the 4 real cycles without phantom duplicates");
+  const [c4, c3, c2, c1] = pool.windows7d;
+  assert.equal(c1.peakPercent, 42);
+  assert.equal(c1.endMs, t1a);
+  assert.equal(c2.peakPercent, 13);
+  assert.equal(c2.startMs, t1a);
+  assert.equal(c2.endMs, t2a);
+  assert.equal(c3.peakPercent, 25);
+  assert.equal(c3.startMs, t2a);
+  assert.equal(c3.endMs, t3a);
+  assert.equal(c4.peakPercent, 7, "open tail merges Machine B's 7% poll and ignores Machine C's pre-reset 30% poll");
+  assert.equal(c4.startMs, t3a);
+  assert.equal(c4.endMs, r);
+
+  // Early-reset cohort with both an older unclosed reading (19%) and a closed reading (35%):
+  // preserves 35% and exact early end (does not let the unclosed row truncate the closed row).
+  const codexAcc = "codex:user@example.com";
+  const r1 = Date.UTC(2026, 11, 16, 8, 44, 30);
+  const earlyEnd = Date.UTC(2026, 11, 12, 4, 13, 38);
+  const r2 = Date.UTC(2026, 11, 19, 4, 15, 1);
+  const codexPool = derivePlanUsage({
+    events: [
+      { tsMs: Date.UTC(2026, 11, 10, 12, 0, 0), harness: "codex", provider: "openai", model: "gpt-6.2-sol", effort: "low", accountId: codexAcc, sessionId: "s1", input: 1000, output: 500, cacheRead: 10_000, cost: 0.1 },
+      { tsMs: Date.UTC(2026, 11, 13, 12, 0, 0), harness: "codex", provider: "openai", model: "gpt-6.2-sol", effort: "low", accountId: codexAcc, sessionId: "s2", input: 1000, output: 500, cacheRead: 10_000, cost: 0.1 },
+    ],
+    snapshots: [
+      { accountId: codexAcc, harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: r1, observedAtMs: Date.UTC(2026, 11, 10, 9, 31, 28), startedAtMs: 0, endedAtMs: 0, usedPercent: 19, latestPercent: 19, source: "live" },
+      { accountId: codexAcc, harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: r1, observedAtMs: Date.UTC(2026, 11, 12, 3, 54, 23), startedAtMs: 0, endedAtMs: earlyEnd, usedPercent: 35, latestPercent: 35, source: "live" },
+      { accountId: codexAcc, harness: "codex", poolId: "codex", windowKind: "7d", resetsAtMs: r2, observedAtMs: Date.UTC(2026, 11, 15, 19, 36, 48), startedAtMs: earlyEnd, endedAtMs: 0, usedPercent: 77, latestPercent: 77, source: "live" },
+    ],
+    nowMs: Date.UTC(2026, 11, 15, 20, 0, 0),
+  }).accounts.find((a) => a.id === codexAcc).pools.codex;
+  assert.equal(codexPool.windows7d.length, 2);
+  assert.equal(codexPool.windows7d[1].peakPercent, 35);
+  assert.equal(codexPool.windows7d[1].endMs, earlyEnd);
+  assert.equal(codexPool.windows7d[0].peakPercent, 77);
+  assert.equal(codexPool.windows7d[0].startMs, earlyEnd);
+});

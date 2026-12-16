@@ -257,7 +257,21 @@ export async function setManualExhaustedCycle(spec) {
     const res = await exec(
       nodeBin,
       ["--no-warnings", helperPath("ledger/cli.mjs"), "mark-exhausted", "--data-dir", ledgerDataDir(), "--home", home(), "--payload", JSON.stringify(spec)],
-      { timeout: 10000 },
+      { timeout: 15000 },
+    );
+    return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncSharedStatsSettings() {
+  try {
+    const nodeBin = await resolveNodeBinary();
+    const res = await exec(
+      nodeBin,
+      ["--no-warnings", helperPath("ledger/cli.mjs"), "sync-settings", "--data-dir", ledgerDataDir(), "--home", home()],
+      { timeout: 15000 },
     );
     return res.code === 0 && res.stdout.trim() ? JSON.parse(res.stdout) : null;
   } catch {

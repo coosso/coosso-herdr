@@ -367,19 +367,30 @@ function formatSyncStatus(status, busy, savedNote, lang, s, c) {
   const label = lang === "zh" ? syncedLabel : syncedLabel.charAt(0).toUpperCase() + syncedLabel.slice(1);
   const pushed = status.pushedShards > 0 ? status.pushedShards : 0;
   const pulled = status.pulledShards > 0 ? status.pulledShards : 0;
+  const quotasPulled = (status.mergedQuotas > 0 ? status.mergedQuotas : 0) + (status.rehydratedQuotas > 0 ? status.rehydratedQuotas : 0);
+  const quotasPushed = status.pushedQuotas > 0 ? status.pushedQuotas : 0;
+  const metaChanged = Boolean(
+    status.manualMarksChanged || status.manualMarksPushed
+    || status.pricingUpdated > 0 || status.pricingPushed
+    || status.settingsChanged || status.timeZoneChanged,
+  );
   if (lang === "zh") {
     const parts = [label, `共 ${machines} 台设备`];
     if (pushed > 0) parts.push(`上传 ${pushed} 分片`);
     if (pulled > 0) parts.push(`拉取 ${pulled} 分片`);
     if (status.insertedCalls > 0) parts.push(`新增 ${status.insertedCalls} 条`);
-    if (pushed === 0 && pulled === 0 && !status.insertedCalls) parts.push("已是最新");
+    if (quotasPulled > 0) parts.push(`同步 ${quotasPulled} 条配额`);
+    else if (quotasPushed > 0) parts.push(`上传 ${quotasPushed} 条配额`);
+    if (pushed === 0 && pulled === 0 && !status.insertedCalls && quotasPulled === 0 && quotasPushed === 0 && !metaChanged) parts.push("已是最新");
     return { text: parts.join(" · "), color: c.done };
   }
   const parts = [label, `${machines} machine${machines === 1 ? "" : "s"}`];
   if (pushed > 0) parts.push(`↑${pushed} shard${pushed === 1 ? "" : "s"}`);
   if (pulled > 0) parts.push(`↓${pulled} shard${pulled === 1 ? "" : "s"}`);
   if (status.insertedCalls > 0) parts.push(`+${status.insertedCalls} events`);
-  if (pushed === 0 && pulled === 0 && !status.insertedCalls) parts.push("up to date");
+  if (quotasPulled > 0) parts.push(`↓${quotasPulled} quotas`);
+  else if (quotasPushed > 0) parts.push(`↑${quotasPushed} quotas`);
+  if (pushed === 0 && pulled === 0 && !status.insertedCalls && quotasPulled === 0 && quotasPushed === 0 && !metaChanged) parts.push("up to date");
   return { text: parts.join(" · "), color: c.done };
 }
 

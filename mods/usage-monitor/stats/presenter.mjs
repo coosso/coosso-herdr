@@ -39,6 +39,7 @@ import { refreshLocalLedger } from "../ledger/cli.mjs";
 import { derivePlanUsageFromLedger } from "../ledger/plan-query.mjs";
 import { snapshotFromLedger } from "../ledger/query.mjs";
 import { getMeta, ledgerPathForStore, openLedger, setMeta } from "../ledger/schema.mjs";
+import { recordSharedStatsSettings } from "../ledger/shared-settings.mjs";
 import { readSyncConfig } from "../ledger/sync.mjs";
 import { applyTimeZone, timeZoneInfo } from "../ledger/time-zone.mjs";
 import { summarizePlanAccounts } from "../limits/lib/account-cycle.js";
@@ -350,10 +351,16 @@ async function persistConfig(storePath, rawConfig) {
   }
   await withStoreLock(storePath, async () => {
     const loaded = await loadStore(storePath);
+    const prevConfig = loaded.store.config && typeof loaded.store.config === "object" ? loaded.store.config : null;
     loaded.store.config = config;
     loaded.store.generation = (Number.isInteger(loaded.store.generation) ? loaded.store.generation : 0) + 1;
     const nowIso = new Date().toISOString();
     await saveStore(storePath, loaded.store, { status: "complete", completed: true, now: nowIso });
+    try {
+      recordSharedStatsSettings(path.dirname(storePath), prevConfig, config, Date.now(), { storePath });
+    } catch {
+      // Best-effort timestamp tracking for shared analytics settings.
+    }
   }, { timeoutMs: 8000, meta: { role: "configure" } });
   return config;
 }
@@ -443,15 +450,25 @@ const digest = (value) => createHash("sha1").update(typeof value === "string" ? 
 function ledgerVersion(db) {
   const events = db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_ms), 0) AS u FROM usage_events").get();
   const rollups = db.prepare("SELECT COUNT(*) AS n FROM usage_rollups").get();
-  return `${events?.n ?? 0}:${events?.u ?? 0}:${rollups?.n ?? 0}`;
+  const machines = db.prepare("SELECT COALESCE(GROUP_CONCAT(machine_id || '=' || display_name || ':' || hidden, ','), '') AS m FROM (SELECT machine_id, display_name, hidden FROM machines ORDER BY machine_id)").get();
+  return `${events?.n ?? 0}:${events?.u ?? 0}:${rollups?.n ?? 0}:${machines?.m ?? ""}`;
 }
 
 function quotaVersion(db) {
   try {
-    const q = db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(observed_at_ms), 0) AS o, COALESCE(SUM(exhausted), 0) AS e FROM quota_snapshots").get();
-    return `${q?.n ?? 0}:${q?.o ?? 0}:${q?.e ?? 0}`;
+    const q = db.prepare(`
+      SELECT COUNT(*) AS n,
+             COALESCE(MAX(observed_at_ms), 0) AS o,
+             COALESCE(SUM(exhausted), 0) AS e,
+             COALESCE(SUM(started_at_ms), 0) AS s,
+             COALESCE(SUM(ended_at_ms), 0) AS en,
+             COALESCE(ROUND(SUM(used_percent), 2), 0) AS p,
+             COALESCE(SUM(resets_at_ms), 0) AS r
+      FROM quota_snapshots
+    `).get();
+    return `${q?.n ?? 0}:${q?.o ?? 0}:${q?.e ?? 0}:${q?.s ?? 0}:${q?.en ?? 0}:${q?.p ?? 0}:${q?.r ?? 0}`;
   } catch {
-    return "0:0:0";
+    return "0:0:0:0:0:0:0";
   }
 }
 

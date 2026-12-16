@@ -1,4 +1,4 @@
-import { checking, notify, setShared, shared } from "herdr";
+import { checking, notify, run, setShared, shared } from "herdr";
 import {
   addAgyAccount,
   importCurrentAgyAccount,
@@ -246,6 +246,9 @@ function panelActions(view) {
       if (!refreshCooling()) setShared(KEY_REFRESH, Date.now());
       if (typeof view.readStats === "function") view.readStats(cx, true);
       cx.notify();
+    },
+    quitApp() {
+      run("app.quit");
     },
     setStatsMachine(machine, cx) {
       view.statsMachine = machine || "all";

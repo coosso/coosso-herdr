@@ -433,3 +433,125 @@ export function modelLegendRows(models, seriesByMetric = null) {
   return rows;
 }
 
+/**
+ * Collapses a stacked model series to at most `maxNamed` highest models (by
+ * the series' own metric) plus a single "Other" entry absorbing all remaining
+ * models, folding both bar segments and legend rows together.
+ */
+export function capTopModelSeries(series, maxNamed = 4) {
+  if (!series || typeof series !== "object") return { series, rows: [] };
+  const limit = Math.max(0, Math.floor(maxNamed));
+  const rawModels = Array.isArray(series.models)
+    ? series.models.filter((name) => typeof name === "string" && name.length > 0)
+    : [];
+  const { totals, windowTotal } = seriesMetricTotals(series);
+
+  const namedList = [];
+  const seen = new Set();
+  for (const name of rawModels) {
+    if (name === "Other" || seen.has(name)) continue;
+    seen.add(name);
+    namedList.push({ name, idx: namedList.length, value: totals.get(name) ?? 0 });
+  }
+  namedList.sort((a, b) => (b.value - a.value) || (a.idx - b.idx));
+
+  const kept = namedList.slice(0, limit);
+  const dropped = namedList.slice(limit);
+  const keepSet = new Set(kept.map((item) => item.name));
+
+  let keptSum = 0;
+  for (const item of kept) keptSum += item.value;
+
+  const rawBuckets = Array.isArray(series.weeks) ? series.weeks : [];
+  let hasOtherSegment = false;
+  const weeks = rawBuckets.map((bucket) => {
+    const segs = Array.isArray(bucket?.segments) ? bucket.segments : [];
+    const nextSegs = [];
+    let otherValue = 0;
+    let otherTokens = 0;
+    for (const seg of segs) {
+      if (!seg?.name) continue;
+      const val = Number(seg.value ?? seg.tokens ?? 0);
+      const tok = Number(seg.tokens ?? 0);
+      if (keepSet.has(seg.name)) {
+        nextSegs.push(seg);
+      } else if (val > 0 || tok > 0) {
+        otherValue += val;
+        otherTokens += tok;
+      }
+    }
+    if (otherValue > 0 || otherTokens > 0) {
+      hasOtherSegment = true;
+      nextSegs.push({ name: "Other", value: otherValue, tokens: otherTokens });
+    }
+    return { ...bucket, segments: nextSegs };
+  });
+
+  const droppedSum = dropped.reduce((sum, item) => sum + item.value, 0);
+  const otherRemainder = Math.max(0, windowTotal - keptSum);
+  const hasOther = hasOtherSegment
+    || dropped.length > 0
+    || rawModels.includes("Other")
+    || otherRemainder > 1e-9;
+
+  const models = kept.map((item) => item.name);
+  const rows = kept.map((item) => ({ name: item.name, value: item.value }));
+  if (hasOther) {
+    models.push("Other");
+    rows.push({ name: "Other", value: windowTotal > 0 ? otherRemainder : droppedSum });
+  }
+
+  return {
+    series: { ...series, models, weeks },
+    rows,
+  };
+}
+
+/**
+ * Returns true when any stacked bar visibly enters the top-left inset legend
+ * box, so the UI can paint a subtle surface scrim behind the legend text.
+ */
+export function chartLegendOccluded({
+  buckets,
+  maxTotal,
+  plotW,
+  plotH,
+  legendW,
+  legendH,
+  barGap = 2,
+  topPx = 2,
+  leftPx = 2,
+} = {}) {
+  const safePlotW = Number(plotW) > 0 ? Number(plotW) : 0;
+  const safePlotH = Number(plotH) > 0 ? Number(plotH) : 0;
+  const safeLegW = Number(legendW) > 0 ? Number(legendW) : 0;
+  const safeLegH = Number(legendH) > 0 ? Number(legendH) : 0;
+  const list = Array.isArray(buckets) ? buckets : [];
+  const n = list.length;
+
+  if (n === 0 || !(maxTotal > 0) || safePlotW <= 0 || safePlotH <= 0 || safeLegW <= 0 || safeLegH <= 0) {
+    return false;
+  }
+
+  const barW = Math.max(0, (safePlotW - (n - 1) * barGap) / n);
+  const legRight = leftPx + safeLegW;
+  const legBottom = topPx + safeLegH;
+  let overlapArea = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const total = Number(list[i]?.total) || 0;
+    if (!(total > 0)) continue;
+    const barLeft = i * (barW + barGap);
+    const barRight = barLeft + barW;
+    const ox = Math.max(0, Math.min(barRight, legRight) - Math.max(barLeft, leftPx));
+    if (ox <= 0) continue;
+    const frac = Math.max(0.015, Math.min(1, total / maxTotal));
+    const barTop = safePlotH - frac * safePlotH;
+    const oy = Math.min(safePlotH, legBottom) - Math.max(topPx, barTop);
+    if (oy > 0) overlapArea += ox * oy;
+  }
+
+  return overlapArea > 20;
+}
+
+

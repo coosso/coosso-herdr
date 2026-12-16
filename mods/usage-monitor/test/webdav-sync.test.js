@@ -4,9 +4,25 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { createEventWriter, createRollupWriter, ensureLocalMachine, openLedger } from "../ledger/schema.mjs";
+import {
+  createEventWriter,
+  createQuotaWriter,
+  createRollupWriter,
+  ensureLocalMachine,
+  openLedger,
+} from "../ledger/schema.mjs";
+import { derivePlanUsageFromLedger } from "../ledger/plan-query.mjs";
+import { loadPricingIndex } from "../ledger/pricing.mjs";
+import {
+  readSharedStatsSettings,
+  recordSharedStatsSettings,
+  syncSharedSettings,
+} from "../ledger/shared-settings.mjs";
 import { runLedgerSync } from "../ledger/sync.mjs";
+import { readTimeZoneSetting, syncTimeZoneSetting, writeTimeZoneSetting } from "../ledger/time-zone.mjs";
 import { createWebdavTransport, createFolderTransport, parsePropfindEntries, parsePropfindFiles } from "../ledger/transport.mjs";
+import { loadStore, saveStore } from "../stats/core/store.mjs";
+import { defaultConfig } from "../stats/core/config.mjs";
 
 describe("webdav-sync v2", () => {
   it("syncs monthly shards idempotently across machines with zero echo and frozen historical months", async () => {
@@ -407,9 +423,360 @@ it("drops cached data for a peer deleted remotely after a complete directory lis
     assert.equal(after.removedPeers, 1);
     assert.equal(local.prepare("SELECT count(*) AS n FROM usage_events WHERE machine_id = ?").get(peerId).n, 0);
     assert.equal(local.prepare("SELECT count(*) AS n FROM sync_shards WHERE machine_id = ?").get(peerId).n, 0);
+    assert.equal(local.prepare("SELECT count(*) AS n FROM quota_snapshots WHERE machine_id = ?").get(peerId).n, 0);
   } finally {
     local.close();
     peer.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("webdav-sync v2 quotas, manual marks, pricing, and shared settings", () => {
+  it("syncs reset-split quota cycles across machines, propagates phantom healing, and rehydrates wiped DBs", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-quotas-"));
+    try {
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dbA = openLedger(path.join(dir, "a.db"));
+      const dbB = openLedger(path.join(dir, "b.db"));
+      const localA = ensureLocalMachine(dbA, { machineId: "m_maca0001", displayName: "MacBook-Air" });
+      const localB = ensureLocalMachine(dbB, { machineId: "m_winb0002", displayName: "ThinkPad" });
+
+      const t0 = Date.UTC(2026, 11, 14, 10, 0, 0);
+      const resets = Date.UTC(2026, 11, 17, 19, 0, 0);
+      const H = 3600_000;
+      const acc = "claude:alice@proton.me";
+
+      // Machine A records events across 3 reset-split cycles under the SAME reset timestamp.
+      const evA = createEventWriter(dbA);
+      const pushEv = (id, tsMs) => evA.upsert({
+        eventId: id,
+        machineId: localA.machineId,
+        tsMs,
+        harness: "claude",
+        provider: "anthropic",
+        model: "claude-opus-5-5",
+        effort: "medium",
+        accountId: acc,
+        sessionId: `s-${id}`,
+        inputTokens: 1000,
+        outputTokens: 500,
+        cacheReadTokens: 10_000,
+        costUsd: 0.2,
+        source: "native",
+      });
+      pushEv("c1", t0 - H);
+      pushEv("c2", t0 + H + 30 * 60_000);
+      pushEv("c3", t0 + 3 * H + 30 * 60_000);
+
+      const qA = createQuotaWriter(dbA);
+      const snap = (obs, pct) => ({
+        accountId: acc,
+        harness: "claude",
+        poolId: "default",
+        windowKind: "7d",
+        windowId: "weekly_all",
+        durationSec: 7 * 86400,
+        resetsAtMs: resets,
+        observedAtMs: obs,
+        usedPercent: pct,
+        plan: "pro",
+        source: "live",
+        machineId: localA.machineId,
+      });
+      qA.record(snap(t0, 42));
+      qA.record(snap(t0 + H, 42));
+      qA.record(snap(t0 + 2 * H, 13)); // Reset 1 -> splits at t0 + H
+      qA.record(snap(t0 + 3 * H, 25));
+      qA.record(snap(t0 + 4 * H, 2)); // Reset 2 -> splits at t0 + 3*H
+
+      // Machine B also recorded one unsplit local poll before syncing.
+      const qB = createQuotaWriter(dbB);
+      qB.record({ ...snap(t0 + 5 * H, 4), machineId: localB.machineId });
+
+      const sA1 = await runLedgerSync(dbA, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      assert.equal(sA1.ok, true);
+      assert.equal(sA1.pushedQuotas, 3);
+
+      const sB1 = await runLedgerSync(dbB, transport, { machineId: localB.machineId, displayName: "ThinkPad" });
+      assert.equal(sB1.ok, true);
+      assert.equal(sB1.mergedQuotas, 3);
+      assert.equal(sB1.pulledQuotaPeers, 1);
+      assert.equal(sB1.pushedQuotas, 1);
+
+      // Machine B now sees ALL 3 split cycles with exact boundaries and peaks!
+      const planB = derivePlanUsageFromLedger(dbB, { persistLive: false, nowMs: t0 + 6 * H });
+      const claudeB = planB.accounts.find((a) => a.id === acc);
+      assert.ok(claudeB);
+      const winsB = claudeB.pools.default.windows7d;
+      assert.equal(winsB.length, 3, "ThinkPad must see all 3 reset-split cycles synced from MacBook-Air");
+      assert.equal(winsB[0].peakPercent, 4, "latest open cycle merges ThinkPad's 4% poll");
+      assert.equal(winsB[0].startMs, t0 + 3 * H);
+      assert.equal(winsB[1].peakPercent, 25);
+      assert.equal(winsB[1].startMs, t0 + H);
+      assert.equal(winsB[1].endMs, t0 + 3 * H);
+      assert.equal(winsB[2].peakPercent, 42);
+      assert.equal(winsB[2].endMs, t0 + H);
+
+      // Local polls on Machine B must never mutate Machine A's `sync:` rows.
+      qB.record({ ...snap(t0 + 6 * H, 9), machineId: localB.machineId });
+      const syncedRowsOnB = dbB.prepare("SELECT snapshot_id, used_percent FROM quota_snapshots WHERE snapshot_id LIKE 'sync:%'").all();
+      assert.equal(syncedRowsOnB.length, 3);
+      assert.ok(syncedRowsOnB.every((r) => r.used_percent !== 9));
+
+      // Second no-op sync on A pulls B's updated 9% reading and does NOT echo A's quotas.
+      const sA2 = await runLedgerSync(dbA, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      assert.equal(sA2.pushedQuotas, 0);
+      assert.equal(sA2.mergedQuotas, 1);
+      const sA3 = await runLedgerSync(dbA, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      assert.equal(sA3.pushedQuotas, 0);
+      assert.equal(sA3.mergedQuotas, 0);
+
+      // Healing/deleting a phantom row on an intact DB propagates removal to peers (no resurrection).
+      dbA.prepare(`
+        INSERT INTO quota_snapshots (
+          snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+          duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+          exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+        ) VALUES ('phantom-1', ?, 'claude', 'default', '7d', 'weekly_all', 604800, ?, ?, 0, 0, 0, 'pro', 'live', ?, 0, 0)
+      `).run(acc, resets + 7 * 86400_000, t0 + 7 * H, localA.machineId);
+      await runLedgerSync(dbA, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      await runLedgerSync(dbB, transport, { machineId: localB.machineId, displayName: "ThinkPad" });
+      assert.equal(dbB.prepare("SELECT COUNT(*) AS n FROM quota_snapshots WHERE snapshot_id = 'sync:m_maca0001:phantom-1'").get().n, 1);
+
+      // Now delete phantom on A -> next sync removes it from remote and from B without rehydrating it on A!
+      dbA.prepare("DELETE FROM quota_snapshots WHERE snapshot_id = 'phantom-1'").run();
+      const sAHeal = await runLedgerSync(dbA, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      assert.equal(sAHeal.rehydratedQuotas, 0);
+      assert.equal(sAHeal.pushedQuotas, 3);
+      await runLedgerSync(dbB, transport, { machineId: localB.machineId, displayName: "ThinkPad" });
+      assert.equal(dbB.prepare("SELECT COUNT(*) AS n FROM quota_snapshots WHERE snapshot_id = 'sync:m_maca0001:phantom-1'").get().n, 0);
+
+      // Wiped Machine A rehydrates its 3 local quota snapshots from cloud backup!
+      const dbAWiped = openLedger(path.join(dir, "a-wiped.db"));
+      const sRehydrate = await runLedgerSync(dbAWiped, transport, { machineId: localA.machineId, displayName: "MacBook-Air" });
+      assert.equal(sRehydrate.rehydratedQuotas, 3);
+      assert.equal(dbAWiped.prepare("SELECT COUNT(*) AS n FROM quota_snapshots WHERE snapshot_id NOT LIKE 'sync:%'").get().n, 3);
+
+      dbA.close();
+      dbB.close();
+      dbAWiped.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("syncs manual exhausted marks and unmark tombstones via LWW across machines", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-marks-"));
+    try {
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dbA = openLedger(path.join(dir, "a.db"));
+      const dbB = openLedger(path.join(dir, "b.db"));
+      ensureLocalMachine(dbA, { machineId: "m_marka01", displayName: "Mac" });
+      ensureLocalMachine(dbB, { machineId: "m_markb02", displayName: "Win" });
+
+      const endMs = Date.UTC(2026, 11, 10, 0, 0, 0);
+      const spec = {
+        accountId: "agy:bob@gmail.com",
+        harness: "antigravity",
+        poolId: "gemini",
+        windowKind: "7d",
+        resetsAtMs: endMs,
+      };
+
+      // Mark exhausted on A -> syncs to B.
+      createQuotaWriter(dbA).setManualExhausted({ ...spec, exhausted: true, machineId: "m_marka01", updatedMs: 1000 });
+      const sA1 = await runLedgerSync(dbA, transport, { machineId: "m_marka01", displayName: "Mac" });
+      assert.equal(sA1.manualMarksPushed, true);
+
+      const sB1 = await runLedgerSync(dbB, transport, { machineId: "m_markb02", displayName: "Win" });
+      assert.equal(sB1.manualMarksChanged, true);
+      assert.equal(dbB.prepare("SELECT COUNT(*) AS n FROM quota_snapshots WHERE source = 'manual'").get().n, 1);
+
+      // Unmark on B (newer timestamp) -> removes from A on next sync without resurrection!
+      createQuotaWriter(dbB).setManualExhausted({ ...spec, exhausted: false, machineId: "m_markb02", updatedMs: 2000 });
+      const sB2 = await runLedgerSync(dbB, transport, { machineId: "m_markb02", displayName: "Win" });
+      assert.equal(sB2.manualMarksPushed, true);
+
+      const sA2 = await runLedgerSync(dbA, transport, { machineId: "m_marka01", displayName: "Mac" });
+      assert.equal(sA2.manualMarksChanged, true);
+      assert.equal(dbA.prepare("SELECT COUNT(*) AS n FROM quota_snapshots WHERE source = 'manual'").get().n, 0);
+
+      // Subsequent syncs are pure no-ops.
+      const sB3 = await runLedgerSync(dbB, transport, { machineId: "m_markb02", displayName: "Win" });
+      assert.equal(sB3.manualMarksChanged, false);
+      assert.equal(sB3.manualMarksPushed, false);
+
+      dbA.close();
+      dbB.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("syncs non-builtin model pricing with user > ccswitch > builtin priority and zero ping-pong", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-pricing-"));
+    try {
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dbA = openLedger(path.join(dir, "a.db"));
+      const dbB = openLedger(path.join(dir, "b.db"));
+      ensureLocalMachine(dbA, { machineId: "m_prica01", displayName: "Mac" });
+      ensureLocalMachine(dbB, { machineId: "m_pricb02", displayName: "Win" });
+
+      dbA.prepare(`
+        INSERT OR REPLACE INTO model_pricing
+          (model_id, display_name, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, source, updated_ms)
+        VALUES ('custom-new-model', 'Custom New', 4.0, 20.0, 0.4, 5.0, 'ccswitch', 1000)
+      `).run();
+
+      const sA1 = await runLedgerSync(dbA, transport, { machineId: "m_prica01", displayName: "Mac" });
+      assert.equal(sA1.pricingPushed, true);
+
+      // Machine B has no CC Switch -> inherits pricing from cloud!
+      const sB1 = await runLedgerSync(dbB, transport, { machineId: "m_pricb02", displayName: "Win" });
+      assert.equal(sB1.pricingUpdated, 1);
+      assert.equal(sB1.pricingPushed, false);
+      assert.deepEqual(loadPricingIndex(dbB).lookup("custom-new-model"), {
+        input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5,
+      });
+
+      // User override on B beats ccswitch on A even with an earlier timestamp.
+      dbB.prepare(`
+        INSERT OR REPLACE INTO model_pricing
+          (model_id, display_name, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, source, updated_ms)
+        VALUES ('custom-new-model', 'Custom User', 6.0, 30.0, 0.6, 7.5, 'user', 500)
+      `).run();
+      const sB2 = await runLedgerSync(dbB, transport, { machineId: "m_pricb02", displayName: "Win" });
+      assert.equal(sB2.pricingPushed, true);
+
+      const sA2 = await runLedgerSync(dbA, transport, { machineId: "m_prica01", displayName: "Mac" });
+      assert.equal(sA2.pricingUpdated, 1);
+      assert.equal(sA2.pricingPushed, false);
+      assert.deepEqual(loadPricingIndex(dbA).lookup("custom-new-model"), {
+        input: 6, output: 30, cacheRead: 0.6, cacheWrite: 7.5,
+      });
+
+      dbA.close();
+      dbB.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("syncs shared analytics settings (timeZone, weekStartsOn, includeCache, palette) while preserving local sources", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-settings-"));
+    try {
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dirA = path.join(dir, "mac");
+      const dirB = path.join(dir, "win");
+      const storeA = path.join(dirA, "stats.json");
+      const storeB = path.join(dirB, "stats.json");
+
+      // Mac configures custom weekStartsOn=1, includeCache=false, palette="green", timeZone="Asia/Shanghai", and macOS roots.
+      const cfgA = {
+        ...defaultConfig(),
+        weekStartsOn: 1,
+        includeCache: false,
+        palette: "green",
+        sources: [{ id: "claude", label: "Claude", adapter: "claude", enabled: true, roots: ["/Users/mac/.claude/projects"] }],
+      };
+      const loadedA = await loadStore(storeA);
+      loadedA.store.config = cfgA;
+      await saveStore(storeA, loadedA.store, { status: "complete", completed: true });
+      recordSharedStatsSettings(dirA, defaultConfig(), cfgA, 1000, { storePath: storeA });
+      writeTimeZoneSetting(dirA, { timeZone: "Asia/Shanghai", updatedMs: 1000 });
+
+      // Win has its own Windows source paths and default analytics settings.
+      const cfgB = {
+        ...defaultConfig(),
+        sources: [{ id: "claude", label: "Claude", adapter: "claude", enabled: true, roots: ["C:/Users/win/.claude/projects"] }],
+      };
+      const loadedB = await loadStore(storeB);
+      loadedB.store.config = cfgB;
+      await saveStore(storeB, loadedB.store, { status: "complete", completed: true });
+
+      const pushA = await syncSharedSettings(transport, dirA, { storePath: storeA });
+      assert.equal(pushA.pushed, true);
+
+      const pullB = await syncSharedSettings(transport, dirB, { storePath: storeB });
+      assert.equal(pullB.settingsChanged, true);
+      assert.equal(pullB.timeZoneChanged, true);
+      assert.equal(readTimeZoneSetting(dirB).timeZone, "Asia/Shanghai");
+      const afterB = await loadStore(storeB);
+      assert.equal(afterB.store.config.weekStartsOn, 1);
+      assert.equal(afterB.store.config.includeCache, false);
+      assert.equal(afterB.store.config.palette, "green");
+      assert.deepEqual(afterB.store.config.sources[0].roots, ["C:/Users/win/.claude/projects"], "local sources must remain untouched");
+
+      // Legacy peer calling `syncTimeZoneSetting` preserves the new shared fields in `v2/settings.json`.
+      writeTimeZoneSetting(dirB, { timeZone: "UTC", updatedMs: 2000 });
+      await syncTimeZoneSetting(transport, dirB);
+      const pullA = await syncSharedSettings(transport, dirA, { storePath: storeA });
+      assert.equal(pullA.timeZoneChanged, true);
+      assert.equal(pullA.settingsChanged, false);
+      assert.equal(readTimeZoneSetting(dirA).timeZone, "UTC");
+      assert.equal(readSharedStatsSettings(dirA, { storePath: storeA }).palette.value, "green");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves unqualified account IDs on export so peers attribute snapshots and events accurately", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sync-acc-"));
+    try {
+      const transport = createFolderTransport(path.join(dir, "remote"));
+      const dbA = openLedger(path.join(dir, "a.db"));
+      const dbB = openLedger(path.join(dir, "b.db"));
+      ensureLocalMachine(dbA, { machineId: "m_acca001", displayName: "Mac" });
+      ensureLocalMachine(dbB, { machineId: "m_accb002", displayName: "Win" });
+
+      const ts = Date.UTC(2026, 11, 14, 10, 0, 0);
+      createEventWriter(dbA).upsert({
+        eventId: "ccswitch:legacy-1",
+        machineId: "m_acca001",
+        tsMs: ts,
+        harness: "antigravity",
+        provider: "google",
+        model: "gemini-4-neon",
+        sessionId: "conv-1",
+        inputTokens: 1000,
+        outputTokens: 200,
+        costUsd: 0.1,
+        source: "ccswitch",
+        accountId: "",
+      });
+      createQuotaWriter(dbA).record({
+        accountId: "agy",
+        harness: "antigravity",
+        poolId: "gemini",
+        windowKind: "7d",
+        windowId: "gemini-weekly",
+        durationSec: 7 * 86400,
+        resetsAtMs: ts + 5 * 86400_000,
+        observedAtMs: ts,
+        usedPercent: 60,
+        source: "live",
+        machineId: "m_acca001",
+      });
+
+      const resolverA = {
+        resolveClaudeAccount: () => "claude:mac@example.com",
+        resolveCodexAccount: () => "codex:mac@example.com",
+        resolveAgyAccount: () => "agy:account-one@gmail.com",
+        resolveSnapshotAccount: (id) => (id === "agy" ? "agy:account-one@gmail.com" : id),
+      };
+
+      await runLedgerSync(dbA, transport, { machineId: "m_acca001", displayName: "Mac", resolver: resolverA });
+      await runLedgerSync(dbB, transport, { machineId: "m_accb002", displayName: "Win" });
+
+      const evOnB = dbB.prepare("SELECT account_id FROM usage_events WHERE machine_id = 'm_acca001'").get();
+      const qOnB = dbB.prepare("SELECT account_id FROM quota_snapshots WHERE machine_id = 'm_acca001'").get();
+      assert.equal(evOnB.account_id, "agy:account-one@gmail.com");
+      assert.equal(qOnB.account_id, "agy:account-one@gmail.com");
+
+      dbA.close();
+      dbB.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

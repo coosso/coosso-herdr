@@ -14,6 +14,7 @@ import { access, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { loadAccountResolver } from "./account-resolver.mjs";
 import { loadPricingIndex, providerOf, syncPricingFromCcSwitch } from "./pricing.mjs";
 import {
   createEventWriter,
@@ -192,7 +193,7 @@ export async function migrateCcSwitchRollupsOnce(ledgerDb, { home = os.homedir()
  * Deduplicates against native events by canonical event_id and cross-source
  * content match, enriching native events with CC Switch's exact USD cost.
  */
-export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machineId, dbFile, force = false } = {}) {
+export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machineId, dbFile, force = false, resolver = null } = {}) {
   if (!machineId) throw new Error("bridgeCcSwitchLogs requires machineId");
   const file = dbFile ?? ccSwitchDbPath(home);
   try {
@@ -252,6 +253,15 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
           ORDER BY rowid ASC
         `).all();
 
+    const activeResolver = rows.length > 0 ? (resolver ?? await loadAccountResolver(home)) : null;
+    const resolveAccount = (harness, sessionId, tsMs) => {
+      if (!activeResolver) return "";
+      if (harness === "claude") return activeResolver.resolveClaudeAccount("");
+      if (harness === "codex") return activeResolver.resolveCodexAccount("");
+      if (harness === "antigravity") return activeResolver.resolveAgyAccount({ conversationId: sessionId, tsMs });
+      return "";
+    };
+
     const nowMs = Date.now();
     ledgerDb.exec("BEGIN IMMEDIATE;");
     try {
@@ -288,6 +298,7 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
 
         const latencyMs = nonNegInt(c.latency_ms);
         const firstTokenMs = nonNegInt(c.first_token_ms);
+        const sessionId = String(c.session_id || "ccswitch-proxy");
 
         const res = writer.upsert({
           eventId,
@@ -296,7 +307,7 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
           harness,
           provider: providerOf(model, harness),
           model,
-          sessionId: String(c.session_id || "ccswitch-proxy"),
+          sessionId,
           project: "unknown",
           inputTokens,
           outputTokens,
@@ -309,6 +320,7 @@ export async function bridgeCcSwitchLogs(ledgerDb, { home = os.homedir(), machin
           firstTokenMs: (latencyMs === 0 || firstTokenMs <= latencyMs) ? firstTokenMs : 0,
           source: "ccswitch",
           externalRef: String(c.request_id || ""),
+          accountId: resolveAccount(harness, sessionId, tsMs),
           updatedMs: nowMs,
         }, { matchCrossSource: true, matchWindowMs: 15_000 });
         if (res.inserted) inserted += 1;

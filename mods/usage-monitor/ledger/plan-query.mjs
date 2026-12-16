@@ -95,12 +95,13 @@ export function loadPlanInputsFromLedger(db, { machine = "all", resolver = null 
     const snapStmt = db.prepare(`
       SELECT account_id, harness, pool_id, window_kind, window_id, duration_sec,
              resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source,
-             started_at_ms, ended_at_ms
+             machine_id, started_at_ms, ended_at_ms
       FROM quota_snapshots
       WHERE harness IN ('claude', 'codex', 'antigravity')
       ORDER BY resets_at_ms ASC
     `);
     for (const s of snapStmt.iterate()) {
+      if (s.machine_id && hiddenIds.has(s.machine_id)) continue;
       const observedAtMs = Number(s.observed_at_ms) || 0;
       const accountId = resolver
         ? resolver.resolveSnapshotAccount(s.account_id, s.harness, observedAtMs)

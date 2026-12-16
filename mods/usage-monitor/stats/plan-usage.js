@@ -192,93 +192,186 @@ function addEventToBucket(bucket, ev, units) {
   bucket.weightedUnits += units;
 }
 
+function makeCycleEntry(s, durationMs) {
+  const startMs = s.startedAtMs ?? (s.resetsAtMs - durationMs);
+  const endMs = s.endedAtMs ?? s.resetsAtMs;
+  return {
+    resetsAtMs: s.resetsAtMs,
+    startedAtMs: s.startedAtMs,
+    closed: s.endedAtMs !== null,
+    startMs,
+    endMs,
+    minEndMs: s.endedAtMs,
+    maxEndMs: s.endedAtMs,
+    observedAtMs: s.observedAtMs,
+    peakObservedAtMs: s.observedAtMs,
+    peakPercent: s.peakPercent,
+    latestPercent: s.latestPercent,
+    exhausted: s.exhausted,
+    hasManual: s.hasManual,
+    plan: s.plan,
+    source: s.source,
+    snapshotCount: 1,
+    telemetry: "measured",
+  };
+}
+
+function mergeCycleTelemetry(target, s) {
+  if (s.observedAtMs >= target.observedAtMs) {
+    target.resetsAtMs = s.resetsAtMs;
+    target.observedAtMs = s.observedAtMs;
+    target.latestPercent = s.latestPercent;
+  }
+  if (s.peakPercent > target.peakPercent
+    || (s.peakPercent === target.peakPercent && s.observedAtMs > target.peakObservedAtMs)) {
+    target.peakPercent = s.peakPercent;
+    target.peakObservedAtMs = s.observedAtMs;
+  }
+  target.exhausted = target.exhausted || s.exhausted || target.peakPercent >= 99.5;
+  target.hasManual = target.hasManual || s.hasManual;
+  if (s.plan && !target.plan) target.plan = s.plan;
+  if (s.source === "live" || target.source === "manual") {
+    target.source = s.source === "live" ? "live" : target.source;
+  }
+  target.snapshotCount += 1;
+}
+
+function coalesceCohort(cohortRows, durationMs, jitterMs) {
+  const closedRows = cohortRows
+    .filter((r) => r.endedAtMs !== null)
+    .sort((a, b) => a.startMs - b.startMs || b.endedAtMs - a.endedAtMs || b.observedAtMs - a.observedAtMs);
+  const openRows = cohortRows
+    .filter((r) => r.endedAtMs === null)
+    .sort((a, b) => a.observedAtMs - b.observedAtMs || a.startMs - b.startMs);
+
+  const closedSegs = [];
+  for (const r of closedRows) {
+    const last = closedSegs.at(-1);
+    if (!last) {
+      closedSegs.push(makeCycleEntry(r, durationMs));
+      continue;
+    }
+    const isAfterPrevReset = r.startedAtMs !== null && r.startedAtMs >= last.minEndMs;
+    const isOrphanPostReset = last.startedAtMs === null
+      && r.startedAtMs !== null
+      && r.startedAtMs > last.startMs + jitterMs
+      && r.observedAtMs > last.endMs;
+    if (isAfterPrevReset || isOrphanPostReset) {
+      const seg = makeCycleEntry(r, durationMs);
+      seg.startMs = Math.max(seg.startMs, last.endMs);
+      seg.startedAtMs = seg.startMs;
+      seg.endMs = Math.max(seg.endMs, seg.startMs);
+      seg.minEndMs = Math.min(r.endedAtMs, seg.endMs);
+      seg.maxEndMs = seg.endMs;
+      closedSegs.push(seg);
+    } else {
+      mergeCycleTelemetry(last, r);
+      const keepDefaultStart = last.startedAtMs === null
+        && r.startedAtMs !== null
+        && r.startedAtMs > last.startMs + jitterMs;
+      if (r.startedAtMs !== null && !keepDefaultStart) {
+        last.startedAtMs = last.startedAtMs !== null ? Math.max(last.startedAtMs, r.startedAtMs) : r.startedAtMs;
+        last.startMs = last.startedAtMs;
+      }
+      last.minEndMs = Math.min(last.minEndMs, r.endedAtMs);
+      last.maxEndMs = Math.max(last.maxEndMs, r.endedAtMs);
+      last.endMs = Math.max(last.startMs, last.maxEndMs);
+    }
+  }
+
+  if (closedSegs.length === 0) {
+    let single = null;
+    for (const u of openRows) {
+      if (!single) {
+        single = makeCycleEntry(u, durationMs);
+      } else {
+        mergeCycleTelemetry(single, u);
+        if (u.startedAtMs !== null) {
+          single.startedAtMs = single.startedAtMs !== null ? Math.max(single.startedAtMs, u.startedAtMs) : u.startedAtMs;
+          single.startMs = single.startedAtMs;
+        } else if (single.startedAtMs === null) {
+          single.startMs = single.resetsAtMs - durationMs;
+        }
+        single.endMs = Math.max(single.startMs, single.resetsAtMs);
+      }
+    }
+    return single ? [single] : [];
+  }
+
+  const lastClosed = closedSegs.at(-1);
+  let openTail = null;
+  for (const u of openRows) {
+    const afterLastReset = u.observedAtMs > lastClosed.endMs
+      || (u.startedAtMs !== null && u.startedAtMs >= lastClosed.minEndMs);
+    if (afterLastReset) {
+      if (!openTail) {
+        openTail = makeCycleEntry(u, durationMs);
+        openTail.startMs = Math.max(lastClosed.endMs, u.startedAtMs ?? 0);
+        openTail.startedAtMs = openTail.startMs;
+        openTail.closed = false;
+        openTail.endMs = Math.max(openTail.startMs, openTail.resetsAtMs);
+      } else {
+        mergeCycleTelemetry(openTail, u);
+        if (u.startedAtMs !== null && u.startedAtMs > openTail.startMs) {
+          openTail.startedAtMs = u.startedAtMs;
+          openTail.startMs = u.startedAtMs;
+        }
+        openTail.endMs = Math.max(openTail.startMs, openTail.resetsAtMs);
+      }
+    } else {
+      const target = closedSegs.find((seg) => u.observedAtMs >= seg.startMs && u.observedAtMs <= seg.endMs)
+        ?? closedSegs.find((seg) => u.observedAtMs <= seg.endMs)
+        ?? lastClosed;
+      mergeCycleTelemetry(target, u);
+    }
+  }
+
+  return openTail ? [...closedSegs, openTail] : closedSegs;
+}
+
 function coalesceSnapshots(snapshots, durationMs) {
   if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
   const jitterMs = durationMs >= SEVEN_DAY_MS ? 30 * 60 * 1000 : 5 * 60 * 1000;
-  // Rows split by a detected reset share a reset time but carry their own start/end.
-  // Order among them: the closed default-start row, then explicit starts, then readings
-  // with neither (in-memory live ones), which join the open cycle.
-  const startKey = (s) => {
-    if (Number(s?.startedAtMs) > 0) return Number(s.startedAtMs);
-    return Number(s?.endedAtMs) > 0 ? -Infinity : Infinity;
-  };
-  const sorted = [...snapshots]
-    .filter((s) => Number.isFinite(Number(s?.resetsAtMs)) && Number(s.resetsAtMs) > 0)
-    .sort((a, b) => Number(a.resetsAtMs) - Number(b.resetsAtMs) || startKey(a) - startKey(b));
 
-  const merged = [];
-  for (const s of sorted) {
+  const normalized = [];
+  for (const s of snapshots) {
+    if (!Number.isFinite(Number(s?.resetsAtMs)) || Number(s.resetsAtMs) <= 0) continue;
     const resetsAtMs = Math.floor(Number(s.resetsAtMs));
     const observedAtMs = Math.floor(Number(s.observedAtMs) || resetsAtMs);
-    const peakPct = Math.max(0, Math.min(100, Number(s.usedPercent) || 0));
-    const latestPct = Math.max(0, Math.min(100, Number(s.latestPercent ?? s.usedPercent) || 0));
-    const exhausted = Boolean(s.exhausted) || peakPct >= 99.5;
+    const peakPercent = Math.max(0, Math.min(100, Number(s.usedPercent) || 0));
+    const latestPercent = Math.max(0, Math.min(100, Number(s.latestPercent ?? s.usedPercent) || 0));
+    const exhausted = Boolean(s.exhausted) || peakPercent >= 99.5;
     const plan = String(s.plan || "");
     const source = String(s.source || "live");
-    const isManual = source === "manual";
+    const hasManual = source === "manual";
     const startedAtMs = Number(s.startedAtMs) > 0 ? Math.floor(Number(s.startedAtMs)) : null;
     // A cycle observed live after its recorded `endedAtMs` was closed prematurely
     // (e.g., by a transient 0% API blip); ignore that invalid early end.
     const rawEndedAtMs = Number(s.endedAtMs) > 0 ? Math.floor(Number(s.endedAtMs)) : null;
     const endedAtMs = rawEndedAtMs !== null && rawEndedAtMs >= observedAtMs ? rawEndedAtMs : null;
-
-    const prev = merged.at(-1);
-    const sameCycle = prev
-      && Math.abs(resetsAtMs - prev.resetsAtMs) <= jitterMs
-      && !prev.closed
-      && (startedAtMs === prev.startedAtMs || (startedAtMs === null && endedAtMs === null));
-    if (sameCycle) {
-      if (observedAtMs >= prev.observedAtMs) {
-        prev.resetsAtMs = resetsAtMs;
-        prev.observedAtMs = observedAtMs;
-        prev.latestPercent = latestPct;
-      }
-      if (peakPct > prev.peakPercent || (peakPct === prev.peakPercent && observedAtMs > prev.peakObservedAtMs)) {
-        prev.peakPercent = peakPct;
-        prev.peakObservedAtMs = observedAtMs;
-      }
-      prev.exhausted = prev.exhausted || exhausted || prev.peakPercent >= 99.5;
-      prev.hasManual = prev.hasManual || isManual;
-      if (plan && !prev.plan) prev.plan = plan;
-      if (source === "live" || prev.source === "manual") prev.source = source === "live" ? "live" : prev.source;
-      if (startedAtMs !== null && prev.startedAtMs === null) {
-        prev.startedAtMs = startedAtMs;
-        prev.startMs = startedAtMs;
-      }
-      if (endedAtMs !== null) {
-        prev.closed = true;
-        prev.endMs = endedAtMs;
-      } else if (!prev.closed) {
-        prev.endMs = prev.resetsAtMs;
-      }
-      if (prev.startedAtMs === null) prev.startMs = prev.resetsAtMs - durationMs;
-      prev.snapshotCount += 1;
-    } else {
-      merged.push({
-        resetsAtMs,
-        startedAtMs,
-        closed: endedAtMs !== null,
-        startMs: startedAtMs ?? resetsAtMs - durationMs,
-        endMs: endedAtMs ?? resetsAtMs,
-        observedAtMs,
-        peakObservedAtMs: observedAtMs,
-        peakPercent: peakPct,
-        latestPercent: latestPct,
-        exhausted,
-        hasManual: isManual,
-        plan,
-        source,
-        snapshotCount: 1,
-        telemetry: "measured",
-      });
-    }
+    normalized.push({
+      resetsAtMs,
+      observedAtMs,
+      peakPercent,
+      latestPercent,
+      exhausted,
+      hasManual,
+      plan,
+      source,
+      startedAtMs,
+      endedAtMs,
+      startMs: startedAtMs ?? (resetsAtMs - durationMs),
+      endMs: endedAtMs ?? resetsAtMs,
+    });
   }
+  if (normalized.length === 0) return [];
+
   // Drop transient 0% phantom rows observed while an earlier real cycle was still
   // reporting live afterwards (e.g. a one-off `0%, reset = now + 7d` API glitch
   // during an exhausted week); otherwise it would falsely split the active cycle.
-  const cleaned = merged.filter((cand) => {
+  const withoutPhantoms = normalized.filter((cand) => {
     if (cand.peakPercent > 0 || cand.exhausted || cand.hasManual) return true;
-    const superseded = merged.some((other) => other !== cand
+    const superseded = normalized.some((other) => other !== cand
       && (other.peakPercent > 0 || other.exhausted)
       && other.resetsAtMs < cand.resetsAtMs
       && other.startMs <= cand.observedAtMs
@@ -286,18 +379,72 @@ function coalesceSnapshots(snapshots, durationMs) {
     return !superseded;
   });
 
+  const dataRows = withoutPhantoms
+    .filter((r) => !r.hasManual)
+    .sort((a, b) => a.resetsAtMs - b.resetsAtMs);
+  const manualRows = withoutPhantoms
+    .filter((r) => r.hasManual)
+    .sort((a, b) => a.resetsAtMs - b.resetsAtMs);
+
+  // Partition readings into reset cohorts (same reset time within jitter) and
+  // reconcile multi-machine observations & reset splits inside each cohort.
+  const cohorts = [];
+  for (const r of dataRows) {
+    const last = cohorts.at(-1);
+    if (last && r.resetsAtMs - last.anchor <= jitterMs) {
+      last.rows.push(r);
+    } else {
+      cohorts.push({ anchor: r.resetsAtMs, rows: [r] });
+    }
+  }
+
+  const merged = [];
+  for (const cohort of cohorts) {
+    merged.push(...coalesceCohort(cohort.rows, durationMs, jitterMs));
+  }
+
   // One reset ends a cycle and starts the next, so cycles never overlap. A new window
   // starting before the previous one's reset time means that one was reset early: it
   // ends where the new one starts (reset time minus duration is exact for the new one).
-  cleaned.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-  for (let i = 1; i < cleaned.length; i += 1) {
-    const prev = cleaned[i - 1];
-    if (prev.endMs > cleaned[i].startMs) {
-      prev.endMs = Math.max(prev.startMs, cleaned[i].startMs);
-      prev.closed = true;
+  const trimOverlaps = (list) => {
+    list.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+    for (let i = 1; i < list.length; i += 1) {
+      const prev = list[i - 1];
+      if (prev.endMs > list[i].startMs) {
+        prev.endMs = Math.max(prev.startMs, list[i].startMs);
+        prev.closed = true;
+      }
+    }
+  };
+  trimOverlaps(merged);
+
+  // Apply manual exhausted marks onto matching cycles (by end time), or create a
+  // manual cycle if the week had no measured telemetry yet.
+  let addedManual = false;
+  for (const m of manualRows) {
+    let best = null;
+    let bestDiff = Infinity;
+    for (const c of merged) {
+      const diff = Math.abs(c.endMs - m.resetsAtMs);
+      if (diff <= jitterMs && diff < bestDiff) {
+        best = c;
+        bestDiff = diff;
+      }
+    }
+    if (best) {
+      mergeCycleTelemetry(best, m);
+    } else {
+      merged.push(makeCycleEntry(m, durationMs));
+      addedManual = true;
     }
   }
-  return cleaned;
+  if (addedManual) trimOverlaps(merged);
+
+  for (const c of merged) {
+    delete c.minEndMs;
+    delete c.maxEndMs;
+  }
+  return merged;
 }
 
 function defaultWeeklyAnchorMs(nowMs) {

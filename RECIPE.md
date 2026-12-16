@@ -60,13 +60,16 @@ sidebar footer height so their top borders form one continuous line, with a
   Monitor tab, refresh readings, or open the unified Settings view.
 - **Popover Stats**: from the top, a combined / per-machine switch (when
   multiple machines are synced), a stacked `Top models` bar chart with built-in
-  `Tokens` / `Requests` / `Cost` switcher, one row of summary tiles (Total
-  tokens, Requests, Total cost, Cache hit rate), and a `Today` / `Week` /
-  `Month` / `All` period bar.
-- **macOS menu-bar window**: the same panel read from the top down, the
-  reverse of the bottom-bar popover: the `Limits | Stats` switcher and buttons
-  at the top, the quota sections in the reverse of their Settings order, and
-  Stats as period bar, summary tiles, chart, then machine switch.
+  `Tokens` / `Requests` / `Cost` switcher and an inset model legend pinned in
+  the plot's top-left corner (at most 5 rows: the top 4 models plus `Other`),
+  one row of summary tiles (Total tokens, Requests, Total cost, Cache hit
+  rate), and a `Today` / `Week` / `Month` / `All` period bar.
+- **Menu-bar / system-tray window** (macOS & Windows): the same panel read from
+  the top down, the reverse of the bottom-bar popover: the `Limits | Stats`
+  switcher at the top center with a Quit button on its left and the refresh /
+  open / settings buttons on its right, the quota sections in the reverse of
+  their Settings order, and Stats as period bar, summary tiles, chart, then
+  machine switch.
 - **Unified Usage Monitor tab**: opened from the popover (`Open Usage Monitor`
   / gear button) or command palette (`usage-monitor` with
   `props: { mode: "tab", view: "dashboard" | "settings" }`). One single tab
@@ -161,8 +164,11 @@ sidebar footer height so their top borders form one continuous line, with a
     Refresh interval, Providers & Quotas (with `Always show` pins and window
     chips), Current Session metrics, **Token Ledger Sync (WebDAV v2)** (syncs
     Usage Monitor's standalone `ledger.db` across machines every 5 minutes via
-    immutable monthly shards under `v2/machines/<machine_id>/`, with monotonic
-    anti-wipe protection and read-only legacy v1 peer support), Local Sources,
+    immutable monthly shards and per-machine quota cycle snapshots under
+    `v2/machines/<machine_id>/`, plus shared manual exhausted cycle marks,
+    non-builtin model pricing, and shared analytics settings — time zone, week
+    start, cache inclusion, and heatmap palette — with monotonic anti-wipe
+    protection and read-only legacy v1 peer support), Local Sources,
     and Configuration JSON.
 - **Mod Manager dialog**: opened via `Cmd+Shift+,` on macOS or `Alt+Shift+,` on
   Windows (`mod.open:mod-manager`) to enable/disable installed mods, browse

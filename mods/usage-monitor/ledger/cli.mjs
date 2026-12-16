@@ -4,7 +4,7 @@ import { access, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadCurrentAccountResolver } from "./account-resolver.mjs";
+import { loadAccountResolver, loadCurrentAccountResolver } from "./account-resolver.mjs";
 import { bridgeCcSwitchLogs, ccSwitchDbPath, migrateCcSwitchRollupsOnce } from "./ccswitch-bridge.mjs";
 import { DEFAULT_NATIVE_SOURCES, ingestNativeLogs } from "./native-ingest.mjs";
 import { recordLiveLimitReport, recordLiveLimitStates } from "./quota-store.mjs";
@@ -15,7 +15,8 @@ import {
   listMachines,
   openLedger,
 } from "./schema.mjs";
-import { readSyncConfig, runConfiguredWebdavSync, writeSyncConfig } from "./sync.mjs";
+import { syncSharedSettings } from "./shared-settings.mjs";
+import { readSyncConfig, runConfiguredWebdavSync, syncManualQuotaMarks, writeSyncConfig } from "./sync.mjs";
 import { applyTimeZone, syncTimeZoneSetting, timeZoneInfo, writeTimeZoneSetting } from "./time-zone.mjs";
 import { createWebdavTransport } from "./transport.mjs";
 
@@ -259,10 +260,49 @@ async function main() {
         exhausted: parsed.exhausted !== false,
         machineId: local.machineId,
       });
-      process.stdout.write(`${JSON.stringify({ ok: true, ...res })}\n`);
+      let shared = false;
+      try {
+        const cfg = await readSyncConfig({ dataDir: resolvedDataDir, home });
+        if (cfg.enabled && cfg.url) {
+          const resolver = await loadAccountResolver(home).catch(() => null);
+          const transport = createWebdavTransport({
+            url: cfg.url,
+            username: cfg.username,
+            password: cfg.password,
+            retries: 0,
+          });
+          await syncManualQuotaMarks(db, transport, { resolver });
+          shared = true;
+        }
+      } catch {
+        shared = false;
+      }
+      process.stdout.write(`${JSON.stringify({ ok: true, shared, ...res })}\n`);
     } finally {
       db.close();
     }
+    return;
+  }
+
+  if (cmd === "sync-settings") {
+    let shared = false;
+    let res = null;
+    try {
+      const cfg = await readSyncConfig({ dataDir: resolvedDataDir, home });
+      if (cfg.enabled && cfg.url) {
+        const transport = createWebdavTransport({
+          url: cfg.url,
+          username: cfg.username,
+          password: cfg.password,
+          retries: 0,
+        });
+        res = await syncSharedSettings(transport, resolvedDataDir);
+        shared = true;
+      }
+    } catch {
+      shared = false;
+    }
+    process.stdout.write(`${JSON.stringify({ ok: true, shared, ...(res ?? {}) })}\n`);
     return;
   }
 
@@ -278,8 +318,10 @@ async function main() {
         GROUP BY machine_id
       `).all();
       const rollups = db.prepare("SELECT COUNT(*) AS count FROM usage_rollups").get();
+      const quotas = db.prepare("SELECT COUNT(*) AS count FROM quota_snapshots").get();
+      const manualMarks = db.prepare("SELECT COUNT(*) AS count FROM manual_quota_marks WHERE exhausted = 1").get();
       const shards = db.prepare("SELECT machine_id, shard_key, direction, event_count, synced_ms FROM sync_shards ORDER BY machine_id, shard_key").all();
-      process.stdout.write(`${JSON.stringify({ ok: true, ledgerFile, machines, counts, rollups: rollups.count, shards })}\n`);
+      process.stdout.write(`${JSON.stringify({ ok: true, ledgerFile, machines, counts, rollups: rollups.count, quotas: quotas.count, manualMarks: manualMarks.count, shards })}\n`);
     } finally {
       db.close();
     }

@@ -159,8 +159,17 @@ export async function syncPricingFromCcSwitch(ledgerDb, ccSwitchDbPath, nowMs = 
         output_per_m = excluded.output_per_m,
         cache_read_per_m = excluded.cache_read_per_m,
         cache_write_per_m = excluded.cache_write_per_m,
-        source = CASE WHEN model_pricing.source = 'user' THEN model_pricing.source ELSE 'ccswitch' END,
-        updated_ms = excluded.updated_ms
+        source = 'ccswitch',
+        updated_ms = CASE
+          WHEN model_pricing.display_name != excluded.display_name
+            OR model_pricing.input_per_m != excluded.input_per_m
+            OR model_pricing.output_per_m != excluded.output_per_m
+            OR model_pricing.cache_read_per_m != excluded.cache_read_per_m
+            OR model_pricing.cache_write_per_m != excluded.cache_write_per_m
+            OR model_pricing.source != 'ccswitch'
+          THEN excluded.updated_ms
+          ELSE model_pricing.updated_ms
+        END
       WHERE model_pricing.source != 'user'
     `);
     ledgerDb.exec("BEGIN IMMEDIATE;");
@@ -189,6 +198,92 @@ export async function syncPricingFromCcSwitch(ledgerDb, ccSwitchDbPath, nowMs = 
   } finally {
     try { cc?.close(); } catch { /* best effort */ }
   }
+}
+
+const PRICING_PRIORITY = Object.freeze({ builtin: 0, ccswitch: 1, user: 2 });
+
+/** Lists non-builtin pricing rows (`user` and `ccswitch`) eligible for cloud sync. */
+export function listSyncablePricing(ledgerDb) {
+  return ledgerDb.prepare(`
+    SELECT model_id, display_name, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, source, updated_ms
+    FROM model_pricing
+    WHERE source IN ('user', 'ccswitch')
+    ORDER BY model_id ASC
+  `).all();
+}
+
+/**
+ * Merges synced remote pricing rows into `model_pricing` using source priority
+ * (`user` > `ccswitch` > `builtin`) and `updated_ms` within the same tier.
+ */
+export function mergeRemotePricing(ledgerDb, remoteRows) {
+  if (!Array.isArray(remoteRows) || remoteRows.length === 0) return { updated: 0 };
+  const existingRows = ledgerDb.prepare(`
+    SELECT model_id, display_name, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, source, updated_ms
+    FROM model_pricing
+  `).all();
+  const byId = new Map(existingRows.map((r) => [r.model_id, r]));
+  const upsert = ledgerDb.prepare(`
+    INSERT INTO model_pricing
+      (model_id, display_name, input_per_m, output_per_m, cache_read_per_m, cache_write_per_m, source, updated_ms)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(model_id) DO UPDATE SET
+      display_name = excluded.display_name,
+      input_per_m = excluded.input_per_m,
+      output_per_m = excluded.output_per_m,
+      cache_read_per_m = excluded.cache_read_per_m,
+      cache_write_per_m = excluded.cache_write_per_m,
+      source = excluded.source,
+      updated_ms = excluded.updated_ms
+  `);
+  let updated = 0;
+  ledgerDb.exec("BEGIN IMMEDIATE;");
+  try {
+    for (const raw of remoteRows) {
+      const id = String(raw?.id ?? raw?.model_id ?? "").trim();
+      const src = raw?.src ?? raw?.source;
+      if (!id || (src !== "user" && src !== "ccswitch")) continue;
+      const name = String(raw?.name ?? raw?.display_name ?? id);
+      const inp = numRate(raw?.in ?? raw?.input_per_m);
+      const out = numRate(raw?.out ?? raw?.output_per_m);
+      const cr = numRate(raw?.cr ?? raw?.cache_read_per_m);
+      const cw = numRate(raw?.cw ?? raw?.cache_write_per_m);
+      const upd = Number.isFinite(Number(raw?.upd ?? raw?.updated_ms)) && Number(raw?.upd ?? raw?.updated_ms) > 0
+        ? Math.floor(Number(raw?.upd ?? raw?.updated_ms))
+        : 0;
+      const local = byId.get(id);
+      if (local) {
+        const localPrio = PRICING_PRIORITY[local.source] ?? 0;
+        const remotePrio = PRICING_PRIORITY[src] ?? 0;
+        if (remotePrio < localPrio) continue;
+        if (remotePrio === localPrio) {
+          const sameRates = local.display_name === name
+            && Number(local.input_per_m) === inp
+            && Number(local.output_per_m) === out
+            && Number(local.cache_read_per_m) === cr
+            && Number(local.cache_write_per_m) === cw;
+          if (sameRates || upd <= (Number(local.updated_ms) || 0)) continue;
+        }
+      }
+      upsert.run(id, name, inp, out, cr, cw, src, upd);
+      byId.set(id, {
+        model_id: id,
+        display_name: name,
+        input_per_m: inp,
+        output_per_m: out,
+        cache_read_per_m: cr,
+        cache_write_per_m: cw,
+        source: src,
+        updated_ms: upd,
+      });
+      updated += 1;
+    }
+    ledgerDb.exec("COMMIT;");
+  } catch (err) {
+    ledgerDb.exec("ROLLBACK;");
+    throw err;
+  }
+  return { updated };
 }
 
 function normalizeModelId(model) {

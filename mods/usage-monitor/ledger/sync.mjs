@@ -16,15 +16,19 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { loadAccountResolver } from "./account-resolver.mjs";
 import { freshInputTokens, harnessOfCcSwitch } from "./ccswitch-bridge.mjs";
-import { providerOf } from "./pricing.mjs";
+import { listSyncablePricing, mergeRemotePricing, providerOf } from "./pricing.mjs";
 import {
+  applyManualQuotaMark,
   createEventWriter,
   createRollupWriter,
   defaultDataDir,
   ensureLocalMachine,
   getRollupCutoffs,
   listMachines,
+  listManualQuotaMarks,
+  manualQuotaMarkKey,
   migrateLegacyDataDirIfNeeded,
   openLedger,
   sanitizeMachineId,
@@ -33,7 +37,7 @@ import {
   syncConfigPathForDir,
   upsertMachine,
 } from "./schema.mjs";
-import { syncTimeZoneSetting } from "./time-zone.mjs";
+import { syncSharedSettings } from "./shared-settings.mjs";
 import { createWebdavTransport } from "./transport.mjs";
 
 export const SYNC_PROTOCOL_VERSION = 2;
@@ -102,7 +106,16 @@ export async function writeSyncConfig(cfg, { dataDir = defaultDataDir() } = {}) 
 // ---------------------------------------------------------------------------
 // Canonical shard serialization & deserialization
 
-function serializeEventLine(r) {
+function resolveExportAccountId(resolver, harness, rawAccountId, { sessionId = "", tsMs = 0 } = {}) {
+  const id = String(rawAccountId || "").trim();
+  if (!resolver || id.includes(":")) return id;
+  if (harness === "claude") return resolver.resolveClaudeAccount("", id || "claude");
+  if (harness === "codex") return resolver.resolveCodexAccount("");
+  if (harness === "antigravity") return resolver.resolveAgyAccount({ conversationId: sessionId, tsMs });
+  return id;
+}
+
+function serializeEventLine(r, resolver = null) {
   // Strip `sync:<machineId>:` if ever present, keeping canonical per-machine event ID.
   const payload = {
     id: r.event_id,
@@ -123,14 +136,18 @@ function serializeEventLine(r) {
     src: r.source || "native",
   };
   if (r.effort) payload.ef = r.effort;
-  if (r.account_id) payload.acc = r.account_id;
+  const acc = resolveExportAccountId(resolver, r.harness, r.account_id, {
+    sessionId: r.session_id || "",
+    tsMs: Number(r.ts_ms) || 0,
+  });
+  if (acc) payload.acc = acc;
   if (r.latency_ms > 0) payload.lat = r.latency_ms;
   if (r.first_token_ms > 0) payload.ttft = r.first_token_ms;
   return JSON.stringify(payload);
 }
 
 /** Builds deterministic NDJSON + sha256 for one local month shard (`source != 'sync'`). */
-export function buildLocalMonthShard(db, machineId, month) {
+export function buildLocalMonthShard(db, machineId, month, { resolver = null } = {}) {
   const rows = db.prepare(`
     SELECT event_id, ts_ms, harness, provider, model, session_id, project,
            input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -140,10 +157,64 @@ export function buildLocalMonthShard(db, machineId, month) {
     WHERE machine_id = ? AND month_utc = ? AND source != 'sync'
     ORDER BY event_id ASC
   `).all(machineId, month);
-  const ndjson = rows.map(serializeEventLine).join("\n");
+  const ndjson = rows.map((r) => serializeEventLine(r, resolver)).join("\n");
   const sha256 = sha256Hex(ndjson);
   const gzipped = gzipSync(Buffer.from(ndjson, "utf8"), { level: 6 });
   return { month, eventCount: rows.length, sha256, gzipped };
+}
+
+/**
+ * Builds deterministic gzipped JSON + sha256 for all local non-manual quota
+ * snapshots (`live`, `codex_log`, `claude_limit_hit`, including reset-split
+ * cycle bounds `started_at_ms` / `ended_at_ms`).
+ */
+export function buildLocalQuotasPayload(db, machineId, { resolver = null } = {}) {
+  const rows = db.prepare(`
+    SELECT snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+           duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+           exhausted, plan, source, started_at_ms, ended_at_ms
+    FROM quota_snapshots
+    WHERE (machine_id = ? OR machine_id = '')
+      AND snapshot_id NOT LIKE 'sync:%'
+      AND source != 'manual'
+    ORDER BY snapshot_id ASC
+  `).all(machineId);
+  if (!rows.length) return null;
+  const quotas = rows.map((r) => {
+    const obsMs = nonNegInt(r.observed_at_ms);
+    const acc = (!String(r.account_id || "").includes(":") && resolver && typeof resolver.resolveSnapshotAccount === "function")
+      ? resolver.resolveSnapshotAccount(r.account_id, r.harness, obsMs)
+      : String(r.account_id || "");
+    const item = {
+      id: r.snapshot_id,
+      acc,
+      h: r.harness,
+      pool: r.pool_id || "default",
+      wk: r.window_kind,
+      wid: r.window_id,
+      dur: nonNegInt(r.duration_sec),
+      res: nonNegInt(r.resets_at_ms),
+      obs: obsMs,
+      pct: Number.isFinite(Number(r.used_percent)) ? Number(r.used_percent) : 0,
+      lpct: Number.isFinite(Number(r.latest_percent ?? r.used_percent)) ? Number(r.latest_percent ?? r.used_percent) : 0,
+      exh: r.exhausted ? 1 : 0,
+      src: r.source || "live",
+    };
+    if (r.plan) item.plan = String(r.plan);
+    const st = nonNegInt(r.started_at_ms);
+    const en = nonNegInt(r.ended_at_ms);
+    if (st > 0) item.st = st;
+    if (en > 0) item.en = en;
+    return item;
+  });
+  const json = JSON.stringify({
+    version: SYNC_PROTOCOL_VERSION,
+    machineId,
+    quotas,
+  });
+  const sha256 = sha256Hex(json);
+  const gzipped = gzipSync(Buffer.from(json, "utf8"), { level: 6 });
+  return { count: quotas.length, sha256, gzipped };
 }
 
 export function buildLocalRollupsPayload(db, machineId) {
@@ -331,6 +402,254 @@ export function mergeRollupsPayload(db, machineId, payload, { isSelfRehydrate = 
   return count;
 }
 
+/**
+ * Merges a downloaded `quotas.json.gz` payload into `quota_snapshots`.
+ * For a remote peer, atomically replaces that peer's cached `sync:<remoteId>:*`
+ * rows so cycle splits, reopened cycles, and deleted phantom rows mirror the
+ * author machine faithfully without mutating local rows.
+ * For self-rehydration, restores missing local rows using original snapshot IDs.
+ */
+export function mergeQuotasPayload(db, machineId, payload, { isSelfRehydrate = false } = {}) {
+  if (!payload || !Array.isArray(payload.quotas)) return 0;
+  const insertPeerStmt = db.prepare(`
+    INSERT OR REPLACE INTO quota_snapshots (
+      snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+      duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+      exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertSelfStmt = db.prepare(`
+    INSERT INTO quota_snapshots (
+      snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+      duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+      exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(snapshot_id) DO UPDATE SET
+      observed_at_ms = MAX(quota_snapshots.observed_at_ms, excluded.observed_at_ms),
+      used_percent = MAX(quota_snapshots.used_percent, excluded.used_percent),
+      latest_percent = CASE WHEN excluded.observed_at_ms >= quota_snapshots.observed_at_ms THEN excluded.latest_percent ELSE quota_snapshots.latest_percent END,
+      exhausted = MAX(quota_snapshots.exhausted, excluded.exhausted),
+      plan = CASE WHEN excluded.plan != '' THEN excluded.plan ELSE quota_snapshots.plan END,
+      started_at_ms = CASE WHEN quota_snapshots.started_at_ms = 0 AND excluded.started_at_ms > 0 THEN excluded.started_at_ms ELSE quota_snapshots.started_at_ms END,
+      ended_at_ms = CASE WHEN quota_snapshots.ended_at_ms = 0 AND excluded.ended_at_ms > 0 THEN excluded.ended_at_ms ELSE quota_snapshots.ended_at_ms END
+  `);
+
+  let count = 0;
+  const prefix = `sync:${machineId}:`;
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    if (!isSelfRehydrate) {
+      db.prepare("DELETE FROM quota_snapshots WHERE machine_id = ? AND snapshot_id LIKE 'sync:%'").run(machineId);
+    }
+    for (const q of payload.quotas) {
+      if (!q || typeof q !== "object" || !q.id) continue;
+      const src = String(q.src || "live").trim() || "live";
+      if (src === "manual") continue;
+      const acc = String(q.acc || "").trim();
+      const h = String(q.h || "").trim();
+      const wk = String(q.wk || "").trim();
+      const wid = String(q.wid || "").trim();
+      const resMs = nonNegInt(q.res);
+      if (!acc || !h || !wk || !wid || resMs <= 0) continue;
+      const rawId = String(q.id).startsWith(prefix) ? String(q.id).slice(prefix.length) : String(q.id);
+      if (!rawId || rawId.startsWith("sync:")) continue;
+      const snapshotId = isSelfRehydrate ? rawId : `${prefix}${rawId}`;
+      const obsMs = nonNegInt(q.obs) || resMs;
+      const dur = nonNegInt(q.dur) || (wk === "7d" ? 7 * 86400 : 5 * 3600);
+      const pct = Math.max(0, Math.min(100, Number(q.pct) || 0));
+      const lpct = Math.max(0, Math.min(100, Number(q.lpct ?? q.pct) || 0));
+      const exh = (q.exh || pct >= 99.5) ? 1 : 0;
+      const pool = String(q.pool || "default").trim() || "default";
+      const plan = String(q.plan || "").trim();
+      const st = nonNegInt(q.st);
+      const en = nonNegInt(q.en);
+      (isSelfRehydrate ? insertSelfStmt : insertPeerStmt).run(
+        snapshotId,
+        acc,
+        h,
+        pool,
+        wk,
+        wid,
+        dur,
+        resMs,
+        obsMs,
+        pct,
+        lpct,
+        exh,
+        plan,
+        src,
+        machineId,
+        st,
+        en,
+      );
+      count += 1;
+    }
+    db.exec("COMMIT;");
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
+  return count;
+}
+
+function normalizeManualMarkEntry(raw, resolver = null) {
+  if (!raw || typeof raw !== "object") return null;
+  const h = String(raw.harness ?? "").trim();
+  const pool = String(raw.poolId ?? raw.pool_id ?? "default").trim() || "default";
+  const wk = (raw.windowKind ?? raw.window_kind) === "5h" ? "5h" : "7d";
+  const resMs = nonNegInt(raw.resetsAtMs ?? raw.resets_at_ms);
+  const updMs = nonNegInt(raw.updatedMs ?? raw.updated_ms);
+  let acc = String(raw.accountId ?? raw.account_id ?? "").trim();
+  if (!acc || !h || resMs <= 0 || updMs <= 0) return null;
+  if (!acc.includes(":") && resolver && typeof resolver.resolveSnapshotAccount === "function") {
+    acc = resolver.resolveSnapshotAccount(acc, h, resMs);
+  }
+  return {
+    markKey: manualQuotaMarkKey(acc, pool, wk, resMs),
+    accountId: acc,
+    harness: h,
+    poolId: pool,
+    windowKind: wk,
+    resetsAtMs: resMs,
+    exhausted: Boolean(raw.exhausted),
+    updatedMs: updMs,
+    machineId: String(raw.machineId ?? raw.machine_id ?? "").trim(),
+  };
+}
+
+function canonicalManualMarksBody(entries) {
+  const sorted = [...entries].sort((a, b) => a.markKey.localeCompare(b.markKey));
+  const marks = {};
+  for (const e of sorted) {
+    marks[e.markKey] = {
+      accountId: e.accountId,
+      harness: e.harness,
+      poolId: e.poolId,
+      windowKind: e.windowKind,
+      resetsAtMs: e.resetsAtMs,
+      exhausted: e.exhausted,
+      updatedMs: e.updatedMs,
+      ...(e.machineId ? { machineId: e.machineId } : {}),
+    };
+  }
+  return { version: 1, marks };
+}
+
+/**
+ * Synchronizes manual exhausted cycle marks (including unmark tombstones) via
+ * `v2/plan-marks.json` using per-cycle LWW timestamps.
+ */
+export async function syncManualQuotaMarks(db, transport, {
+  resolver = null,
+  remotePath = "v2/plan-marks.json",
+} = {}) {
+  const remotePayload = parseJsonBuffer(await transport.getBuffer(remotePath));
+  const remoteEntries = [];
+  if (remotePayload?.marks && typeof remotePayload.marks === "object") {
+    for (const raw of Object.values(remotePayload.marks)) {
+      const entry = normalizeManualMarkEntry(raw, null);
+      if (entry) remoteEntries.push(entry);
+    }
+  }
+
+  let applied = 0;
+  let changed = false;
+  if (remoteEntries.length > 0) {
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      for (const entry of remoteEntries) {
+        const res = applyManualQuotaMark(db, entry);
+        if (res.applied) applied += 1;
+        if (res.changed) changed = true;
+      }
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
+
+  // Deduplicate local marks (with canonical account IDs) against fuzzy-near keys.
+  const localRaw = listManualQuotaMarks(db)
+    .map((r) => normalizeManualMarkEntry(r, resolver))
+    .filter(Boolean);
+  const byKey = new Map();
+  for (const e of localRaw) {
+    const prev = byKey.get(e.markKey);
+    if (!prev || e.updatedMs > prev.updatedMs) byKey.set(e.markKey, e);
+  }
+  const mergedEntries = [...byKey.values()];
+  const mergedBody = canonicalManualMarksBody(mergedEntries);
+  const remoteBody = canonicalManualMarksBody(remoteEntries);
+
+  let pushed = false;
+  if (mergedEntries.length > 0 && JSON.stringify(mergedBody) !== JSON.stringify(remoteBody)) {
+    await transport.putBuffer(remotePath, Buffer.from(`${JSON.stringify(mergedBody, null, 2)}\n`, "utf8"), "application/json");
+    pushed = true;
+  }
+  return { applied, changed, pushed, count: mergedEntries.length };
+}
+
+function pricingContentSignature(rows) {
+  return JSON.stringify(
+    [...rows]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((r) => [r.id, r.name, r.in, r.out, r.cr, r.cw, r.src]),
+  );
+}
+
+/**
+ * Synchronizes non-builtin model pricing (`user` > `ccswitch` > `builtin`) via
+ * `v2/pricing.json.gz`. Only uploads when effective rates actually differ.
+ */
+export async function syncModelPricing(db, transport, { remotePath = "v2/pricing.json.gz" } = {}) {
+  let remoteRows = [];
+  const remoteBuf = await transport.getBuffer(remotePath);
+  if (remoteBuf) {
+    try {
+      const parsed = JSON.parse(gunzipSync(remoteBuf).toString("utf8"));
+      if (Array.isArray(parsed?.rows)) {
+        remoteRows = parsed.rows
+          .filter((r) => r && typeof r === "object" && r.id && (r.src === "user" || r.src === "ccswitch"))
+          .map((r) => ({
+            id: String(r.id).trim(),
+            name: String(r.name ?? r.id),
+            in: nonNegFloat(r.in),
+            out: nonNegFloat(r.out),
+            cr: nonNegFloat(r.cr),
+            cw: nonNegFloat(r.cw),
+            src: r.src,
+            upd: nonNegInt(r.upd),
+          }))
+          .filter((r) => r.id);
+      }
+    } catch {
+      remoteRows = [];
+    }
+  }
+
+  const { updated } = mergeRemotePricing(db, remoteRows);
+  const localRows = listSyncablePricing(db).map((r) => ({
+    id: r.model_id,
+    name: r.display_name,
+    in: Number(r.input_per_m) || 0,
+    out: Number(r.output_per_m) || 0,
+    cr: Number(r.cache_read_per_m) || 0,
+    cw: Number(r.cache_write_per_m) || 0,
+    src: r.source,
+    upd: nonNegInt(r.updated_ms),
+  }));
+
+  let pushed = false;
+  if (localRows.length > 0 && pricingContentSignature(localRows) !== pricingContentSignature(remoteRows)) {
+    const json = JSON.stringify({ version: 1, rows: localRows });
+    const gzipped = gzipSync(Buffer.from(json, "utf8"), { level: 6 });
+    await transport.putBuffer(remotePath, gzipped, "application/gzip");
+    pushed = true;
+  }
+  return { updated, pushed, count: localRows.length };
+}
+
 // ---------------------------------------------------------------------------
 // Legacy v1 read-only importer (for peers still running old single-file sync)
 
@@ -339,6 +658,7 @@ function removeCachedPeer(db, machineId) {
   try {
     db.prepare("DELETE FROM usage_events WHERE machine_id = ? AND source = 'sync'").run(machineId);
     db.prepare("DELETE FROM usage_rollups WHERE machine_id = ? AND source = 'sync'").run(machineId);
+    db.prepare("DELETE FROM quota_snapshots WHERE machine_id = ? AND snapshot_id LIKE 'sync:%'").run(machineId);
     db.prepare("DELETE FROM rollup_cutoffs WHERE machine_id = ?").run(machineId);
     db.prepare("DELETE FROM sync_shards WHERE machine_id = ?").run(machineId);
     db.prepare("DELETE FROM machines WHERE machine_id = ? AND is_local = 0").run(machineId);
@@ -445,6 +765,7 @@ export async function runLedgerSync(db, transport, {
   machineId = null,
   platform = process.platform,
   includeLegacyV1 = true,
+  resolver = null,
 } = {}) {
   const local = ensureLocalMachine(db, { machineId, displayName, platform });
   const selfId = local.machineId;
@@ -457,6 +778,7 @@ export async function runLedgerSync(db, transport, {
   const remoteSelfManifest = parseJsonBuffer(await transport.getBuffer(`${selfPrefix}/manifest.json`));
   let rehydratedEvents = 0;
   let rehydratedRollups = 0;
+  let rehydratedQuotas = 0;
 
   if (remoteSelfManifest?.version === SYNC_PROTOCOL_VERSION && remoteSelfManifest.shards) {
     const localCountByMonth = new Map(getLocalMonths(db, selfId).map((m) => [m.month, m.cnt]));
@@ -489,9 +811,26 @@ export async function runLedgerSync(db, transport, {
         }
       }
     }
+    // Rehydrate local quota snapshots only on a fresh/wiped DB that has never pushed
+    // quotas before, so healing/deleting phantom 0% rows on an intact DB is never undone.
+    const pushedQuotasBefore = getRecordedShardHash(db, selfId, "quotas", "push");
+    if (!pushedQuotasBefore && remoteSelfManifest.quotas?.count > 0) {
+      const localQuotaCount = db.prepare(
+        "SELECT COUNT(*) AS cnt FROM quota_snapshots WHERE (machine_id = ? OR machine_id = '') AND snapshot_id NOT LIKE 'sync:%' AND source != 'manual'",
+      ).get(selfId)?.cnt ?? 0;
+      if (remoteSelfManifest.quotas.count > localQuotaCount) {
+        const buf = await transport.getBuffer(`${selfPrefix}/quotas.json.gz`);
+        if (buf) {
+          const text = gunzipSync(buf).toString("utf8");
+          if (!remoteSelfManifest.quotas.sha256 || sha256Hex(text) === remoteSelfManifest.quotas.sha256) {
+            rehydratedQuotas += mergeQuotasPayload(db, selfId, JSON.parse(text), { isSelfRehydrate: true });
+          }
+        }
+      }
+    }
   }
 
-  // 2. Push ONLY changed local month shards + rollups (history stays frozen).
+  // 2. Push ONLY changed local month shards + rollups + quota snapshots (history stays frozen).
   const remoteShardsMeta = remoteSelfManifest?.shards && typeof remoteSelfManifest.shards === "object"
     ? remoteSelfManifest.shards
     : {};
@@ -501,7 +840,7 @@ export async function runLedgerSync(db, transport, {
   let totalLocalEvents = 0;
 
   for (const { month } of getLocalMonths(db, selfId)) {
-    const shard = buildLocalMonthShard(db, selfId, month);
+    const shard = buildLocalMonthShard(db, selfId, month, { resolver });
     totalLocalEvents += shard.eventCount;
     const remoteHash = remoteShardsMeta[month]?.sha256 ?? null;
     if (remoteHash !== shard.sha256) {
@@ -533,13 +872,33 @@ export async function runLedgerSync(db, transport, {
     };
   }
 
+  let nextQuotasMeta = null;
+  let pushedQuotas = 0;
+  const localQuotas = buildLocalQuotasPayload(db, selfId, { resolver });
+  if (localQuotas) {
+    const remoteQuotaHash = remoteSelfManifest?.quotas?.sha256 ?? null;
+    if (remoteQuotaHash !== localQuotas.sha256) {
+      await transport.putBuffer(`${selfPrefix}/quotas.json.gz`, localQuotas.gzipped, "application/gzip");
+      pushedQuotas = localQuotas.count;
+      pushedBytes += localQuotas.gzipped.length;
+    }
+    recordShardHash(db, selfId, "quotas", "push", localQuotas.sha256, localQuotas.count, nowMs);
+    nextQuotasMeta = {
+      sha256: localQuotas.sha256,
+      count: localQuotas.count,
+      bytes: localQuotas.gzipped.length,
+    };
+  }
+
   // Write manifest only if something changed or display name/platform updated.
   const manifestChanged = !remoteSelfManifest
     || remoteSelfManifest.displayName !== local.displayName
     || remoteSelfManifest.platform !== local.platform
     || pushedShards > 0
+    || pushedQuotas > 0
     || JSON.stringify(remoteSelfManifest.shards ?? {}) !== JSON.stringify(nextShardsMeta)
-    || JSON.stringify(remoteSelfManifest.rollups ?? null) !== JSON.stringify(nextRollupsMeta);
+    || JSON.stringify(remoteSelfManifest.rollups ?? null) !== JSON.stringify(nextRollupsMeta)
+    || JSON.stringify(remoteSelfManifest.quotas ?? null) !== JSON.stringify(nextQuotasMeta);
 
   if (manifestChanged) {
     const manifest = {
@@ -550,6 +909,7 @@ export async function runLedgerSync(db, transport, {
       updatedAt: nowMs,
       shards: nextShardsMeta,
       rollups: nextRollupsMeta,
+      quotas: nextQuotasMeta,
     };
     const manifestBuf = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     await transport.putBuffer(`${selfPrefix}/manifest.json`, manifestBuf, "application/json");
@@ -572,8 +932,10 @@ export async function runLedgerSync(db, transport, {
   const v2DisplayNames = new Set([local.displayName.toLowerCase()]);
   const pulledMachines = [];
   let pulledShards = 0;
+  let pulledQuotaPeers = 0;
   let insertedEvents = rehydratedEvents;
   let mergedRollups = rehydratedRollups;
+  let mergedQuotas = 0;
 
   for (const entry of machineEntries) {
     if (!entry.isDir) continue;
@@ -627,6 +989,25 @@ export async function runLedgerSync(db, transport, {
       }
     }
 
+    if (remoteManifest.quotas?.sha256) {
+      const seen = getRecordedShardHash(db, remoteId, "quotas", "pull");
+      if (!seen || seen.hash !== remoteManifest.quotas.sha256) {
+        const buf = await transport.getBuffer(`v2/machines/${remoteId}/quotas.json.gz`);
+        if (buf) {
+          const text = gunzipSync(buf).toString("utf8");
+          if (sha256Hex(text) === remoteManifest.quotas.sha256) {
+            const count = mergeQuotasPayload(db, remoteId, JSON.parse(text), { isSelfRehydrate: false });
+            recordShardHash(db, remoteId, "quotas", "pull", remoteManifest.quotas.sha256, count, nowMs);
+            mergedQuotas += count;
+            pulledQuotaPeers += 1;
+          }
+        }
+      }
+    } else if (getRecordedShardHash(db, remoteId, "quotas", "pull")) {
+      db.prepare("DELETE FROM quota_snapshots WHERE machine_id = ? AND snapshot_id LIKE 'sync:%'").run(remoteId);
+      db.prepare("DELETE FROM sync_shards WHERE machine_id = ? AND shard_key = 'quotas' AND direction = 'pull'").run(remoteId);
+    }
+
     pulledMachines.push(remoteName);
   }
 
@@ -660,6 +1041,21 @@ export async function runLedgerSync(db, transport, {
     }
   }
 
+  // 5. Sync shared cross-device annotations (manual exhausted marks) and pricing table.
+  let manualMarks = { applied: 0, changed: false, pushed: false, count: 0 };
+  try {
+    manualMarks = await syncManualQuotaMarks(db, transport, { resolver });
+  } catch {
+    // Core ledger sync succeeded; manual marks retry next sync.
+  }
+
+  let pricingSync = { updated: 0, pushed: false, count: 0 };
+  try {
+    pricingSync = await syncModelPricing(db, transport);
+  } catch {
+    // Core ledger sync succeeded; pricing retries next sync.
+  }
+
   const allMachines = listMachines(db).map((m) => m.display_name);
 
   return {
@@ -674,10 +1070,18 @@ export async function runLedgerSync(db, transport, {
     pushedBytes,
     pushedCalls: totalLocalEvents,
     pushedRollups: localRollups?.count ?? 0,
+    pushedQuotas,
+    pulledQuotaPeers,
     rehydratedEvents,
     rehydratedRollups,
+    rehydratedQuotas,
     insertedCalls: insertedEvents,
     mergedRollups,
+    mergedQuotas,
+    manualMarksChanged: manualMarks.changed,
+    manualMarksPushed: manualMarks.pushed,
+    pricingUpdated: pricingSync.updated,
+    pricingPushed: pricingSync.pushed,
     machines: allMachines.length ? allMachines : [local.displayName, ...pulledMachines],
   };
 }
@@ -697,6 +1101,12 @@ export async function runConfiguredWebdavSync({
   if (!cfg.url) {
     return { ok: false, error: "WebDAV URL is not configured." };
   }
+  let resolver = null;
+  try {
+    resolver = await loadAccountResolver(home);
+  } catch {
+    // Best-effort canonical account resolution for exported events & quotas.
+  }
   const dbFile = ledgerPath ?? path.join(dataDir, "ledger.db");
   const db = openLedger(dbFile);
   try {
@@ -713,15 +1123,18 @@ export async function runConfiguredWebdavSync({
     const result = await runLedgerSync(db, transport, {
       machineId: local.machineId,
       displayName: local.displayName,
+      resolver,
     });
-    // The statistics time zone travels with the data, so every machine
-    // buckets days the same way.
+    // Shared analytics settings (time zone, week start, cache inclusion, heatmap
+    // palette) travel with the data so every machine buckets & aggregates alike.
     try {
-      const zone = await syncTimeZoneSetting(transport, dataDir);
-      result.timeZone = zone.setting;
-      result.timeZoneChanged = zone.changed;
+      const shared = await syncSharedSettings(transport, dataDir);
+      result.timeZone = shared.timeZone;
+      result.timeZoneChanged = shared.timeZoneChanged;
+      result.settings = shared.settings;
+      result.settingsChanged = shared.settingsChanged;
     } catch {
-      // Usage sync succeeded; the zone tries again next time.
+      // Usage sync succeeded; shared settings try again next time.
     }
     return result;
   } finally {

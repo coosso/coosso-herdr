@@ -55,7 +55,7 @@ export default class LimitsController {
     const modProps = initProps ?? props();
     const isPanel = modProps?.mode === "panel";
     Object.assign(this, {
-      isPanel, width: 0, panel: PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
+      isPanel, width: 0, panel: modProps?.panel === PANEL.STATS ? PANEL.STATS : PANEL.LIMITS, pendingPanel: null, open: false, hovered: null,
       providerCatalog: providersFor(modProps), activeAccount: null, lastAgent: null,
       terminal: null, session: null, sessionReadAtMs: 0, sessionBusy: false, sessionChoices: null,
       sessionChoosing: false, sessionManual: false, sessionRevision: 0,
@@ -63,7 +63,7 @@ export default class LimitsController {
       syncBusy: false, lastSyncAtMs: 0, lastTickAtMs: null,
       lastFetchAtS: {}, fetching: {}, unwanted: {}, activityBusy: false,
       panelMinH: 0, panelH: 0, ulItemHeights: {}, menubarContentH: 0, menubarFooterH: 0,
-      menubarWin: null,
+      menubarWin: null, statsPlotSize: null,
       accountMenu: null, accountTriggerHovered: null, accountPopupHovered: null, accountMenuTimer: null,
     });
     this.act = viewActions(this);
@@ -150,7 +150,17 @@ export default class LimitsController {
       if (result && !result.skipped) {
         setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
         if (result.zone) rememberZone(result.zone);
-        if (result.ok && (result.insertedCalls > 0 || result.mergedRollups > 0 || result.pulledShards > 0 || result.rehydratedEvents > 0 || result.removedPeers > 0)) {
+        const pulledChanges = result.insertedCalls > 0
+          || result.mergedRollups > 0
+          || result.pulledShards > 0
+          || result.rehydratedEvents > 0
+          || result.removedPeers > 0
+          || result.mergedQuotas > 0
+          || result.rehydratedQuotas > 0
+          || result.manualMarksChanged
+          || result.settingsChanged
+          || result.timeZoneChanged;
+        if (result.ok && pulledChanges) {
           this.readStats(later, true);
         }
       }
@@ -173,6 +183,7 @@ export default class LimitsController {
         if (fast) {
           if (rememberZone(fast.zone)) this.seenZoneKey = zoneKey(fast.zone);
           setShared(KEY_STATS, fast);
+          this.syncMenubar(this.formatMenubarStats(fast, this.prefs()));
           later.notify();
         }
       }
@@ -182,6 +193,7 @@ export default class LimitsController {
         // Seen first here: the other views pick the zone up from shared state.
         if (rememberZone(data.zone)) this.seenZoneKey = zoneKey(data.zone);
         setShared(KEY_STATS, data);
+        this.syncMenubar(this.formatMenubarStats(data, this.prefs()));
       }
       later.notify();
     });
@@ -270,6 +282,16 @@ export default class LimitsController {
     this.readStats(cx, true);
   }
 
+  formatMenubarStats(st, prefs) {
+    if (!st) return null;
+    const dayTokens = st?.periods?.day?.totals?.total;
+    const allTokens = st?.periods?.all?.totals?.total;
+    return {
+      todayText: formatCompact(dayTokens ?? 0, prefs.language),
+      totalText: formatCompact(allTokens ?? 0, prefs.language),
+    };
+  }
+
   syncMenubar(stats) {
     if (checking() || !stats) return;
     const title = `${stats.todayText} / ${stats.totalText}`;
@@ -335,8 +357,19 @@ export default class LimitsController {
       // switching Limits ↔ Stats never moves its top edge or the footer.
       minH: this.panelMinH,
       panelH: this.panelH,
+      statsPlotSize: this.statsPlotSize,
       itemHeights: this.ulItemHeights,
       menubar: this.menubarLayout(),
+      onStatsPlotSize: (size, cx) => {
+        const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
+        const w = size.width / zoom;
+        const h = size.height / zoom;
+        if (!(w > 0) || !(h > 0)) return;
+        const prev = this.statsPlotSize;
+        if (prev && Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5) return;
+        this.statsPlotSize = { w, h };
+        cx.notify();
+      },
       onWindowSize: this.isPanel ? (size, cx) => {
         const prev = this.menubarWin;
         if (prev && Math.abs(prev.w - size.width) < 0.5 && Math.abs(prev.h - size.height) < 0.5) return;
@@ -398,13 +431,7 @@ export default class LimitsController {
     }
     this.followFocus(cx, prefs);
     this.fetchNewlyWanted(cx, prefs);
-    const st = statsState();
-    const dayTokens = st?.periods?.day?.totals?.total;
-    const allTokens = st?.periods?.all?.totals?.total;
-    const stats = st ? {
-      todayText: formatCompact(dayTokens ?? 0, prefs.language),
-      totalText: formatCompact(allTokens ?? 0, prefs.language),
-    } : null;
+    const stats = this.formatMenubarStats(statsState(), prefs);
     this.syncMenubar(stats);
     if (this.isPanel) {
       // The pointer left the popup through its edge: no hover event says so.
@@ -419,7 +446,7 @@ export default class LimitsController {
       }
       if (this.panel === PANEL.STATS) {
         const zoom = Number(settings().zoom) > 0 ? Number(settings().zoom) : 1;
-        const minStatsH = Math.ceil(440 * zoom);
+        const minStatsH = Math.ceil(380 * zoom);
         const curH = shared(KEY_MENUBAR_SIZE)?.height;
         if (typeof curH === "number" && curH < minStatsH) this.reportMenubarHeight(minStatsH);
       }

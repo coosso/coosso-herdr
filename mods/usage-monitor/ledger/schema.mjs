@@ -125,6 +125,18 @@ CREATE TABLE IF NOT EXISTS quota_snapshots (
 CREATE INDEX IF NOT EXISTS idx_quota_account_window ON quota_snapshots(account_id, window_id, resets_at_ms);
 CREATE INDEX IF NOT EXISTS idx_quota_harness_resets ON quota_snapshots(harness, resets_at_ms);
 
+CREATE TABLE IF NOT EXISTS manual_quota_marks (
+  mark_key TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  pool_id TEXT NOT NULL DEFAULT 'default',
+  window_kind TEXT NOT NULL DEFAULT '7d',
+  resets_at_ms INTEGER NOT NULL,
+  exhausted INTEGER NOT NULL DEFAULT 1,
+  updated_ms INTEGER NOT NULL DEFAULT 0,
+  machine_id TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS model_pricing (
   model_id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL DEFAULT '',
@@ -259,6 +271,8 @@ function ensureLedgerMigrations(db) {
       SELECT snapshot_id, account_id, window_id, resets_at_ms, observed_at_ms, ended_at_ms
       FROM quota_snapshots
       WHERE ended_at_ms > 0 AND observed_at_ms > ended_at_ms
+        AND snapshot_id NOT LIKE 'sync:%'
+        AND source != 'manual'
     `).all();
     if (falselyClosed.length > 0) {
       const delPhantom = db.prepare(`
@@ -266,6 +280,8 @@ function ensureLedgerMigrations(db) {
         WHERE account_id = ?
           AND window_id = ?
           AND snapshot_id != ?
+          AND snapshot_id NOT LIKE 'sync:%'
+          AND source != 'manual'
           AND used_percent = 0
           AND exhausted = 0
           AND observed_at_ms <= ?
@@ -285,6 +301,34 @@ function ensureLedgerMigrations(db) {
         );
         reopen.run(row.snapshot_id);
       }
+    }
+  }
+  // Seed LWW manual_quota_marks from any pre-existing manual snapshots on disk.
+  const existingManual = db.prepare(`
+    SELECT account_id, harness, pool_id, window_kind, resets_at_ms, observed_at_ms, machine_id
+    FROM quota_snapshots
+    WHERE source = 'manual'
+  `).all();
+  if (existingManual.length > 0) {
+    const seedMark = db.prepare(`
+      INSERT OR IGNORE INTO manual_quota_marks (
+        mark_key, account_id, harness, pool_id, window_kind, resets_at_ms, exhausted, updated_ms, machine_id
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `);
+    for (const row of existingManual) {
+      const kind = row.window_kind === "5h" ? "5h" : "7d";
+      const pool = String(row.pool_id || "default").trim() || "default";
+      const key = manualQuotaMarkKey(row.account_id, pool, kind, row.resets_at_ms);
+      seedMark.run(
+        key,
+        row.account_id,
+        row.harness,
+        pool,
+        kind,
+        nonNegInt(row.resets_at_ms),
+        nonNegInt(row.observed_at_ms) || Date.now(),
+        String(row.machine_id || ""),
+      );
     }
   }
 }
@@ -637,6 +681,106 @@ export function createEventWriter(db) {
 // the reported reset time did not change.
 export const RESET_DROP_PCT = 5;
 
+export function quotaResetBucket(windowKind, resetsAtMs) {
+  return Math.round(nonNegInt(resetsAtMs) / (windowKind === "7d" ? 3600_000 : 300_000));
+}
+
+export function manualQuotaMarkKey(accountId, poolId, windowKind, resetsAtMs) {
+  const acc = String(accountId || "").trim();
+  const pool = String(poolId || "default").trim() || "default";
+  const kind = windowKind === "5h" ? "5h" : "7d";
+  return `${acc}:${pool}:${kind}:${quotaResetBucket(kind, resetsAtMs)}`;
+}
+
+export function listManualQuotaMarks(db) {
+  return db.prepare(`
+    SELECT mark_key, account_id, harness, pool_id, window_kind, resets_at_ms, exhausted, updated_ms, machine_id
+    FROM manual_quota_marks
+    ORDER BY mark_key ASC
+  `).all();
+}
+
+export function applyManualQuotaMark(db, mark) {
+  const acc = String(mark?.accountId || "").trim();
+  const h = String(mark?.harness || "").trim();
+  const pool = String(mark?.poolId || "default").trim() || "default";
+  const kind = mark?.windowKind === "5h" ? "5h" : "7d";
+  const endMs = nonNegInt(mark?.resetsAtMs);
+  const updatedMs = nonNegInt(mark?.updatedMs);
+  if (!acc || !h || endMs <= 0 || updatedMs <= 0) return { applied: false };
+
+  const exhausted = Boolean(mark?.exhausted);
+  const machineId = String(mark?.machineId || "").trim();
+  const jitterMs = kind === "7d" ? 30 * 60 * 1000 : 5 * 60 * 1000;
+  const key = manualQuotaMarkKey(acc, pool, kind, endMs);
+
+  const nearRows = db.prepare(`
+    SELECT mark_key, updated_ms, exhausted
+    FROM manual_quota_marks
+    WHERE mark_key = ?
+       OR (account_id = ? AND pool_id = ? AND window_kind = ? AND resets_at_ms BETWEEN ? AND ?)
+  `).all(key, acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
+
+  let newestLocal = null;
+  for (const r of nearRows) {
+    if (!newestLocal || r.updated_ms > newestLocal.updated_ms) newestLocal = r;
+  }
+  if (newestLocal && newestLocal.updated_ms >= updatedMs) {
+    return { applied: false };
+  }
+
+  for (const r of nearRows) {
+    if (r.mark_key !== key) {
+      db.prepare("DELETE FROM manual_quota_marks WHERE mark_key = ?").run(r.mark_key);
+    }
+  }
+  db.prepare(`
+    INSERT INTO manual_quota_marks (
+      mark_key, account_id, harness, pool_id, window_kind, resets_at_ms, exhausted, updated_ms, machine_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(mark_key) DO UPDATE SET
+      harness = excluded.harness,
+      resets_at_ms = excluded.resets_at_ms,
+      exhausted = excluded.exhausted,
+      updated_ms = excluded.updated_ms,
+      machine_id = excluded.machine_id
+  `).run(key, acc, h, pool, kind, endMs, exhausted ? 1 : 0, updatedMs, machineId);
+
+  db.prepare(`
+    DELETE FROM quota_snapshots
+    WHERE account_id = ?
+      AND pool_id = ?
+      AND window_kind = ?
+      AND source = 'manual'
+      AND resets_at_ms BETWEEN ? AND ?
+  `).run(acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
+
+  if (exhausted) {
+    const windowId = `manual:${pool}:${kind}`;
+    const bucket = quotaResetBucket(kind, endMs);
+    const snapshotId = `${acc}:${windowId}:${bucket}`;
+    db.prepare(`
+      INSERT INTO quota_snapshots (
+        snapshot_id, account_id, harness, pool_id, window_kind, window_id,
+        duration_sec, resets_at_ms, observed_at_ms, used_percent, latest_percent,
+        exhausted, plan, source, machine_id, started_at_ms, ended_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 100, 100, 1, '', 'manual', ?, 0, 0)
+      ON CONFLICT(snapshot_id) DO UPDATE SET
+        resets_at_ms = excluded.resets_at_ms,
+        observed_at_ms = excluded.observed_at_ms,
+        used_percent = 100,
+        latest_percent = 100,
+        exhausted = 1,
+        source = 'manual',
+        machine_id = excluded.machine_id,
+        started_at_ms = 0,
+        ended_at_ms = 0
+    `).run(snapshotId, acc, h, pool, kind, windowId, kind === "7d" ? 7 * 86400 : 5 * 3600, endMs, endMs, machineId);
+  }
+  const changedEffect = !newestLocal || Boolean(newestLocal.exhausted) !== exhausted;
+  return { applied: true, changed: changedEffect, exhausted, markKey: key };
+}
+
 export function createQuotaWriter(db) {
   const findNearStmt = db.prepare(`
     SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, plan, source, ended_at_ms
@@ -644,6 +788,8 @@ export function createQuotaWriter(db) {
     WHERE account_id = ?
       AND window_id = ?
       AND resets_at_ms BETWEEN ? AND ?
+      AND snapshot_id NOT LIKE 'sync:%'
+      AND source != 'manual'
     ORDER BY ABS(resets_at_ms - ?) ASC, ended_at_ms = 0 DESC, observed_at_ms DESC
     LIMIT 1
   `);
@@ -653,6 +799,8 @@ export function createQuotaWriter(db) {
     SELECT snapshot_id, resets_at_ms, observed_at_ms, used_percent, latest_percent, exhausted, started_at_ms
     FROM quota_snapshots
     WHERE account_id = ? AND window_id = ? AND ended_at_ms = 0
+      AND snapshot_id NOT LIKE 'sync:%'
+      AND source != 'manual'
     ORDER BY observed_at_ms DESC
     LIMIT 1
   `);
@@ -666,6 +814,8 @@ export function createQuotaWriter(db) {
     WHERE account_id = ?
       AND window_id = ?
       AND snapshot_id != ?
+      AND snapshot_id NOT LIKE 'sync:%'
+      AND source != 'manual'
       AND started_at_ms = ?
       AND used_percent = 0
       AND exhausted = 0
@@ -817,7 +967,7 @@ export function createQuotaWriter(db) {
     return { recorded: true, updated: false, snapshotId, reset: startedAtMs > 0 };
   }
 
-  function setManualExhausted({ accountId, harness, poolId = "default", windowKind = "7d", resetsAtMs, exhausted = true, machineId = "" } = {}) {
+  function setManualExhausted({ accountId, harness, poolId = "default", windowKind = "7d", resetsAtMs, exhausted = true, machineId = "", updatedMs = Date.now() } = {}) {
     const acc = String(accountId || "").trim();
     const h = String(harness || "").trim();
     const pool = String(poolId || "default").trim() || "default";
@@ -825,26 +975,62 @@ export function createQuotaWriter(db) {
     const endMs = nonNegInt(resetsAtMs);
     if (!acc || !h || endMs <= 0) return { changed: false };
     const jitterMs = kind === "7d" ? 30 * 60 * 1000 : 5 * 60 * 1000;
+    const key = manualQuotaMarkKey(acc, pool, kind, endMs);
+    const tsUpdatedMs = nonNegInt(updatedMs) || Date.now();
+
+    const nearMarks = db.prepare(`
+      SELECT mark_key, updated_ms
+      FROM manual_quota_marks
+      WHERE mark_key = ?
+         OR (account_id = ? AND pool_id = ? AND window_kind = ? AND resets_at_ms BETWEEN ? AND ?)
+    `).all(key, acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
+    // Ensure a local manual toggle always advances past any previous timestamp.
+    const maxPrev = nearMarks.reduce((m, r) => Math.max(m, Number(r.updated_ms) || 0), 0);
+    const finalUpdatedMs = Math.max(tsUpdatedMs, maxPrev + 1);
+    for (const r of nearMarks) {
+      if (r.mark_key !== key) {
+        db.prepare("DELETE FROM manual_quota_marks WHERE mark_key = ?").run(r.mark_key);
+      }
+    }
+    db.prepare(`
+      INSERT INTO manual_quota_marks (
+        mark_key, account_id, harness, pool_id, window_kind, resets_at_ms, exhausted, updated_ms, machine_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(mark_key) DO UPDATE SET
+        harness = excluded.harness,
+        resets_at_ms = excluded.resets_at_ms,
+        exhausted = excluded.exhausted,
+        updated_ms = excluded.updated_ms,
+        machine_id = excluded.machine_id
+    `).run(key, acc, h, pool, kind, endMs, exhausted ? 1 : 0, finalUpdatedMs, String(machineId || "").trim());
+
     if (!exhausted) {
       const info = deleteManualStmt.run(acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
-      return { changed: Number(info.changes) > 0, exhausted: false };
+      return { changed: Number(info.changes) > 0, exhausted: false, markKey: key };
     }
+    deleteManualStmt.run(acc, pool, kind, endMs - jitterMs, endMs + jitterMs);
     const windowId = `manual:${pool}:${kind}`;
-    const res = record({
-      accountId: acc,
-      harness: h,
-      poolId: pool,
-      windowKind: kind,
+    const bucket = quotaResetBucket(kind, endMs);
+    const snapshotId = `${acc}:${windowId}:${bucket}`;
+    insertStmt.run(
+      snapshotId,
+      acc,
+      h,
+      pool,
+      kind,
       windowId,
-      durationSec: kind === "7d" ? 7 * 86400 : 5 * 3600,
-      resetsAtMs: endMs,
-      observedAtMs: endMs,
-      usedPercent: 100,
-      exhausted: true,
-      source: "manual",
-      machineId,
-    });
-    return { changed: Boolean(res.recorded), exhausted: true, snapshotId: res.snapshotId };
+      kind === "7d" ? 7 * 86400 : 5 * 3600,
+      endMs,
+      endMs,
+      100,
+      100,
+      1,
+      "",
+      "manual",
+      String(machineId || "").trim(),
+      0,
+    );
+    return { changed: true, exhausted: true, snapshotId, markKey: key };
   }
 
   return { record, setManualExhausted };

@@ -108,6 +108,7 @@ import {
   readWebdavSyncConfig,
   runWebdavSync,
   setManualExhaustedCycle,
+  syncSharedStatsSettings,
   writeProviderKey,
   writeWebdavSyncConfig,
 } from "../limits/io/helpers.js";
@@ -717,6 +718,7 @@ export default class StatsController {
     const section = p?.section === "providers" || p?.section === "api" ? "subscriptions" : p?.section;
     this.settingsSection = ["general", "subscriptions", "sync", "advanced"].includes(section) ? section : "general";
     this.seenNavSeq = shared(KEY_NAV)?.seq ?? 0;
+    this.seenSyncAt = syncStatusState()?.at ?? 0;
     this.providerCatalog = providersFor(p);
     this.apiPopover = null;
     this.apiDraft = null;
@@ -2453,6 +2455,7 @@ export default class StatsController {
         this.applySnapshot(payload, saveCx, { remoteSettingsGeneration, remoteRequest });
         const s = tr(this.lang());
         this.saveMessage = draftUnchanged ? s("configSaved") : s("configSavedUnsaved");
+        if (!checking()) syncSharedStatsSettings().catch(() => {});
       } catch (error) {
         this.saveError = sanitizeError(error);
       }
@@ -2831,7 +2834,10 @@ export default class StatsController {
       const result = await runWebdavSync({ force: true });
       this.syncBusy = false;
       if (this.closed) return;
-      setShared(KEY_SYNC_STATUS, { ...result, at: Date.now() });
+      const at = Date.now();
+      this.seenSyncAt = at;
+      setShared(KEY_SYNC_STATUS, { ...result, at });
+      if (result?.zone) this.takeZone(result.zone);
       if (result?.ok) {
         setShared(KEY_REFRESH, Date.now());
         this.refreshAll(later);
@@ -2901,6 +2907,27 @@ export default class StatsController {
       const first = this.seenZoneKey === undefined;
       this.seenZoneKey = zoneKey(zone);
       if (!first && this.snapshot) this.refreshAll(cx);
+    }
+    const syncSt = syncStatusState();
+    if (syncSt?.at && syncSt.at !== this.seenSyncAt) {
+      this.seenSyncAt = syncSt.at;
+      const pulledChanges = syncSt.ok && (
+        syncSt.insertedCalls > 0
+        || syncSt.mergedRollups > 0
+        || syncSt.pulledShards > 0
+        || syncSt.rehydratedEvents > 0
+        || syncSt.removedPeers > 0
+        || syncSt.mergedQuotas > 0
+        || syncSt.rehydratedQuotas > 0
+        || syncSt.manualMarksChanged
+        || syncSt.settingsChanged
+        || syncSt.timeZoneChanged
+      );
+      if (pulledChanges && this.snapshot && !this.busy()) {
+        cx.spawn(async (later) => {
+          if (!this.closed && !this.busy()) this.refreshAll(later);
+        });
+      }
     }
     const nav = shared(KEY_NAV);
     if (nav?.seq && nav.seq !== this.seenNavSeq) {
