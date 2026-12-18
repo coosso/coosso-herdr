@@ -81,7 +81,10 @@ function row(id, windows, now, remaining, prefs) {
   const fiveWin = pick(windows, FIVE_HOURS_S, "5h");
   const weekWin = pick(windows, WEEK_S, "wk");
   const shown = (w) => !prefs || !w || isWindowShown(prefs, id, w.id, w.offBarByDefault === true);
-  const fiveHidden = Boolean(fiveWin && !shown(fiveWin));
+  // Codex lists every window its plan has: a week without a 5-hour window (Pro)
+  // means there is none, not that its reading is missing.
+  const weekOnly = id === "codex" && Boolean(weekWin) && !fiveWin;
+  const fiveHidden = weekOnly || Boolean(fiveWin && !shown(fiveWin));
   const weekHidden = Boolean(weekWin && !shown(weekWin));
   // If every window present in this group was explicitly unchecked, drop the group.
   if (prefs && windows.length > 0 && (!fiveWin || fiveHidden) && (!weekWin || weekHidden)) return null;

@@ -15,7 +15,7 @@ export const SEVEN_DAY_MS = 7 * 86400 * 1000;
 export const MIN_ESTIMATOR_REQUESTS = 15;
 export const MIN_ESTIMATOR_TOKENS = 100_000;
 // Cycles below this peak are too noisy to extrapolate; above it, shrinkage toward the
-// account's calibrated budget (SHRINKAGE_PRIOR_PCT) absorbs the remaining error.
+// plan's calibrated budget (SHRINKAGE_PRIOR_PCT) absorbs the remaining error.
 export const MIN_7D_ANALYSIS_PCT = 30;
 const SHRINKAGE_PRIOR_PCT = 20;
 const RECENCY_HALF_LIFE_DAYS = 45;
@@ -655,6 +655,17 @@ function buildWindowsForSpan(poolEvents, poolSnapshots, windowKind, nowMs) {
   return windows;
 }
 
+// Flags the weeks whose plan has no 5-hour window. Codex names every window of
+// the plan in each reading, so a week it read without ever naming a 5-hour one
+// has none (Pro). Other providers may leave an idle 5-hour window out.
+function markWeeklyOnly(windows7d, snapshots) {
+  const fiveHourReadings = snapshots.filter((s) => s.windowKind === "5h").map((s) => Number(s.observedAtMs));
+  for (const w of windows7d) {
+    w.weeklyOnly = w.telemetry === "measured" && w.source !== "manual"
+      && !fiveHourReadings.some((at) => at >= w.startMs && at <= w.endMs);
+  }
+}
+
 function weightedMedian(pairs) {
   if (!pairs.length) return 0;
   if (pairs.length <= 2) {
@@ -759,11 +770,12 @@ function applyCycleEstimates(windows, cal, { requireMinPercent = 0 } = {}) {
         units: blendedUnits,
         exact: false,
       };
-    } else if (cal.calibrated && actUnits > 0) {
-      const estPct = Math.min(100, (actUnits / cal.fullUnits) * 100);
+    } else if ((cal.calibrated || cal.roughUnits > 0) && actUnits > 0) {
+      const budget = cal.calibrated ? cal.fullUnits : cal.roughUnits;
+      const estPct = Math.min(100, (actUnits / budget) * 100);
       w.estimatedPercent = estPct;
-      const isLikelyFull = estPct >= 98;
-      const targetUnits = isLikelyFull ? actUnits : Math.max(actUnits, cal.fullUnits);
+      const isLikelyFull = cal.calibrated && estPct >= 98;
+      const targetUnits = isLikelyFull ? actUnits : Math.max(actUnits, budget);
       const tokPerUnit = actTok / actUnits;
       const ncPerUnit = actNC / actUnits;
       w.estimatedFull = {
@@ -772,11 +784,66 @@ function applyCycleEstimates(windows, cal, { requireMinPercent = 0 } = {}) {
         cost: isLikelyFull ? w.actual.cost : Math.max(w.actual.cost, targetUnits),
         units: targetUnits,
         exact: isLikelyFull,
+        rough: !cal.calibrated,
       };
     } else {
       w.estimatedFull = null;
     }
   }
+}
+
+// A plan lasts until a reading names another; weeks before the first reading are
+// taken to be on the first plan named. `windows` are newest first.
+function fillPlans(windows) {
+  let plan = "";
+  for (const w of windows.toReversed()) {
+    w.plan = w.plan || plan;
+    plan = w.plan;
+  }
+  for (const w of windows) {
+    w.plan = w.plan || plan;
+    plan = w.plan;
+  }
+}
+
+// What a full week holds going by these weeks' percentages, however low.
+function roughBudget(windows) {
+  let units = 0;
+  let percent = 0;
+  for (const w of windows) {
+    const used = (w.calBase ?? w.actual).weightedUnits;
+    if (w.telemetry !== "measured" || !(w.peakPercent > 0) || !(used > 0)) continue;
+    units += used;
+    percent += w.peakPercent;
+  }
+  return percent > 0 ? units / (percent / 100) : 0;
+}
+
+/**
+ * Calibrates each plan on its own weeks, as a quota belongs to a plan, and
+ * estimates every week from its plan's: `planFull` is the plan's calibrated full
+ * week. Right after a plan change there is none, the old plan's says nothing about
+ * the new one, and on a larger plan 30% can take weeks to reach, so the new plan's
+ * readings so far give a rough one. Returns the newest week's calibration.
+ */
+function calibrateWeeks(windows7d, nowMs) {
+  fillPlans(windows7d);
+  const plans = Map.groupBy(windows7d, (w) => w.plan);
+  const cals = new Map();
+  for (const [plan, weeks] of plans) {
+    cals.set(plan, calibrateSpanBudget(weeks, nowMs, { minPercent: MIN_7D_ANALYSIS_PCT }));
+  }
+  const changedPlan = [...cals.values()].some((cal) => cal.calibrated);
+  for (const [plan, weeks] of plans) {
+    const cal = cals.get(plan);
+    if (!cal.calibrated && changedPlan) cal.roughUnits = roughBudget(weeks);
+    applyCycleEstimates(weeks, cal, { requireMinPercent: MIN_7D_ANALYSIS_PCT });
+    const planFull = cal.calibrated
+      ? { units: cal.fullUnits, tokens: cal.fullTokens, nonCacheTokens: cal.fullNonCache }
+      : null;
+    for (const w of weeks) w.planFull = planFull;
+  }
+  return cals.get(windows7d[0]?.plan) ?? emptyCalibration();
 }
 
 function buildPoolModelEfforts(poolEvents, cal5h, cal7d) {
@@ -899,7 +966,8 @@ function applyBaselineRates(w7, baseline, accountModelData, budget7dUnits, budge
   }
 }
 
-function enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData, baseline = null, accountModelData = poolModelData) {
+function enrich7dWindow(w7, windows5hAll, poolCal5h, poolModelData, baseline = null, accountModelData = poolModelData) {
+  const cal5h = w7.weeklyOnly ? emptyCalibration() : poolCal5h;
   let cycleCount = 0;
   let exhaustedCount = 0;
   let peakTokens = 0;
@@ -956,7 +1024,7 @@ function enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData, baseline 
   };
 
   // Concept #2: Primary Model × Effort Benchmark calibrated on this 7d's observed IO/cache.
-  const budget7dUnits = w7.estimatedFull?.units ?? (cal7d.calibrated ? cal7d.fullUnits : null);
+  const budget7dUnits = w7.estimatedFull?.units ?? w7.planFull?.units ?? null;
   const budget5hUnits = cal5h.calibrated ? cal5h.fullUnits : null;
 
   const winModels = (w7.models ?? []).filter((m) => m.tokens > 0 && m.weightedUnits > 0);
@@ -1608,11 +1676,15 @@ function buildAggregateView(mode, cycles, {
     ? (avgUnits / avgReqs) / baseline.unitsPerReq
     : null;
 
-  const peakPercent = mode === "avg_full"
-    ? 100
-    : (estimatedFull?.tokens > 0
-      ? Math.min(100, Math.round((avgTok / estimatedFull.tokens) * 100))
-      : (pctCount > 0 ? Math.round(sumPct / pctCount) : null));
+  // Across plans an average of tokens has no one quota to compare with: average
+  // each cycle's share of its own plan's instead.
+  const shares = new Set(cycles.map((w) => w.plan)).size > 1
+    ? cycles.filter((w) => w.estimatedFull?.tokens > 0).map((w) => Math.min(1, w.actual.tokens / w.estimatedFull.tokens))
+    : [];
+  let peakPercent = pctCount > 0 ? Math.round(sumPct / pctCount) : null;
+  if (mode === "avg_full") peakPercent = 100;
+  else if (shares.length > 0) peakPercent = Math.round((shares.reduce((sum, v) => sum + v, 0) / shares.length) * 100);
+  else if (estimatedFull?.tokens > 0) peakPercent = Math.min(100, Math.round((avgTok / estimatedFull.tokens) * 100));
 
   return {
     mode,
@@ -1692,7 +1764,7 @@ function buildSummaryViews(windows7dAll, windows5hAll, cal5h, cal7d, poolModelDa
   }
   for (const w of windows7dAll) {
     if (!w.fiveHourStats) {
-      enrich7dWindow(w, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+      enrich7dWindow(w, windows5hAll, cal5h, poolModelData, baseline, accountModelData);
     }
   }
 
@@ -1774,7 +1846,7 @@ function buildSummaryViews(windows7dAll, windows5hAll, cal5h, cal7d, poolModelDa
   return { peakFull, avgFull, avgActual };
 }
 
-function pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData) {
+function pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, poolModelData, baseline, accountModelData) {
   if (!Array.isArray(windows7dAll) || windows7dAll.length === 0) return null;
   const pickMax = (list) => [...list].sort(
     (a, b) => (b.actual.tokens - a.actual.tokens) || ((b.peakPercent ?? -1) - (a.peakPercent ?? -1)) || (b.endMs - a.endMs),
@@ -1802,7 +1874,7 @@ function pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelDa
   if (!chosen) return null;
 
   if (!chosen.fiveHourStats) {
-    enrich7dWindow(chosen, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+    enrich7dWindow(chosen, windows5hAll, cal5h, poolModelData, baseline, accountModelData);
   }
   const fh = chosen.fiveHourStats ?? {};
   return {
@@ -1897,6 +1969,7 @@ export function derivePlanUsage({
         defaultPool: base?.defaultPool ?? poolId,
         pools: new Set([base?.defaultPool ?? poolId]),
         plan: "",
+        planReadAtMs: 0,
       };
       discoveredAccounts.set(accountId, meta);
     }
@@ -1971,7 +2044,12 @@ export function derivePlanUsage({
     if (!accountId || poolId.startsWith("weekly_scoped:")) continue;
     if ((s.harness === "antigravity" || accountId.startsWith("agy")) && poolId === "3p") continue;
     const meta = ensureAccountMeta(accountId, String(s.harness || accountId), poolId);
-    if (s.plan && !meta.plan) meta.plan = String(s.plan);
+    // The newest reading names the plan, so an upgrade shows at once.
+    const readAtMs = Number(s.observedAtMs) || 0;
+    if (s.plan && readAtMs >= meta.planReadAtMs) {
+      meta.plan = String(s.plan);
+      meta.planReadAtMs = readAtMs;
+    }
     const apKey = `${accountId}::${poolId}`;
     let list = snapsByAccountPool.get(apKey);
     if (!list) {
@@ -2014,15 +2092,20 @@ export function derivePlanUsage({
         for (const ev of poolEvents) totalTokens += ev._tokens;
       }
 
-      const windows5hAll = buildWindowsForSpan(poolEvents, poolSnaps, "5h", nowMs);
       const windows7dAll = buildWindowsForSpan(poolEvents, poolSnaps, "7d", nowMs);
+      if (meta.providerGroup === "codex") markWeeklyOnly(windows7dAll, poolSnaps);
+      const weeklyOnly = windows7dAll.filter((w7) => w7.weeklyOnly);
+      const fiveHourEvents = weeklyOnly.length > 0
+        ? poolEvents.filter((ev) => !weeklyOnly.some((w7) => ev.tsMs >= w7.startMs && ev.tsMs < w7.endMs))
+        : poolEvents;
+      const windows5hAll = buildWindowsForSpan(fiveHourEvents, poolSnaps, "5h", nowMs);
 
       for (const w7 of windows7dAll) {
         w7.qualified = Boolean(w7.telemetry === "measured" && (w7.exhausted || (w7.peakPercent !== null && w7.peakPercent >= MIN_7D_ANALYSIS_PCT)));
       }
       const qualified7d = windows7dAll.filter((w7) => w7.qualified);
 
-      const cal7d = calibrateSpanBudget(windows7dAll, nowMs, { minPercent: MIN_7D_ANALYSIS_PCT });
+      const cal7d = calibrateWeeks(windows7dAll, nowMs);
       // 5h windows calibrate on their own: an account can fill 5h windows long before
       // any 7d cycle gets far enough.
       const cal5hStrict = calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 50 });
@@ -2031,7 +2114,6 @@ export function derivePlanUsage({
         : calibrateSpanBudget(windows5hAll, nowMs, { minPercent: 5 });
 
       applyCycleEstimates(windows5hAll, cal5h);
-      applyCycleEstimates(windows7dAll, cal7d, { requireMinPercent: MIN_7D_ANALYSIS_PCT });
 
       const qualifiedEvents = qualified7d.length > 0
         ? poolEvents.filter((ev) => qualified7d.some((w7) => ev.tsMs >= w7.startMs && ev.tsMs <= w7.endMs))
@@ -2046,13 +2128,13 @@ export function derivePlanUsage({
       // Every cycle is shown; only qualified ones calibrate the full-cycle budget.
       const visible7d = windows7dAll.slice(0, max7dWindows);
       for (const w7 of visible7d) {
-        enrich7dWindow(w7, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+        enrich7dWindow(w7, windows5hAll, cal5h, poolModelData, baseline, accountModelData);
       }
 
       const cycleStats = poolCycleStats(poolEvents, windows7dAll);
       const current5h = windows5hAll.find((w) => w.isCurrent) ?? windows5hAll[0] ?? null;
       const summaryViews = buildSummaryViews(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
-      const peakFullCycle = pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, cal7d, poolModelData, baseline, accountModelData);
+      const peakFullCycle = pickPeakFullCycle(windows7dAll, windows5hAll, cal5h, poolModelData, baseline, accountModelData);
       const modelMatrix = buildModelEffortMatrix(accountModelData, meta.providerGroup, cal7d, cal5h, baseline);
 
       pools[poolId] = {

@@ -23,6 +23,7 @@ sidebar footer height so their top borders form one continuous line, with a
 - **Limits** (left side): the active tab's agent icon (20px) and pinned
   providers, each with a two-line block (5-hour window on top, weekly below):
   percentage, 60×4px progress bar with time-passed tick, and time to reset.
+  Codex Pro has only a weekly quota, so its block is the weekly line alone.
   Green below 70%, amber from 70%, red from 90%. On tabs without an agent, the
   bar keeps showing the last active agent's limits.
 - **Stats** (right of a subtle vertical divider): 20px Stats chart icon with
@@ -90,7 +91,14 @@ sidebar footer height so their top borders form one continuous line, with a
       Band 1 spans full width with a direct-labeled 7-day cycle timeline
       (unified actual-token pills, diagonal-hatched full-capacity headroom,
       inline Y-axis dashed 7d calibration baseline, recorded `%` crowns, and
-      click-to-select cycle switching). Band 2 (`Usage breakdown`) pairs a left
+      click-to-select cycle switching). Under each bar: how many 5-hour windows
+      the cycle had, or its requests when its plan has none (Codex Pro), and the
+      cache hit rate. A quota belongs to a plan, so each plan calibrates on its own
+      cycles (30% used or more) and its baseline crosses only those. After a plan
+      change, until a cycle gets that far, the new plan's cycles show a rough
+      estimate from their percentage so far (`≈16亿`). The scale suits the plan most
+      cycles are on; a far larger plan's estimate runs off the top with a torn edge.
+      Band 2 (`Usage breakdown`) pairs a left
       3-card stat-tab stack (`Peak full`, `Avg full`, `Avg usage` — each
       highlighting its 7d tokens plus top model, thinking effort, and observed
       usage share `%`) with a full-height synchronized GPU
@@ -259,7 +267,8 @@ sidebar footer height so their top borders form one continuous line, with a
     from its header line; the choice is saved in prefs and survives restarts. Local data
     sources are one row each with their scan status dot. A click anywhere on
     the bar opens the Usage Monitor tab.
-    **Accounts** follow the signed-in agent and show its quota windows.
+    **Accounts** follow the signed-in agent and show its quota windows and its
+    plan, named as the agent itself names it (Codex `prolite` is `Pro 100`).
     Each account's flyout card adds a 2×2 figure block: subscription length
     in weeks (real time since its first recorded cycle, not the cycle count),
     all-time total, this cycle's tokens and the peak cycle. The three token
@@ -300,6 +309,11 @@ sidebar footer height so their top borders form one continuous line, with a
   the wheel passes through; they hide while the page scrolls. A test fails on
   any `.tooltip(` in the dashboard's files (the bottom bar, which doesn't
   scroll, and the account hover card, a window layer itself, keep theirs).
+- Codex replies with two window slots, `primary` and `secondary`. The week is
+  `secondary` on plans with a 5-hour window and `primary` on Pro, so go by the
+  window's length, never by its slot. Window ids (which saved choices and the
+  ledger's quota history are kept under) name the week `codex:secondary` on
+  every plan.
 - Switching a period, metric or mode re-runs `presenter.mjs prepare`. It keeps
   the ledger rows and plan usage in `data/usage-monitor/prepare-cache.v8`
   (rows keyed on the ledger's event count and last update, plan usage also on

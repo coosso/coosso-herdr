@@ -3,13 +3,24 @@ import { makeWindow, okReport, errorReport, toEpoch, jsonLines } from "../lib/re
 const RPC_SOURCE = "codex app-server";
 const DEFAULT_LIMIT = "codex";
 const RPC_REPLY_ID = 2;
-const LONG = { 300: "5-hour", 10080: "Weekly" };
-const SHORT = { 300: "5h", 10080: "wk" };
+const WEEK_MINS = 10080;
+const LONG = { 300: "5-hour", [WEEK_MINS]: "Weekly" };
+const SHORT = { 300: "5h", [WEEK_MINS]: "wk" };
 
-function slotWindows(limitId, limitName, slots) {
+// A limit's two windows, each with the slot its id is made of. Plans with a
+// 5-hour window send it as `primary` and the week as `secondary`; Pro has no
+// 5-hour window and sends the week as `primary`. Saved choices and quota
+// history are kept under the id, so the week is `secondary` on every plan.
+export function limitSlots({ primary = null, secondary = null }, minutesKey) {
+  return Number(primary?.[minutesKey]) === WEEK_MINS
+    ? [["primary", secondary], ["secondary", primary]]
+    : [["primary", primary], ["secondary", secondary]];
+}
+
+function limitWindows(limitId, limitName, limit) {
   const prefix = limitId === "codex" ? null : (limitName || limitId);
   const out = [];
-  for (const [slot, w] of slots) {
+  for (const [slot, w] of limitSlots(limit, "windowDurationMins")) {
     if (!w || w.usedPercent == null) continue;
     const mins = Number(w.windowDurationMins) || null;
     const short = SHORT[mins] ?? (mins ? `${Math.round(mins / 60)}h` : slot);
@@ -33,7 +44,7 @@ function fromRpc(result, now) {
   const ids = Object.keys(byId).sort(defaultLimitFirst);
   const windows = ids.flatMap((id) => {
     const r = byId[id];
-    return slotWindows(id, r.limitName, [["primary", r.primary], ["secondary", r.secondary]]);
+    return limitWindows(id, r.limitName, r);
   });
   const plan = result.rateLimits?.planType ?? byId[ids[0]]?.planType ?? null;
   return windows.length ? okReport(RPC_SOURCE, now, windows, plan) : errorReport(RPC_SOURCE, "No limits in Codex reply", now);
@@ -44,7 +55,7 @@ function failingWithLoggedSnapshot(snap, now) {
   const at = toEpoch(snap.timestamp);
   const r = snap.payload?.rate_limits ?? {};
   const camel = (w) => w && { usedPercent: w.used_percent, windowDurationMins: w.window_minutes, resetsAt: w.resets_at };
-  const windows = slotWindows(r.limit_id ?? "codex", r.limit_name, [["primary", camel(r.primary)], ["secondary", camel(r.secondary)]]);
+  const windows = limitWindows(r.limit_id ?? "codex", r.limit_name, { primary: camel(r.primary), secondary: camel(r.secondary) });
   if (at == null || !windows.length) return failed;
   return { ...failed, fallback: okReport("Codex session log", now, windows, r.plan_type ?? null, at) };
 }

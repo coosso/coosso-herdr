@@ -15,6 +15,7 @@ import {
   sessionMetadata,
   stepTimestamp,
 } from "../stats/core/antigravity.mjs";
+import { limitSlots } from "../limits/providers/codex.js";
 import { openCodeQueries, parseOpenCodeUsage } from "../stats/core/opencode.mjs";
 import { loadAccountResolver } from "./account-resolver.mjs";
 import { loadPricingIndex, providerOf } from "./pricing.mjs";
@@ -817,7 +818,7 @@ async function ingestCodexFile(filePath, info, ctx) {
         const rl = payload.rate_limits;
         const limitId = String(rl.limit_id || "codex").trim() || "codex";
         const plan = typeof rl.plan_type === "string" ? rl.plan_type : "";
-        for (const [slot, win] of [["primary", rl.primary], ["secondary", rl.secondary]]) {
+        for (const [slot, win] of limitSlots(rl, "window_minutes")) {
           if (!win || win.used_percent == null || !win.resets_at) continue;
           const mins = Number(win.window_minutes) || (slot === "secondary" ? 10080 : 300);
           const windowKind = mins >= 1440 ? "7d" : "5h";

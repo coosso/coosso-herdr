@@ -23,6 +23,8 @@ import { sharePct } from "./viz.js";
 import { effortColor, effortLabel, effortRank } from "../shared/effort.js";
 import { agentColor, modelColorMap } from "../shared/chart.js";
 import { MIN_7D_ANALYSIS_PCT, resolvePlanViewState } from "./plan-usage.js";
+import { baselineRuns, timelineMax } from "./plan-chart-math.js";
+import { planLabel } from "../limits/lib/format.js";
 import { formatTooltipNumber, modelDisplayName, tr } from "../shared/i18n.js";
 import "./hint.js"; // adds .hint(text) to elements
 
@@ -131,11 +133,19 @@ function buildPctRectPath(x0Pct, y0Pct, x1Pct, y1Pct) {
     .build();
 }
 
-function buildDashedHLinePath(yPct, dash = [5, 4], strokeWidth = 1.35) {
+// The torn top of a bar that runs off the scale, drawn left to right.
+function tornEdge(path, x0Pct, x1Pct, yPct, { teeth = 7, depth = 4 } = {}) {
+  const step = (x1Pct - x0Pct) / (teeth * 2);
+  let p = path;
+  for (let i = 0; i <= teeth * 2; i += 1) p = p.line_to(pctCoord(x0Pct + step * i), pctCoord(yPct + (i % 2 ? 0 : depth)));
+  return p;
+}
+
+function buildDashedHLinePath(yPct, x0Pct, x1Pct, dash = [5, 4], strokeWidth = 1.35) {
   return PathBuilder.stroke(strokeWidth)
     .dash_array(dash)
-    .move_to("0%", pctCoord(yPct))
-    .line_to("100%", pctCoord(yPct))
+    .move_to(pctCoord(x0Pct), pctCoord(yPct))
+    .line_to(pctCoord(x1Pct), pctCoord(yPct))
     .build();
 }
 
@@ -158,15 +168,19 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
   const { c, lang, includeCache, width = 960, onSelect7d } = ctx;
   const s = tr(lang);
   const accent = agentColor(account.harness);
-  const cal7d = pool.calibration?.["7d"] ?? {};
 
   const maxVisible = width >= 1020 ? 12 : (width >= 760 ? 9 : 7);
   const sliceCount = Math.min(windows7d.length, maxVisible);
+  const severalPlans = new Set(windows7d.slice(0, sliceCount).map((w) => w.plan)).size > 1;
+  const planName = (plan) => (severalPlans ? planLabel(account.harness, plan) : null);
   const bars = [];
   for (let i = sliceCount - 1; i >= 0; i -= 1) {
     const w = windows7d[i];
     const actual = pickTokens(w.actual, includeCache);
     const est = w.estimatedFull ? pickTokens(w.estimatedFull, includeCache) : null;
+    // A rough estimate shows two digits: a low percentage carries no more.
+    const rough = Boolean(w.estimatedFull?.rough);
+    const estText = rough ? `≈${formatCompact(Number(est.toPrecision(2)), lang)}` : null;
     const pct = w.exhausted ? 100 : w.peakPercent;
     const hit = trueCacheHitRate(w.actual);
     const fhCount = w.fiveHourStats?.cycleCount ?? 0;
@@ -180,8 +194,11 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
       key: `7d-${i}`,
       idx: i,
       selected: selectedIdx !== null && i === selectedIdx,
+      plan: w.plan,
       actual,
       est,
+      estText,
+      baseline: w.planFull ? pickTokens(w.planFull, includeCache) : null,
       exhausted: w.exhausted,
       qualified: Boolean(w.qualified),
       pct,
@@ -190,27 +207,34 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
       startShort: shortDate(w.startMs),
       subMeta,
       tip: [
-        `${rangeStr}${w.isCurrent ? ` (${s("planCurrentShort")})` : ""} · ${pct !== null ? `${Math.round(pct)}%` : s("planNotRecorded")}`,
+        [`${rangeStr}${w.isCurrent ? ` (${s("planCurrentShort")})` : ""}`, planName(w.plan), pct !== null ? `${Math.round(pct)}%` : s("planNotRecorded")].filter(Boolean).join(" · "),
         `${s("planActualShort")}: ${formatTooltipNumber(actual, lang)} ${s("unitTokens")} (${formatInt(w.actual.requests)} ${s("unitRequests")})`,
-        est !== null ? `${s("planEstCurrentMix")}: ${formatTooltipNumber(est, lang)} ${s("unitTokens")}${w.exhausted ? ` (${s("planExactEqualShort")})` : ""}` : `${s("planEstShort")}: ${s("planNoEstimate")}`,
+        est !== null ? `${s("planEstCurrentMix")}: ${estText ?? formatTooltipNumber(est, lang)} ${s("unitTokens")}${w.exhausted ? ` (${s("planExactEqualShort")})` : ""}` : `${s("planEstShort")}: ${s("planNoEstimate")}`,
+        ...(rough ? [s("planEstRough")] : []),
         `${s("cacheHit")} ${formatPctRate(hit)}${fhCount > 0 ? ` · ${s("planCyclesTriggeredShort").replace("{n}", formatInt(fhCount))}` : ""}${w.actual.cost > 0 ? ` · ${formatCost(w.actual.cost)}` : ""}`,
       ].join("\n"),
     });
   }
 
-  const refLineVal = cal7d.calibrated ? (includeCache ? cal7d.fullTokens : cal7d.fullNonCache) : null;
-  let maxY = Math.max(1, refLineVal ?? 0);
-  for (const b of bars) maxY = Math.max(maxY, b.actual, b.est ?? 0);
-  maxY *= 1.06;
+  const top = timelineMax(bars);
+  const maxY = top * 1.06;
 
   const valToY = (v) => Math.round(HERO_CHART_H - (Math.max(0, Math.min(maxY, v)) / maxY) * HERO_DRAW_H);
   const valToYPct = (v) => (valToY(v) / HERO_CHART_H) * 100;
 
-  const refY = refLineVal ? valToY(refLineVal) : null;
-  const refYPct = refLineVal ? valToYPct(refLineVal) : null;
-  const refPath = refYPct !== null ? buildDashedHLinePath(refYPct, [5, 4], 1.35) : null;
   const axisW = lang === "zh" ? 72 : 66;
   const n = bars.length;
+  // Each plan's baseline crosses its own weeks; its tag on the axis is named once,
+  // the newest plan's first where two would overlap.
+  const refs = baselineRuns(bars).filter((r) => r.value <= maxY).map((r) => ({
+    ...r,
+    y: valToY(r.value),
+    path: buildDashedHLinePath(valToYPct(r.value), (r.from / n) * 100, (r.to / n) * 100),
+  }));
+  const refTags = [];
+  for (const r of [...refs].reverse()) {
+    if (refTags.every((t) => t.plan !== r.plan && Math.abs(t.y - r.y) >= 18)) refTags.push(r);
+  }
   const gap = n >= 10 ? 6 : (n >= 6 ? 10 : 14);
   const wideCols = (width - 160) / Math.max(1, n) >= 96;
   const barInsetPct = n >= 9 ? 14 : (n >= 5 ? 18 : 24);
@@ -246,7 +270,7 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
           .child(h_flex().items_center().gap(4)
             .child(div().size(7).rounded(2).bg(tint(EST_COLOR, "30")).border_1().border_color(EST_COLOR))
             .child(mutedText(s("planHeadroomLegend"), c, T.label)))
-          .when(Boolean(refLineVal), (el) => el.child(h_flex().items_center().gap(4)
+          .when(refs.length > 0, (el) => el.child(h_flex().items_center().gap(4)
             .child(div().w(10).h(1.5).bg(EST_COLOR))
             .child(mutedText(s("planRefShort"), c, T.label))))
           .child(mutedText(`· ${includeCache ? s("cacheIncluded") : s("cacheExcluded")}`, c, T.label))
@@ -260,33 +284,32 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
             // Y-axis with direct inline baseline callout tag
             .child(div().w(axisW).flex_none().h(HERO_CHART_H).relative()
               .children(yTicks
-                .filter((tk) => refY === null || Math.abs(tk.y - refY) >= 16)
+                .filter((tk) => refTags.every((t) => Math.abs(tk.y - t.y) >= 16))
                 .map((tk) => div().absolute().top(Math.max(0, Math.min(HERO_CHART_H - 12, tk.y - 6))).right(6)
                   .text_size(9).text_color(c.dim).whitespace_nowrap()
                   .child(tk.label)))
-              .when(refY !== null, (el) => el.child(
-                div().absolute().top(Math.max(0, Math.min(HERO_CHART_H - 18, refY - 9))).right(4)
+              .children(refTags.map((t) => (
+                div().absolute().top(Math.max(0, Math.min(HERO_CHART_H - 18, t.y - 9))).right(4)
                   .px(5).py(1).rounded(4)
                   .bg(tint(EST_COLOR, "24")).border_1().border_color(tint(EST_COLOR, "78"))
                   .text_size(9).font_semibold().text_color(EST_COLOR).whitespace_nowrap()
-                  .hint(`${s("planRefBaseline7d")}: ${formatTooltipNumber(refLineVal, lang)} ${s("unitTokens")}`)
-                  .child(`${s("planRefShort")} ${formatCompact(refLineVal, lang)}`),
-              )))
+                  .hint(`${[planName(t.plan), s("planRefBaseline7d")].filter(Boolean).join(" · ")}: ${formatTooltipNumber(t.value, lang)} ${s("unitTokens")}`)
+                  .child(`${s("planRefShort")} ${formatCompact(t.value, lang)}`)
+              ))))
             // Plot Canvas
             .child(div().flex_1().min_w(0).h(HERO_CHART_H).relative()
               .child(div().absolute().top(HERO_TOP_PAD).left(0).w_full().h(1).bg(c.border).opacity(0.28))
               .child(div().absolute().top(HERO_TOP_PAD + Math.round(HERO_DRAW_H / 2)).left(0).w_full().h(1).bg(c.border).opacity(0.28))
               .child(div().absolute().bottom(0).left(0).w_full().h(1).bg(c.border))
-              .when(Boolean(refPath), (p) => p.child(
-                window.paint_path(refPath, EST_COLOR).absolute().top(0).left(0).size_full(),
-              ))
+              .children(refs.map((r) => window.paint_path(r.path, EST_COLOR).absolute().top(0).left(0).size_full()))
               .child(h_flex().absolute().top(0).left(0).size_full().gap(gap).px(4)
                 .children(bars.map((b) => {
                   const actY = valToY(b.actual);
                   const actH = HERO_CHART_H - actY;
                   const actYPct = (actY / HERO_CHART_H) * 100;
                   const estTarget = b.est !== null ? Math.max(b.actual, b.est) : b.actual;
-                  const estY = valToY(estTarget);
+                  const runsOff = estTarget > maxY;
+                  const estY = valToY(runsOff ? top : estTarget);
                   const estYPct = (estY / HERO_CHART_H) * 100;
                   const showHatch = !b.exhausted && b.est !== null && (actY - estY) >= 4;
                   const barClr = b.exhausted ? c.destructive : accent;
@@ -294,8 +317,16 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
                   const x1 = 100 - barInsetPct;
                   const actPath = actH >= 1 ? buildPctRectPath(x0, actYPct, x1, 100) : null;
                   const actRim = actH >= 2 ? buildPctRectPath(x0, actYPct, x1, Math.min(100, actYPct + 1.2)) : null;
-                  const hatchPath = showHatch ? buildPctRectPath(x0, estYPct, x1, actYPct) : null;
-                  const capLine = showHatch ? buildPctRectPath(x0, estYPct, x1, Math.min(100, estYPct + 1.4)) : null;
+                  let hatchPath = null;
+                  let capLine = null;
+                  if (showHatch && runsOff) {
+                    hatchPath = tornEdge(PathBuilder.fill().move_to(pctCoord(x0), pctCoord(actYPct)), x0, x1, estYPct)
+                      .line_to(pctCoord(x1), pctCoord(actYPct)).close().build();
+                    capLine = tornEdge(PathBuilder.stroke(1.35).move_to(pctCoord(x0), pctCoord(estYPct + 4)), x0, x1, estYPct).build();
+                  } else if (showHatch) {
+                    hatchPath = buildPctRectPath(x0, estYPct, x1, actYPct);
+                    capLine = buildPctRectPath(x0, estYPct, x1, Math.min(100, estYPct + 1.4));
+                  }
 
                   const topY = showHatch ? estY : actY;
                   const hasPct = b.pct !== null;
@@ -347,7 +378,7 @@ function fullWidthCyclesCard(account, pool, windows7d, selectedIdx, defaultCurre
                         .when(showEstCrown, (col) => col.child(
                           div().max_w_full().px(4).rounded(3).bg(c.card)
                             .text_center().truncate().text_size(9).font_medium().text_color(EST_COLOR)
-                            .child(formatCompact(b.est, lang)),
+                            .child(b.estText ?? formatCompact(b.est, lang)),
                         )),
                     ))
                     .child(

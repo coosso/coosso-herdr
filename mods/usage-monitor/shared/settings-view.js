@@ -24,7 +24,7 @@ import { API_QUOTA_GROUPS, isApiQuota } from "../limits/lib/quota-groups.js";
 import { apiVendorOf, defaultApiAccounts } from "../limits/lib/api-accounts.js";
 import { shared } from "herdr";
 import { KEY_ZONE } from "./zone.js";
-import { ago } from "../limits/lib/format.js";
+import { ago, planLabel } from "../limits/lib/format.js";
 import { LANGUAGES, localizeLimitStatus, localizeWindowLabel, tr } from "./i18n.js";
 import "../stats/hint.js"; // adds .hint(text) to elements
 
@@ -101,9 +101,7 @@ function statusPill(row, state, s, c) {
       .text_color(row.dim ? c.dim : c.destructive)
       .child(row.reason);
   }
-  const plan = state?.report?.status === "ok" && state.report.plan
-    ? state.report.plan.charAt(0).toUpperCase() + state.report.plan.slice(1)
-    : null;
+  const plan = state?.report?.status === "ok" ? planLabel(row.provider.id, state.report.plan) : null;
   if (plan) {
     return div().px(7).py(2).rounded_full().text_size(10).font_medium()
       .bg(c.card).border_1().border_color(c.border).text_color(c.mutedForeground)

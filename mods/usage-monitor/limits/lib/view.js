@@ -1,4 +1,4 @@
-import { timeLeft, level, pace, ago, tokens } from "./format.js";
+import { timeLeft, level, pace, ago, planLabel, tokens } from "./format.js";
 import { isAlwaysShown, isShown, isWindowShown, inPanel, isFolded, spendOnBar, effectivePrefs } from "./prefs.js";
 import { PROVIDERS } from "../providers/index.js";
 import { isApiQuota } from "./quota-groups.js";
@@ -36,8 +36,6 @@ export function segmentView(w, now) {
     expired: false,
   };
 }
-
-const capitalized = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const VERDICT = { "on pace": "you're on pace", ahead: "you're using it up too fast", under: "you have room to spare" };
 
@@ -127,7 +125,7 @@ function foldedLabel(name, plan, w) {
   return FOLDED_LABEL_CHAR_W * w.long.length <= FOLDED_ROOM_W - header ? w.long : w.short;
 }
 
-const planOf = (report) => (report?.status === "ok" && report.plan ? capitalized(report.plan) : null);
+const planOf = (p, report) => (report?.status === "ok" ? planLabel(p.id, report.plan) : null);
 
 export function hasMultiAccountSwitcher(g) {
   return Array.isArray(g?.accounts)
@@ -183,7 +181,7 @@ function limitsGroup(p, st, now, prefs) {
   const windows = allWindows.filter((w) => isWindowShown(prefs, p.id, w.id, w.offBarByDefault === true));
   const remaining = prefs.showRemaining === true;
   const closest = tightest(windows, now);
-  const plan = planOf(report);
+  const plan = planOf(p, report);
   const accounts = report ? accountViews(p, source, st, now, prefs, remaining) : null;
   return {
     providerId: p.id, name: p.name, icon: p.icon,

@@ -19,6 +19,14 @@ export function tokens(n) {
   return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
+// Codex reports its plans by id; these are the names it shows for them itself.
+const CODEX_PLANS = { prolite: "Pro 100", pro: "Pro 200", promax: "Pro 500" };
+
+export function planLabel(providerId, plan) {
+  if (!plan) return null;
+  return (providerId === "codex" && CODEX_PLANS[plan]) || plan.charAt(0).toUpperCase() + plan.slice(1);
+}
+
 export function level(percent) {
   if (percent >= HOT) return "hot";
   if (percent >= WARN) return "warn";

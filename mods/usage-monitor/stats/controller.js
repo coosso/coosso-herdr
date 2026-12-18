@@ -84,7 +84,7 @@ import { formatTooltipNumber, localizeLimitStatus, modelDisplayName, rangeLabel,
 import { renderUnifiedSettings } from "../shared/settings-view.js";
 import { providersFor } from "../limits/providers/index.js";
 import { effectivePrefs, isFolded } from "../limits/lib/prefs.js";
-import { ago } from "../limits/lib/format.js";
+import { ago, planLabel } from "../limits/lib/format.js";
 import { cardModel } from "../limits/lib/view.js";
 import { summarizePlanAccounts } from "../limits/lib/account-cycle.js";
 import { isApiQuota, quotaSections } from "../limits/lib/quota-groups.js";
@@ -3941,20 +3941,24 @@ export default class StatsController {
     };
 
     const selectedPool = selected ? (selected.pools?.[selected.defaultPool] ?? null) : null;
-    const qualCount = selectedPool?.qualified7dCount ?? 0;
-    const hasQual = Boolean(selectedPool?.hasQualified7d);
+    // Samples of the plan the account is on now, by name once it has had another.
+    const samplesText = (a) => {
+      const pool = a.pools?.[a.defaultPool];
+      const n = pool?.calibration?.["7d"]?.sampleCount ?? 0;
+      const plans = new Set((pool?.windows7d ?? []).map((w) => w.plan));
+      return [
+        plans.size > 1 ? planLabel(a.harness, pool.windows7d[0].plan) : null,
+        n > 0 ? s("planQualBadge").replace("{n}", formatInt(n)) : s("planQualNoneBadge"),
+      ].filter(Boolean).join(" · ");
+    };
+    const hasQual = (selectedPool?.calibration?.["7d"]?.sampleCount ?? 0) > 0;
     const qualColor = hasQual ? c.done : c.mutedForeground;
-    const qualText = hasQual
-      ? s("planQualBadge").replace("{n}", formatInt(qualCount))
-      : s("planQualNoneBadge");
 
     const accountItems = accounts.map((a) => {
-      const p = a.pools?.[a.defaultPool];
-      const qn = p?.qualified7dCount ?? 0;
       const tipParts = [
         a.email ? `${a.name} (${a.email})` : (a.accountLabel ? `${a.name} · ${a.accountLabel}` : a.name),
-        a.plan ? a.plan.toUpperCase() : null,
-        qn > 0 ? s("planQualBadge").replace("{n}", formatInt(qn)) : s("planQualNoneBadge"),
+        planLabel(a.harness, a.plan)?.toUpperCase(),
+        samplesText(a),
       ].filter(Boolean);
       return {
         key: a.id,
@@ -3977,7 +3981,7 @@ export default class StatsController {
         .when(Boolean(selected?.plan), (el) => el.child(
           div().px(7).py(2).rounded_full().bg(c.secondary).border_1().border_color(c.border)
             .text_size(T.label).font_semibold().text_color(c.mutedForeground)
-            .child(String(selected.plan).toUpperCase()),
+            .child(planLabel(selected.harness, selected.plan).toUpperCase()),
         )))
       .when(Boolean(selectedPool), (el) => el.child(
         h_flex().items_center().gap(5).px(8).py(3).rounded_full()
@@ -3985,7 +3989,7 @@ export default class StatsController {
           .border_1().border_color(hasQual ? `${c.done.slice(0, 7)}4d` : c.border)
           .hint(s("planQualFilterTip"))
           .child(div().size(5).rounded_full().bg(qualColor))
-          .child(div().text_size(T.label).font_medium().text_color(qualColor).whitespace_nowrap().child(qualText)),
+          .child(div().text_size(T.label).font_medium().text_color(qualColor).whitespace_nowrap().child(samplesText(selected))),
       ));
 
     return v_flex().w_full().gap(G.md)
